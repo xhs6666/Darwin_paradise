@@ -57,6 +57,6 @@ namespace DarwinPark.Genetics
             if(evaluation.IsActive&&gene.CopyStrength<=0)reasons.Add("表达值生效，但复制强度为0，不提供属性贡献。");
             return reasons;
         }
-        public static string Summary(GeneEvaluation evaluation)=>evaluation.Definition.ExplicitState&&evaluation.State==null?"缺少可用模式":evaluation.MissingRequirements?"缺少前置基因":!evaluation.Gene.Enabled?"已禁用":evaluation.EffectiveStrength<GeneEvaluation.MinimumActiveStrength?(evaluation.SuppressionAmount>0?"受抑制":"数值不足"):evaluation.State==null?"无可用状态":"生效中";
+        public static string Summary(GeneEvaluation evaluation)=>evaluation.MissingRequirements?"缺少前置基因":!evaluation.Gene.Enabled?"已禁用":evaluation.EffectiveStrength<GeneEvaluation.MinimumActiveStrength?(evaluation.SuppressionAmount>0?"受抑制":"数值不足"):evaluation.State==null?"无可用状态":"生效中";
     }
 }

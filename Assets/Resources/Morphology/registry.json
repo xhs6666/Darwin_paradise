@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "sexTraitVersion": 1,
   "maximumParts": 24,
   "refreshMilliseconds": 2,
   "farDistance": 100,
@@ -17,7 +18,8 @@
     "cover_basic",
     "exchange_basic",
     "parasite_basic",
-    "gill_basic"
+    "gill_basic",
+    "uterus_internal"
   ],
   "bodies": [
     "organism_basic"

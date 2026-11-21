@@ -57,7 +57,14 @@ namespace DarwinPark.Entities.Simulation
             _entries.Add(genes,entry);return entry;
         }
         // ★ 适配：全局每帧一次检查自然数值的热加载，不在每个实体的生命小步访问磁盘。
-        private void Update(){DarwinPark.Entities.Ecology.NaturalPopulationPace.Poll();Advance(ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.GameDeltaTime:Time.deltaTime);}
+        private void Update()
+        {
+            NaturalPopulationPace.Poll();
+            bool hasClock=ServiceLocator.TryGet<SimulationClock>(out var clock);
+            Advance(hasClock?clock.GameDeltaTime:Time.deltaTime);
+            // ★ 适配：模拟批次完成之后统一检查总数，避免每次出生或死亡分类全世界。
+            if(hasClock)PopulationMaintenance.PollDetection(clock.GameTime);
+        }
         public void Advance(float dt)
         {
             // ★ 适配：只在主动性能采样期间计时，定位完整场景的实际消耗。

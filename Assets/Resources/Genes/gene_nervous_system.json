@@ -32,8 +32,6 @@
   "partBindings": [],
   "partModifiers": [],
   "requiresGenes": [],
-  "explicitState": false,
-  "defaultStateId": "",
   "entityStateTagVersion": 1,
   "entityStateTags": []
 }

@@ -12,6 +12,7 @@ namespace DarwinPark.Entities.Ecology
         public float maturityYears=5,elderYears=35,lifespanYears=45,referenceGrowthSpeed=1.8f,referenceAgingSpeed=1.8f;
         public float minimumGestationDays=15,maximumGestationDays=360,producerGestationDays=180,consumerGestationDays=270,queenGestationDays=90;
         public float postpartumYears=9,queenCooldownDays=180,workerMaturityDays=30;
+        public float chronicStressReferenceSecondsPerDay=1;
         public string producerTemplate="producer",mobileTemplate="pioneer_mobile";
     }
     public static class NaturalPopulationPace
@@ -35,7 +36,9 @@ namespace DarwinPark.Entities.Ecology
         }
         public static NaturalPopulationSettings Parse(string raw)
         {
-            var value=JsonUtility.FromJson<NaturalPopulationSettings>(CommentedJson.Strip(raw));
+            // ★ 适配：已有自然年限配置缺少慢性压力参考日长时使用新默认，显式的零值仍参与原校验。
+            var value=new NaturalPopulationSettings{version=0};
+            JsonUtility.FromJsonOverwrite(CommentedJson.Strip(raw),value);
             if(value==null||value.version!=1||value.initialPopulation<2||value.initialPopulation>1000||value.maturityYears<=0||value.elderYears<=value.maturityYears||value.lifespanYears<=value.elderYears||value.minimumGestationDays<=0||value.maximumGestationDays<value.minimumGestationDays)throw new InvalidDataException("自然种群年限或初始数量无效");
             foreach(var field in typeof(NaturalPopulationSettings).GetFields())if(field.FieldType==typeof(float)){float n=(float)field.GetValue(value);if(!float.IsFinite(n)||n<=0)throw new InvalidDataException("自然种群参数须为正有限数："+field.Name);}
             if(string.IsNullOrWhiteSpace(value.producerTemplate)||string.IsNullOrWhiteSpace(value.mobileTemplate))throw new InvalidDataException("初始种源模板不能为空");
@@ -61,6 +64,15 @@ namespace DarwinPark.Entities.Ecology
             }
             float adultAging=Mathf.Max(life.minimumAgingSpeed,genes.GetAttribute("agingSpeed"))/cfg.referenceAgingSpeed;
             return (life.elderProgress-life.adultProgress)/((cfg.elderYears-mature)*year)*adultAging;
+        }
+        // ★ 修复（防Bug回归）：自然年限启用后，慢性失血与季节推进必须使用相同日长；溺水和战斗不走此换算。
+        public static float ChronicStressScale
+        {
+            get
+            {
+                var settings=Current;
+                return settings.enabled?Mathf.Min(1,settings.chronicStressReferenceSecondsPerDay/LifeCycleSettings.Load().secondsPerDay):1;
+            }
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset(){_current=null;_stamp=0;_nextPoll=0;}
     }

@@ -23,11 +23,15 @@ namespace DarwinPark.Core
         public bool directGroundQueries=true;public float groundNormalAngleDegrees=.15f,groundVelocityEpsilon=.0001f;
         // ★ 新增：每物理步可独立关闭星球数据共享，用于同一发布版内对照直接取样。
         public bool sharePlanetPhysicsFrame=true;
+        // ★ 新增：物理施力仍按步推进，只把失效的地面样本送入同一步刷新队列。
+        public bool queuedGroundUpdates=true;
         // ★ 新增：只有完整身体扫掠可证安全时跳过重复岸线采样，关闭后走逐段精确路径。
         public bool certifiedLandMotion=true;
         // ★ 新增：活跃执行与批内组件缓存可分别热关闭，便于同场景因果对照。
         public bool activeExecutionPlan=true,activeComponentReuse=true;
         public bool staggerRoutineDecisions=true,shoreSampleReuse=true,farBodyBatches=true;
+        // ★ 适配：色环实例化独立回退，便于同一相机验证提交量与近景表现。
+        public bool colonyMarkerBatches=true;
         // ★ 新增：普通中枢改用游戏时间错峰，岸线保守水位上界可独立关闭用于对照。
         public bool gameTimeDecisionStagger=true,shoreWaterUpperBounds=true;
         public int decisionFrameBuckets=3;
@@ -39,7 +43,10 @@ namespace DarwinPark.Core
         public static SimulationOptimization Current {get{if(_current==null)Reload();return _current;}}
         public static SimulationOptimization Parse(string text)
         {
-            var value=JsonUtility.FromJson<SimulationOptimization>(CommentedJson.Strip(text));
+            string json=CommentedJson.Strip(text);
+            var value=JsonUtility.FromJson<SimulationOptimization>(json);
+            // ★ 适配：已有外部配置可能缺少新字段，采用新默认值并尊重显式关闭。
+            if(value!=null&&!json.Contains("\"queuedGroundUpdates\""))value.queuedGroundUpdates=true;
             if(value!=null&&(value.weatherProxySubdivisions<4||value.weatherProxySubdivisions>128))throw new InvalidDataException("天气代理细分必须为4～128");
             if(value!=null&&(value.groundNormalAngleDegrees>1||value.groundVelocityEpsilon>.01f))throw new InvalidDataException("接地写入阈值超出有效范围");
             if(value!=null&&(value.entitySkyDensityMultiplier<1||value.entitySkyDensityMultiplier>32))throw new InvalidDataException("实体视角天空散射倍率必须为1～32");

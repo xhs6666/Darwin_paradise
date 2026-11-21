@@ -119,7 +119,9 @@ namespace DarwinPark.UI
             var vertices=new List<Vector3>();var normals=new List<Vector3>();var colors=new List<Color>();var indices=new List<int>();
             foreach(var part in parts)
             {
-                var model=Model(MorphologyRegistry.Part(part.partId));if (!ModelGeometry.TryGetValue(model, out var geometry))
+                var definition=MorphologyRegistry.Part(part.partId);
+                if(definition.hidden)continue;
+                var model=Model(definition);if (!ModelGeometry.TryGetValue(model, out var geometry))
                 {
                     geometry = (model.vertices, model.normals, model.triangles);
                     ModelGeometry.Add(model, geometry);

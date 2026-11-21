@@ -23,6 +23,8 @@
   // 王后产后间隔和工匠成年时间使用游戏天，普通实体产后间隔使用游戏年。
   "queenCooldownDays": 180,
   "workerMaturityDays": 30,
+  // 自然年限下按此参考日长换算慢性失血，饥饿与温度伤害随日长调整，溺水和战斗仍实时结算。
+  "chronicStressReferenceSecondsPerDay": 1,
   // 种源模板ID，来自生态模板库；移动先驱也能自养，避免初始没有猎物时断粮。
   "producerTemplate": "producer",
   "mobileTemplate": "pioneer_mobile"

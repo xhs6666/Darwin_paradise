@@ -1,0 +1,16 @@
+{
+  "id": "gene_sex_determination",
+  "displayName": "两性基因",
+  "category": "Reproduction",
+  "parentGeneId": "gene_sexual",
+  "isBaseGene": false,
+  "tier": 2,
+  "schemaVersion": 2,
+  "attributeCurves": [],
+  "states": [
+    {"stateId": "paternal", "displayName": "父系决定性别", "center": 25, "color": [0.45, 0.64, 0.80], "allowedNextStates": ["maternal"]},
+    {"stateId": "maternal", "displayName": "母系决定性别", "center": 75, "color": [0.76, 0.48, 0.66], "allowedNextStates": ["paternal"]}
+  ],
+  "partBindings": [],
+  "partModifiers": []
+}

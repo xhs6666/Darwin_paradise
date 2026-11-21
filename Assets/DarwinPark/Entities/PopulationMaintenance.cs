@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using DarwinPark.Core;
 using DarwinPark.Entities.Ecology;
 using DarwinPark.Genetics;
@@ -9,12 +10,14 @@ using UnityEngine;
 
 namespace DarwinPark.Entities
 {
-    public enum RandomSpawnMethod {Template,Genes}
+    public enum RandomSpawnMethod {Template,Genes,Ecology}
     // ★ 新增：模板复制与基因约束随机是互斥来源；条件按携带判定，不把禁用/抑制误当成基因缺失。
     [Serializable] public sealed class RandomSpawnRecipe
     {
         public RandomSpawnMethod method;public string name="默认实体";public Genome template;
         public List<string> included=new(),excluded=new();
+        public EcologyRatioProfile ecology;
+        public EcologyCombination combination;
         public static Genome DefaultGenome()
         {
             var asset=Resources.Load<TextAsset>("Entities/entity_default");if(asset==null)throw new InvalidDataException("缺少 Entities/entity_default");
@@ -24,6 +27,7 @@ namespace DarwinPark.Entities
         {if(source==null)return DefaultGenome();var result=JsonUtility.FromJson<Genome>(JsonUtility.ToJson(source));foreach(var gene in result.Genes)gene.InstanceId=Guid.NewGuid().ToString("N");return result;}
         public Genome CreateGenome()
         {
+            if(method==RandomSpawnMethod.Ecology)throw new InvalidOperationException("生态生成需先分配整批名额");
             if(method==RandomSpawnMethod.Template)return Clone(template);
             var result=new Genome();var settings=PopulationMaintenanceSettings.Current;
             var candidates=GeneDatabase.All.Where(d=>!excluded.Contains(d.Id)&&!included.Contains(d.Id)).OrderBy(_=>UnityEngine.Random.value).ToList();
@@ -34,6 +38,7 @@ namespace DarwinPark.Entities
         public bool Matches(Genome genome)
         {
             if(genome?.Genes==null)return false;
+            if(method==RandomSpawnMethod.Ecology)return false;
             // ★ 适配：优化重复计算，匹配是繁殖/数量扫描热路径；显式循环保持携带条件，避免每次All/Any产生闭包和枚举对象。
             if(method==RandomSpawnMethod.Genes)
             {
@@ -56,7 +61,12 @@ namespace DarwinPark.Entities
         public void Validate(ICollection<string> catalog)
         {
             if(!Enum.IsDefined(typeof(RandomSpawnMethod),method)||string.IsNullOrWhiteSpace(name)||name.Length>128||included==null||excluded==null||included.Count!=included.Distinct().Count()||excluded.Count!=excluded.Distinct().Count()||included.Intersect(excluded).Any()||included.Concat(excluded).Any(id=>!catalog.Contains(id)))throw new InvalidDataException("随机生成来源或基因条件无效");
-            if(method==RandomSpawnMethod.Template)
+            if(method==RandomSpawnMethod.Ecology)
+            {
+                if(!string.IsNullOrEmpty(combination?.id))combination.Validate(catalog);
+                else {if(ecology==null)throw new InvalidDataException("缺少生态比例");ecology.Validate();}
+            }
+            else if(method==RandomSpawnMethod.Template)
             {if(template==null)template=DefaultGenome();var genes=template.Genes;if(genes==null||genes.Count==0||genes.Count>PopulationMaintenanceSettings.Current.maximumGenomeGenes||genes.Any(g=>g==null||!catalog.Contains(g.DefinitionId)||!float.IsFinite(g.Value)||g.Value<0||g.Value>100||!float.IsFinite(g.CopyStrength)||g.CopyStrength<0||g.MissingStateIds==null))throw new InvalidDataException("随机生成模板基因无效");}
             else if(included.Count>PopulationMaintenanceSettings.Current.maximumGenomeGenes||catalog.All(excluded.Contains))throw new InvalidDataException("基因条件没有可生成的基因或必选基因过多");
         }
@@ -66,18 +76,19 @@ namespace DarwinPark.Entities
         // ★ 适配：普通来源规则保留旧语义；默认生态规则按实际能力统计，并可设置保底数量。
         public PopulationRuleCategory category;public int minimumCount;}
     [Serializable] public sealed class PopulationMaintenanceState
-    {public int version=1;public List<PopulationMaintenanceRule> rules=new();}
+    {public int version=1;public List<PopulationMaintenanceRule> rules=new();public EcologyRatioProfile ecology;public EcologyCombinationSettings combinations;public PopulationDetection detection;}
     [Serializable] public sealed class PopulationMaintenanceSettings
     {
         public int maximumRules=8,maximumRefillPerCycle=12,emptyWorldSeedCount=10,maximumGenomeGenes=32,minimumAdditionalGenes=1,maximumAdditionalGenes=5;
         public float pollGameSeconds=1,extraBreedingDelaySeconds=30,minimumGeneValue=1,maximumGeneValue=100;
+        public float detectionThresholdPercent=5;
         private static PopulationMaintenanceSettings _current;
         public static PopulationMaintenanceSettings Current
         {
             get
             {
                 if(_current!=null)return _current;var asset=Resources.Load<TextAsset>("Entities/population_maintenance");if(asset==null)throw new InvalidDataException("缺少 Entities/population_maintenance");var value=JsonUtility.FromJson<PopulationMaintenanceSettings>(asset.text);
-                if(value==null||value.maximumRules<1||value.maximumRules>16||value.maximumRefillPerCycle<1||value.emptyWorldSeedCount<1||value.maximumGenomeGenes<1||value.minimumAdditionalGenes<0||value.maximumAdditionalGenes<value.minimumAdditionalGenes||!float.IsFinite(value.pollGameSeconds)||value.pollGameSeconds<=0||!float.IsFinite(value.extraBreedingDelaySeconds)||value.extraBreedingDelaySeconds<=0||!float.IsFinite(value.minimumGeneValue)||!float.IsFinite(value.maximumGeneValue)||value.minimumGeneValue<0||value.maximumGeneValue>100||value.maximumGeneValue<value.minimumGeneValue)throw new InvalidDataException("数量维持配置无效");return _current=value;
+                if(value==null||value.maximumRules<1||value.maximumRules>16||value.maximumRefillPerCycle<1||value.emptyWorldSeedCount<1||value.maximumGenomeGenes<1||value.minimumAdditionalGenes<0||value.maximumAdditionalGenes<value.minimumAdditionalGenes||!float.IsFinite(value.pollGameSeconds)||value.pollGameSeconds<=0||!float.IsFinite(value.extraBreedingDelaySeconds)||value.extraBreedingDelaySeconds<=0||!float.IsFinite(value.minimumGeneValue)||!float.IsFinite(value.maximumGeneValue)||value.minimumGeneValue<0||value.maximumGeneValue>100||value.maximumGeneValue<value.minimumGeneValue||!PopulationDetection.ValidThreshold(value.detectionThresholdPercent))throw new InvalidDataException("数量维持配置无效");return _current=value;
             }
         }
     }
@@ -86,17 +97,187 @@ namespace DarwinPark.Entities
     {
         private static readonly List<PopulationMaintenanceRule> Items=new();private static readonly Dictionary<string,int> Counts=new();private static HashSet<string> RoundedPartitions=new();private static int _frame=-1;private static long _membership=-1;
         public static IReadOnlyList<PopulationMaintenanceRule> Rules=>Items;public static int Total {get;private set;}
+        private static EcologyRatioProfile _ecology;
+        private static EcologyCombinationSettings _combinations=new();
+        private sealed class CardObservation
+        {
+            public EcologyCombination card;
+            public EcologyMaintenanceTarget target;
+            public int total,sourceCount,sourceScaleOffset;
+            public int[] sourceCounts;
+            public Dictionary<EcologyCombinationSource,int> sourceIndexes;
+            public readonly int[] roleCounts=new int[3];
+        }
+        private sealed class CachedCardScale { public float value; }
+        private static CardObservation[] _activeCards=Array.Empty<CardObservation>();
+        private static int _sourceScaleCount;
+        private static ConditionalWeakTable<GenomeEvaluation,CachedCardScale> _cardScaleCache=new();
+        private static PopulationDetection _detection=PopulationDetection.Create();
+        public static float DetectionThreshold=>_detection.thresholdPercent;
+        public static PopulationDetection DetectionSnapshot()=>JsonUtility.FromJson<PopulationDetection>(JsonUtility.ToJson(_detection));
+
+        public static bool SetDetectionThreshold(float percentage)
+        {
+            if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||!PopulationDetection.ValidThreshold(percentage))return false;
+            _detection.thresholdPercent=percentage;
+            if(ServiceLocator.TryGet<SimulationClock>(out var clock))PollDetection(clock.GameTime);
+            return true;
+        }
+
+        public static void PollDetection(double gameTime)
+        {
+            if(_ecology==null||WorldAuthority.IsReplica||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading)return;
+            if(_detection.Observe(EntityRegistry.All.Count,gameTime))Rebalance();
+        }
+
+        internal static void RecordBirth()
+        {if(_ecology!=null&&!WorldAuthority.IsReplica&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading)_detection.pendingBirths++;}
+        internal static void RecordDeath()
+        {if(_ecology!=null&&!WorldAuthority.IsReplica&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading)_detection.pendingDeaths++;}
+
+        private static void Rebalance()
+        {
+            _frame=-1;Refresh();
+            _cardScaleCache=new();
+            float pressure=_detection.Pressure();
+            for(int i=0;i<RoleCounts.Length;i++)
+                _detection.breedingScales[i]=Scale(RoleCounts[i],_classified,_ecology.Weight((EcologyRole)i),pressure);
+            _detection.cardScales=new float[_activeCards.Length*3];
+            _detection.sourceScales=new float[_sourceScaleCount];
+            Array.Fill(_detection.sourceScales,1f);
+            // ★ 新增：每张卡独立统计和调节，避免把不同组合的活体混成一个分母。
+            for(int n=0;n<_activeCards.Length;n++)
+            {
+                var observed=_activeCards[n];
+                bool single=!string.IsNullOrEmpty(observed.target.sourceId);
+                for(int i=0;i<3;i++)
+                    _detection.cardScales[n*3+i]=Scale(single?observed.sourceCount:observed.roleCounts[i],observed.total,
+                        single?observed.target.sourcePercent:observed.card.ratio.Weight((EcologyRole)i),pressure);
+                if(single)continue;
+                var weightedRoles=observed.card.sources.Where(source=>source.customPercent).Select(source=>source.role).ToHashSet();
+                for(int i=0;i<observed.card.sources.Count;i++)
+                {
+                    var source=observed.card.sources[i];
+                    if(weightedRoles.Contains(source.role))_detection.sourceScales[observed.sourceScaleOffset+i]=
+                        Scale(observed.sourceCounts[i],observed.total,observed.card.TotalPercent(source),pressure);
+                }
+            }
+        }
+
+        private static float Scale(int count,int total,float percent,float pressure)
+        {
+            float target=percent/100f;
+            float share=total>0?count/(float)total:0;
+            if(share<=target||target>0&&count-target*total<1)return 1;
+            return target==0?0:Mathf.Lerp(1,target/share,pressure);
+        }
+
+        private static void PrepareCards()
+        {
+            _sourceScaleCount=0;
+            var enabled=_combinations.targets.Where(target=>!target.disabled).ToArray();
+            _activeCards=new CardObservation[enabled.Length];
+            for(int i=0;i<_activeCards.Length;i++)
+            {
+                var target=enabled[i];
+                var card=_combinations.cards.Find(item=>item.id==target.combinationId);
+                var indices=new Dictionary<EcologyCombinationSource,int>(card.sources.Count);
+                for(int s=0;s<card.sources.Count;s++)indices.Add(card.sources[s],s);
+                _activeCards[i]=new CardObservation{target=target,card=card,sourceScaleOffset=_sourceScaleCount,
+                    sourceCounts=new int[card.sources.Count],sourceIndexes=indices};
+                _sourceScaleCount+=card.sources.Count;
+            }
+        }
+
+        public static EcologyCombinationSettings Combinations()=>_combinations.Copy();
+        public static EcologyCombination SavedCombination(string id)=>_combinations.cards.Find(card=>card.id==id)?.Copy();
+        public static (string id,string name,bool selected)[] CombinationChoices()=>
+            _combinations.cards.Select(card=>(card.id,card.name,_activeCards.Any(item=>item.card.id==card.id))).ToArray();
+
+        public static bool CombinationMaintenanceEnabled=>_ecology?.enabled==true;
+        public static bool SetCombinations(EcologyCombinationSettings value,bool enableMaintenance=false)
+        {
+            if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||value==null)return false;
+            try{value.Validate(GeneDatabase.All.Select(g=>g.Id).ToHashSet());}catch(InvalidDataException){return false;}
+            var next=value.Copy();next.UpgradeSelection();
+            bool changed=JsonUtility.ToJson(next)!=JsonUtility.ToJson(_combinations);
+            if(changed){_combinations=next;PrepareCards();}
+            UseEcologyModel();if(enableMaintenance)_ecology.enabled=_activeCards.Length>0;
+            if(changed||enableMaintenance)Rebalance();
+            return true;
+        }
+        public static (int total,int producer,int consumer,int decomposer,int source) CombinationCounts(string cardId)
+        {
+            Refresh();
+            foreach(var observed in _activeCards)if(observed.card.id==cardId)
+                return (observed.total,observed.roleCounts[0],observed.roleCounts[1],observed.roleCounts[2],observed.sourceCount);
+            return default;
+        }
+        private static readonly int[] RoleCounts=new int[3];
+        private static int _classified;
+        public static EcologyRatioProfile EcologyProfile=>(_ecology??EcologyRatioProfile.Default()).Copy();
+        internal static void EcologyExpressionChanged(GenomeEvaluation previous,GenomeEvaluation current)
+        {if(_ecology!=null&&_frame==Time.frameCount&&(_activeCards.Length>0||EcologyRoles.Classify(previous)!=EcologyRoles.Classify(current)))_frame=-1;}
+        internal static void EcologyIncubationChanged(){if(_ecology!=null)_frame=-1;}
+
+        // ★ 适配：真实世界启用统一生态维持，旧来源行继续随旧档读取，以便兼容已有配置。
+        public static void UseEcologyModel(){_ecology??=EcologyRatioProfile.Migrate(Items);_frame=-1;}
+        public static bool SetEcology(EcologyRatioProfile profile)
+        {
+            if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||!EcologyRatioProfile.Present(profile))return false;
+            try{profile.Validate();}catch(InvalidDataException){return false;}
+            _ecology=profile.Copy();_combinations.targets.Clear();PrepareCards();
+            Rebalance();return true;
+        }
+        public static int EcologyCount(EcologyRole role){Refresh();return role==EcologyRole.Unclassified?Total-_classified:RoleCounts[(int)role];}
+        public static int EcologyTotal {get{Refresh();return _classified;}}
         public static void Refresh()
         {
             // ★ 修复（防Bug回归）：同帧移除再新增可保持总数不变，必须按注册版本失效，而非只比较数量。
             if(_frame==Time.frameCount&&_membership==EntityRegistry.MembershipRevision)return;_frame=Time.frameCount;_membership=EntityRegistry.MembershipRevision;Total=0;EcologyMaintenancePolicy.ResetCounts();Counts.Clear();foreach(var rule in Items)Counts[rule.id]=0;
+            _classified=0;Array.Clear(RoleCounts,0,RoleCounts.Length);
+            if(_ecology!=null)
+            {
+                foreach(var observed in _activeCards)
+                {observed.total=observed.sourceCount=0;Array.Clear(observed.roleCounts,0,3);Array.Clear(observed.sourceCounts,0,observed.sourceCounts.Length);}
+                foreach(var entity in EntityRegistry.All)
+                {
+                    if(!EcologyQueries.Alive(entity))continue;
+                    Total++;
+                    foreach(var observed in _activeCards)
+                    {
+                        var source=observed.card.Find(entity.Genes);
+                        if(source==null)continue;
+                        observed.total++;observed.roleCounts[(int)source.role]++;
+                        observed.sourceCounts[observed.sourceIndexes[source]]++;
+                        if(source.id==observed.target.sourceId)observed.sourceCount++;
+                    }
+                    var role=EcologyRoles.Classify(entity.Genes);
+                    if(role==EcologyRole.Unclassified)continue;
+                    RoleCounts[(int)role]++;_classified++;
+                }
+                return;
+            }
             // ★ 适配：普通来源规则仍走原轻量匹配，只有生态分类规则存在时才计算实际生产/移动能力。
             bool ecological=Items.Any(r=>r.category!=PopulationRuleCategory.Source);
             foreach(var entity in EntityRegistry.All)if(EcologyQueries.Alive(entity)){Total++;var category=ecological?EcologyMaintenancePolicy.Observe(entity.Genes):PopulationRuleCategory.Source;foreach(var rule in Items)if(EcologyMaintenancePolicy.Matches(rule,entity.Genes,category))Counts[rule.id]++;}
         }
-        public static int Count(PopulationMaintenanceRule rule){Refresh();return Counts.TryGetValue(rule.id,out int count)?count:0;}
+        public static int Count(PopulationMaintenanceRule rule)
+        {
+            Refresh();
+            // ★ 适配：只在旧来源诊断显式查询时计算，生态比例的实时路径不匹配旧模板。
+            if(_ecology!=null)return EntityRegistry.All.Count(entity=>EcologyQueries.Alive(entity)&&
+                EcologyMaintenancePolicy.Matches(rule,entity.Genes,EcologyMaintenancePolicy.Classify(entity.Genes)));
+            return Counts.TryGetValue(rule.id,out int count)?count:0;
+        }
         // ★ 适配：生态70/30共享“生产者+移动者”分母，其他静止异养个体不导致两个分区无解。
-        public static int Denominator(PopulationMaintenanceRule rule){Refresh();return EcologyMaintenancePolicy.Denominator(rule,Total);}
+        public static int Denominator(PopulationMaintenanceRule rule)
+        {
+            Refresh();
+            if(_ecology!=null&&rule.category!=PopulationRuleCategory.Source)return EntityRegistry.All.Count(entity=>
+                EcologyQueries.Alive(entity)&&EcologyMaintenancePolicy.Classify(entity.Genes)!=PopulationRuleCategory.Source);
+            return EcologyMaintenancePolicy.Denominator(rule,Total);
+        }
         public static int Needed(PopulationMaintenanceRule rule)
         {
             // ★ 适配：优化重复计算，停用/零目标规则无需先统计全世界。
@@ -125,8 +306,37 @@ namespace DarwinPark.Entities
             // ★ 适配：优化重复计算，保留停用目标供界面查看，总规则关闭时也不扫描全体实体。
             // ★ 适配：世界目标配置与本机规则开关分开，旧档不隐式授权繁殖干预。
             if(!GameplayTuning.Current.populationRatioControlEnabled)return 1;
+            if(_ecology!=null)
+            {
+                if(!_ecology.enabled)return 1;
+                if(_activeCards.Length==0)
+                {
+                    var role=EcologyRoles.Classify(genes);
+                    return role==EcologyRole.Unclassified?1:_detection.breedingScales[(int)role];
+                }
+                return CardBreedingScale(genes);
+            }
             bool active=false;for(int i=0;i<Items.Count;i++)if(Items[i].enabled){active=true;break;}if(!active)return 1;Refresh();float factor=1;
             foreach(var rule in Items)if(rule.enabled&&EcologyMaintenancePolicy.Matches(rule,genes)&&Denominator(rule)>0){float share=Counts[rule.id]/(float)Denominator(rule);if(share>rule.ratio)factor=Mathf.Min(factor,rule.ratio/share);}return factor;
+        }
+
+        private static float CardBreedingScale(EntityGeneController genes)
+        {
+            if(genes==null||genes.IsIncubating||genes.Evaluation==null)return 1;
+            var evaluation=genes.Evaluation;
+            if(_cardScaleCache.TryGetValue(evaluation,out var cached))return cached.value;
+            // ★ 新增：重叠规则取最严格的系数；同一表达在检测窗口内可复用结果。
+            float scale=1;
+            for(int n=0;n<_activeCards.Length&&scale>0;n++)
+            {
+                var observed=_activeCards[n];var source=observed.card.Find(genes);
+                if(source==null)continue;
+                if(!string.IsNullOrEmpty(observed.target.sourceId)&&source.id!=observed.target.sourceId)continue;
+                scale=Mathf.Min(scale,_detection.cardScales[n*3+(int)source.role]);
+                scale=Mathf.Min(scale,_detection.sourceScales[observed.sourceScaleOffset+observed.sourceIndexes[source]]);
+            }
+            _cardScaleCache.Add(evaluation,new CachedCardScale{value=scale});
+            return scale;
         }
         public static bool BreedingReady(EntityGeneController genes,ref float waited,float dt)
         {
@@ -143,13 +353,16 @@ namespace DarwinPark.Entities
             try{Validate(next,GeneDatabase.All.Select(d=>d.Id).ToArray());}catch(InvalidDataException){return false;}Restore(next);return true;
         }
         public static bool Remove(string id){if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit)return false;int removed=Items.RemoveAll(r=>r.id==id);RoundedPartitions=CheckPartitions(Items);_frame=-1;return removed>0;}
-        public static void SuspendAll(){foreach(var rule in Items)rule.enabled=false;RoundedPartitions.Clear();_frame=-1;}
-        public static PopulationMaintenanceState Capture()=>JsonUtility.FromJson<PopulationMaintenanceState>(JsonUtility.ToJson(new PopulationMaintenanceState{rules=Items.ToList()}));
+        public static void SuspendAll(){foreach(var rule in Items)rule.enabled=false;if(_ecology!=null)_ecology.enabled=false;RoundedPartitions.Clear();_frame=-1;}
+        public static PopulationMaintenanceState Capture()=>JsonUtility.FromJson<PopulationMaintenanceState>(JsonUtility.ToJson(new PopulationMaintenanceState{rules=Items.ToList(),ecology=_ecology,combinations=_combinations,detection=_detection}));
         public static void Validate(PopulationMaintenanceState state,ICollection<string> catalog)
         {
+            if(EcologyRatioProfile.Present(state?.ecology))state.ecology.Validate();
+            if(EcologyCombinationSettings.Present(state?.combinations))state.combinations.Validate(catalog);
+            if(PopulationDetection.Present(state?.detection))state.detection.Validate();
             if(state==null||state.version==0&&(state.rules==null||state.rules.Count==0))return;
             if(state.version!=1||state.rules==null||state.rules.Count>PopulationMaintenanceSettings.Current.maximumRules)throw new InvalidDataException("数量维持规则版本或数量无效");var ids=new HashSet<string>();
-            foreach(var rule in state.rules){if(rule==null||!Enum.IsDefined(typeof(PopulationRuleCategory),rule.category)||rule.minimumCount<0||rule.minimumCount>100000||!Guid.TryParseExact(rule.id,"N",out _)||!ids.Add(rule.id)||!float.IsFinite(rule.ratio)||rule.ratio<0||rule.ratio>1||rule.source==null)throw new InvalidDataException("数量维持比例或来源无效（比例须为0到100%）");rule.source.Validate(catalog);}
+            foreach(var rule in state.rules){if(rule==null||!Enum.IsDefined(typeof(PopulationRuleCategory),rule.category)||rule.minimumCount<0||rule.minimumCount>100000||!Guid.TryParseExact(rule.id,"N",out _)||!ids.Add(rule.id)||!float.IsFinite(rule.ratio)||rule.ratio<0||rule.ratio>1||rule.source==null||rule.source.method==RandomSpawnMethod.Ecology)throw new InvalidDataException("数量维持比例或来源无效（比例须为0到100%）");rule.source.Validate(catalog);}
             // ★ 修复（防Bug回归）：互斥条件的目标总和超过100%无解，必须在写盘/启动生成前拒绝，而非一直补到世界上限。
             CheckPartitions(state.rules);
         }
@@ -160,7 +373,34 @@ namespace DarwinPark.Entities
             return result;
         }
         public static void Restore(PopulationMaintenanceState state)
-        {var incoming=state?.rules!=null?JsonUtility.FromJson<PopulationMaintenanceState>(JsonUtility.ToJson(state)).rules:new List<PopulationMaintenanceRule>();var partitions=CheckPartitions(incoming);Items.Clear();Items.AddRange(incoming);RoundedPartitions=partitions;_frame=-1;Counts.Clear();Total=0;}
+        {
+            var snapshot=state==null?null:JsonUtility.FromJson<PopulationMaintenanceState>(JsonUtility.ToJson(state));
+            var incoming=snapshot?.rules??new List<PopulationMaintenanceRule>();
+            var partitions=CheckPartitions(incoming);
+            var ecology=EcologyRatioProfile.Present(snapshot?.ecology)?snapshot.ecology:null;
+            ecology?.Validate();
+            var detection=PopulationDetection.Present(snapshot?.detection)?snapshot.detection:PopulationDetection.Create();
+            detection.Validate();
+            Items.Clear();Items.AddRange(incoming);RoundedPartitions=partitions;
+            _ecology=ecology;
+            _combinations=EcologyCombinationSettings.Present(snapshot?.combinations)?snapshot.combinations:new EcologyCombinationSettings();
+            bool legacySelection=!string.IsNullOrEmpty(_combinations.combinationId)&&!(_combinations.targets?.Count>0);
+            _combinations.UpgradeSelection();PrepareCards();
+            _cardScaleCache=new();
+            _detection=detection;
+            if(_detection.cardScales?.Length!=_activeCards.Length*3)
+            {
+                _detection.cardScales=new float[_activeCards.Length*3];
+                Array.Fill(_detection.cardScales,1f);
+                if(legacySelection)Array.Copy(_detection.breedingScales,_detection.cardScales,3);
+            }
+            if(_detection.sourceScales?.Length!=_sourceScaleCount)
+            {
+                _detection.sourceScales=new float[_sourceScaleCount];
+                Array.Fill(_detection.sourceScales,1f);
+            }
+            _frame=-1;Counts.Clear();Total=0;
+        }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] private static void Reset()=>Restore(null);
     }
 }

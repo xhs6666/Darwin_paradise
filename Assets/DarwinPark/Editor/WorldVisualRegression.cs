@@ -27,6 +27,7 @@ namespace DarwinPark.EditorTools
         private static string Folder=>Path.GetFullPath("Artifacts/WorldVisualReview");
         static WorldVisualRegression(){EditorApplication.update+=()=>{if(!SessionState.GetBool(Key,false))return;EditorApplication.isPaused=false;if(!started&&Application.isPlaying&&LanSession.Instance!=null){started=true;LanSession.Instance.StartCoroutine(Guard());}};}
         public static void RunBatch(){Application.runInBackground=true;SessionState.SetBool(Key,true);EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");EditorApplication.EnterPlaymode();}
+        public static void RunAtmosphereBatch(){SessionState.SetBool(Key+".Atmosphere",true);RunBatch();}
         private static void Check(bool ok,string text){if(!ok)throw new InvalidOperationException(text);Passed.Add(text);Debug.Log("[WorldVisual] "+text);}
         private static IEnumerator Guard()
         {
@@ -48,6 +49,12 @@ namespace DarwinPark.EditorTools
         {
             var world=Object.FindFirstObjectByType<WorldSessionManager>();var planet=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();
             typeof(WorldSessionManager).GetMethod("EnsureInitialized",Private).Invoke(world,null);planet.subdivisions=96;typeof(WorldSessionManager).GetField("_initialTerrain",Private).SetValue(world,JsonUtility.ToJson(planet));PlanetClimateMap.Instance.mapResolution=64;PlanetOreSystem.Instance.mapResolution=32;
+            if(SessionState.GetBool(Key+".Atmosphere",false))
+            {
+                SessionState.SetBool(Key+".Atmosphere",false);
+                yield return VerifyAtmosphere(world,planet);
+                yield break;
+            }
             NaturalPopulationPace.Current.enabled=false;world.Create("World visual fixture",77441,.5f,20,44);double deadline=EditorApplication.timeSinceStartup+180;while(world.Busy){if(EditorApplication.timeSinceStartup>deadline)throw new TimeoutException("world generation");yield return null;}
             var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();yield return null;var camera=Camera.main;var orbit=camera.GetComponent<OrbitCamera>();var sun=Object.FindFirstObjectByType<SunSystem>();var light=sun.GetComponent<Light>();sun.enabled=false;
             var mesh=planet.transform.Find("RiversAndLakes").GetComponent<MeshFilter>().sharedMesh;var vertices=mesh.vertices;var indices=mesh.triangles;
@@ -104,6 +111,52 @@ namespace DarwinPark.EditorTools
             camera.transform.SetPositionAndRotation(river+outward*3-forward*8,Quaternion.LookRotation(forward*12-outward*3,outward));yield return null;var riverImage=Capture("river-close",camera);Object.Destroy(riverImage);
             var panel=Object.FindFirstObjectByType<SimulationControlPanel>();typeof(SimulationControlPanel).GetMethod("SwitchPage",Private).Invoke(panel,new object[]{1});yield return null;
             EntityTemplateManager.SaveTemplate(actor);yield return null;var slot=ServiceLocator.Get<UIRoot>().MainCanvas.GetComponentsInChildren<EntitySpawnerUI>().First(s=>s.TemplateName==actor.DisplayName);PlacementQuantityPopup.Show(slot);var popup=Object.FindFirstObjectByType<PlacementQuantityPopup>();Check(((RectTransform)popup.transform).rect.height<=126,"数量及删除入口窗口使用紧密高度");PlacementQuantityPopup.CloseAll();PlacementQuantityPopup.Show(slot,true);popup=Object.FindFirstObjectByType<PlacementQuantityPopup>();Check(((RectTransform)popup.transform).rect.height<=104,"删除确认模式移除数量编辑器空白高度");PlacementQuantityPopup.CloseAll();
+        }
+
+        private static IEnumerator VerifyAtmosphere(WorldSessionManager world,PlanetTerrainMeshBuilder planet)
+        {
+            var menu=Object.FindFirstObjectByType<GameMainMenu>();
+            var type=typeof(GameMainMenu);
+            type.GetMethod("NewWorldForm",Private).Invoke(menu,null);
+            var day=type.GetField("_dayColor",Private);var dusk=type.GetField("_twilightColor",Private);var night=type.GetField("_nightColor",Private);
+            Check((string)day.GetValue(menu)==AtmospherePalette.Configured.dayColor,"创建页从设备大气默认配色初始化");
+            day.SetValue(menu,"颜色无效");bool rejected=false;
+            try{type.GetMethod("CreateWorldFromForm",Private).Invoke(menu,null);}
+            catch(TargetInvocationException ex)when(ex.InnerException is InvalidDataException){rejected=true;}
+            Check(rejected&&world.Current==null&&!world.Busy,"无效配色在创建世界前拒绝");
+            day.SetValue(menu,"#329AD9");dusk.SetValue(menu,"#FF963D");night.SetValue(menu,"#010207");
+            type.GetField("_seed",Private).SetValue(menu,"77441");
+            type.GetMethod("CreateWorldFromForm",Private).Invoke(menu,null);
+            while(world.Busy)yield return null;
+            var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();yield return null;
+            Check(world.Current!=null&&AtmospherePalette.Current.twilightColor=="#FF963D","创建页所选配色已应用到新世界");
+            var disk=WorldSaveStore.Read(WorldSaveStore.FileFor(world.Current.id));
+            Check(AtmospherePalette.Parse(disk.atmospherePalette).nightColor=="#010207","创建页配色保存在实际分区存档");
+            world.ReturnToMenu(false);Check(ReferenceEquals(AtmospherePalette.Current,AtmospherePalette.Configured),"退出世界后恢复设备默认配色");
+            world.Open(disk);while(world.Busy)yield return null;clock.Pause();yield return null;
+            var sun=Object.FindFirstObjectByType<SunSystem>();
+            Check(AtmospherePalette.Current.twilightColor=="#FF963D","重载后恢复世界晨昏配色");
+            var disc=sun.transform.Find("Sun_Visual_Model").GetComponent<MeshRenderer>();
+            float previousRadius=Mathf.Tan(.34f*Mathf.Deg2Rad)*(sun.distanceToPlanet-Mathf.Min(300,sun.distanceToPlanet*.25f));
+            Check(disc.sharedMaterial.GetFloat("_DiscRadius")>previousRadius*1.5f,"场景实例的太阳角直径扩大超过五成");
+            var camera=Camera.main;camera.GetComponent<OrbitCamera>().enabled=false;
+            var center=planet.transform.position;var light=SunSystem.LightDirection;
+            var perpendicular=Vector3.Cross(light,Vector3.up).normalized;
+            camera.transform.position=center+(-light+perpendicular*.45f).normalized*planet.radius*2.3f;
+            camera.transform.rotation=Quaternion.LookRotation(center-camera.transform.position,Vector3.up);
+            yield return null;
+            var atmosphere=planet.transform.Find("AtmosphericScattering").GetComponent<Renderer>();
+            var rim=Capture("terminator-cyan-warm-rim",camera);
+            atmosphere.enabled=false;
+            var reference=Capture("terminator-without-scattering",camera);
+            Check(!rim.GetPixels32().SequenceEqual(reference.GetPixels32()),"显卡实际渲染出昼夜边缘的新散射层");
+            atmosphere.enabled=true;Object.Destroy(rim);Object.Destroy(reference);
+            camera.transform.position=center+light*planet.radius*1.7f;
+            camera.transform.rotation=Quaternion.LookRotation(disc.transform.position-camera.transform.position,Vector3.up);
+            var solar=Capture("enlarged-solar-disc",camera);
+            var solarPixel=solar.GetPixel(solar.width/2,solar.height/2);
+            Check(solarPixel.r>.55f&&solarPixel.r>solarPixel.b,"增大的太阳在实际视口中呈红暖色");
+            Object.Destroy(solar);
         }
     }
 }

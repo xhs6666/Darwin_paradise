@@ -3,7 +3,7 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using System.Text;
 using System.Collections.Generic;
-using System.Linq;
+using System.Globalization;
 using DarwinPark.Core;
 using DarwinPark.Entities;
 using DarwinPark.Entities.Stats;
@@ -90,44 +90,39 @@ namespace DarwinPark.UI
             var inputField = inputGO.GetComponent<InputField>();
             inputField.textComponent = inputText; inputField.text = eval.Gene.Value.ToString("F1");
             inputField.contentType = InputField.ContentType.DecimalNumber;inputField.readOnly=controller==null;
-            // ★ 适配：固定出生分工已锁定遗传值，界面不能再显示可编辑却立即回滚的输入框。
-            inputField.interactable=controller!=null&&controller.GetComponent<DarwinPark.Entities.Ecology.AntColonyMember>()?.Frozen!=true;
+            inputField.interactable=controller!=null&&WorldAuthority.CanEdit;
 
             string stateName = eval.State != null ? eval.State.DisplayName : "无状态";
             var stateTxt = UIFactory.NewText("StateTxt", row2.transform, $" | 状态: {stateName}", 14, TextAnchor.MiddleLeft);
             var strt = stateTxt.rectTransform;
             strt.anchorMin = new Vector2(0, 0); strt.anchorMax = new Vector2(1, 1); strt.pivot = new Vector2(0, 0.5f);
             strt.offsetMin = new Vector2(90, 0); strt.offsetMax = new Vector2(0, 0);
-            // ★ 新增：运动/食性模式独立选择，数值输入仅调强度；继续经过房主权限和状态合法性检查。
-            Dropdown mode=null;
-            if(eval.Definition.ExplicitState&&controller!=null)
+            // ★ 修复（防Bug回归）：提交到创建这一行的实体，直接刷新求值后的状态，保留滚动位置和其他编辑控件。
+            inputField.onEndEdit.AddListener(input =>
             {
-                stateTxt.gameObject.SetActive(false);var modeObject=DefaultControls.CreateDropdown(new DefaultControls.Resources());modeObject.name="GeneMode";modeObject.transform.SetParent(row2.transform,false);mode=modeObject.GetComponent<Dropdown>();
-                var mr=modeObject.GetComponent<RectTransform>();mr.anchorMin=new Vector2(0,0);mr.anchorMax=Vector2.one;mr.offsetMin=new Vector2(90,0);mr.offsetMax=Vector2.zero;
-                UIVisualTheme.Paint(modeObject.GetComponent<Image>(),"field");RuntimeDropdownSkin.Apply(mode);foreach(var text in modeObject.GetComponentsInChildren<Text>(true)){text.font=UIFactory.DefaultFont;text.fontSize=13;text.color=UIVisualTheme.Text;}
-                var states=eval.Definition.States.Where(s=>!eval.Gene.MissingStateIds.Contains(s.StateId)).ToList();mode.ClearOptions();mode.AddOptions(states.Select(s=>(eval.Definition.Category==GeneCategory.Locomotion?"演化方向：":"")+s.DisplayName).ToList());mode.SetValueWithoutNotify(Mathf.Max(0,states.FindIndex(s=>s.StateId==eval.Gene.StateId)));mode.interactable=WorldAuthority.CanEdit&&controller.GetComponent<DarwinPark.Entities.Ecology.AntColonyMember>()?.Frozen!=true;
-                mode.onValueChanged.AddListener(index=>{if(index>=0&&index<states.Count){LanEditActions.SetGeneState(_currentEntity,eval.Gene.InstanceId,states[index].StateId);ShowEntityInfo(_currentEntity);}});
-            }
-
-            inputField.onEndEdit.AddListener((string input) => {
-                if(!WorldAuthority.CanEdit)return;
-                if (float.TryParse(input, out float newValue))
+                if(controller==null||!WorldAuthority.CanEdit||inputField.wasCanceled)return;
+                var current=controller.Genome.Find(eval.Gene.InstanceId);
+                if(current==null)return;
+                const NumberStyles style=NumberStyles.Float;
+                if((float.TryParse(input,style,CultureInfo.CurrentCulture,out float value)||
+                    float.TryParse(input,style,CultureInfo.InvariantCulture,out value))&&float.IsFinite(value))
                 {
-                    newValue = Mathf.Clamp(newValue, 0f, 100f);
-                    if (Mathf.Abs(newValue - eval.Gene.Value) > 0.01f)
+                    value=Mathf.Clamp(value,0f,100f);
+                    if(value!=current.Value&&LanEditActions.SetGene(controller.GetComponent<DarwinEntity>(),current.InstanceId,value))
                     {
-                        LanEditActions.SetGene(_currentEntity,eval.Gene.InstanceId,newValue);
-                        ShowEntityInfo(_currentEntity);
+                        RefreshDisplayedInfo();
+                        return;
                     }
-                    else inputField.text = eval.Gene.Value.ToString("F1");
                 }
-                else inputField.text = eval.Gene.Value.ToString("F1");
+                inputField.SetTextWithoutNotify(current.Value.ToString("F1"));
             });
             // ★ 修复（防Bug回归）：就地更新显示节点，避免周期重建抢走输入焦点或重置滚动位置。
             _rowRefresh.Add(()=>{
                 if(geneBlock==null || controller==null)return;
                 // ★ 适配：表达索引随重算刷新，避免每个可见基因行重新扫描。
-                var live=controller.GetEvaluation(eval.Gene)??GeneFailureReasons.InspectGene(eval.Gene,null);if(live==null)return;
+                var live=controller.GetEvaluation(eval.Gene);
+                if(live==null){var gene=controller.Genome.Find(eval.Gene.InstanceId);if(gene!=null)live=GeneFailureReasons.InspectGene(gene,null);}
+                if(live==null)return;
                 nameTxt.text=$"<b>{live.Definition.DisplayName}</b> "+(live.IsActive?"<color=#4EE5B5>生效中</color>":"<color=#FF6B6B>失效 · "+GeneFailureReasons.Summary(live)+"</color>");
                 stateTxt.text=" | 状态: "+(live.State?.DisplayName??"无状态");
                 if(!inputField.isFocused)inputField.SetTextWithoutNotify(live.Gene.Value.ToString("F1"));

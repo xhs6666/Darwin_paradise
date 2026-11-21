@@ -19,7 +19,8 @@ namespace DarwinPark.Entities.Ecology
             if(valid&&EcologyQueries.Distance(locked.transform.position,member.transform.position)<=AntColonySettings.Current.feedRadius)return locked;
             var local=ColonyFoodSources.Nearest(member,true);
             if(local!=null){if(!nearbyOnly)member.State.plan.supply=local.State.id;return local;}
-            if(valid&&(nearbyOnly||!ColonyFoodSources.Urgent(member)))return nearbyOnly?null:locked;
+            // ★ 修复：已经锁定的远处补给可能因移动或入水而不可达，重新选择可实际抵达的资源。
+            if(valid&&(nearbyOnly||!ColonyFoodSources.Urgent(member)&&LandReachability.CanReach(member.Genes,locked)))return nearbyOnly?null:locked;
             // ★ 修复（防Bug回归）：饱食跌到紧急线后允许改走最近可吃块，不能为保持远处旧计划而饿死。
             member.State.plan.supply=null;
             if(nearbyOnly)return null;

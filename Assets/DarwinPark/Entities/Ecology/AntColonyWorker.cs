@@ -59,10 +59,13 @@ namespace DarwinPark.Entities.Ecology
                 // ★ 修复（防Bug回归）：王后移动后育幼送达点必须随之更新，避免永远送往旧位置。
                 if(state.deliveryNursery&&worker.Queen!=null)state.deliveryPoint=EcologyQueries.ToLocal(worker.Queen.transform.position);
                 var destination=EcologyQueries.ToWorld(state.deliveryPoint);
+                // ★ 修复：水中或隔岸的王后、补给点无法到达时，在当前可达陆地建补给，避免一直背着尸体等死。
+                if(!LandReachability.CanReach(worker.Genes,destination)&&LandReachability.CanReach(worker.Genes,worker.transform.position))
+                {destination=EcologyQueries.Surface(worker.transform.position);state.deliveryPoint=EcologyQueries.ToLocal(destination);}
                 if(EcologyQueries.Distance(worker.transform.position,destination)>settings.arrivalDistance)return;
                 float energy=carried!=null?carried.State.energy:ColonyResource.Biomass(live);
                 if(carried!=null)carried.Remove();
-                if(live!=null){live.gameObject.SetActive(false);Object.Destroy(live.gameObject);}
+                if(live!=null){EntityDeathSettlement.ObserveLoss(live,EntityLossCause.Harvest);live.gameObject.SetActive(false);Object.Destroy(live.gameObject);}
                 ColonyResource.Convert(worker.GroupId,destination,energy,state.deliveryNursery);
                 state.carriedResource=state.carriedLiving=state.resourceTarget=state.livingTarget=null;TrackCargo(worker,null);TrackTarget(worker);WorkerTaskQueue.Complete(worker);return;
             }
@@ -70,9 +73,9 @@ namespace DarwinPark.Entities.Ecology
             // ★ 修复（防Bug回归）：未取货时同样先解决饥饿，原任务保留，吃饱后继续执行。
             if(ColonyFeeding.Destination(worker,out _))return;
             var resource=ColonyResource.Find(state.resourceTarget);var plant=Entity(state.livingTarget);
-            if(resource!=null&&(!ColonyActivityRange.Contains(worker.Population,resource.transform.position)||!resource.Claim(worker)))
+            if(resource!=null&&(!WorkerTaskQueue.CanCollect(resource,worker)||!resource.Claim(worker)))
             {resource.Release(worker.Id);state.resourceTarget=null;resource=null;}
-            if(plant!=null&&(!Valid(plant,worker)||Claimed(plant,worker))){state.livingTarget=null;plant=null;}
+            if(plant!=null&&(!Valid(plant,worker)||!LandReachability.CanReach(worker.Genes,plant)||Claimed(plant,worker))){state.livingTarget=null;plant=null;}
             // ★ 适配：队列只领取首项，补给结束恢复它；失败目标自动跳过，后续任务不重新洗牌。
             WorkerTaskQueue.Select(worker);
             resource=ColonyResource.Find(state.resourceTarget);plant=Entity(state.livingTarget);TrackTarget(worker);

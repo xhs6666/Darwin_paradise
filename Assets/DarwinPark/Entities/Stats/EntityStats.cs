@@ -104,6 +104,17 @@ namespace DarwinPark.Entities.Stats
         {foreach(var value in values){_stats[value.id]=value.value;_maxStats[value.id]=value.max;}ValueRevision++;Ecology.EntityNeighborhood.Changed(GetComponent<EntityGeneController>());}
         public bool TryGet(string id, out float value) => _stats.TryGetValue(id, out value);
         public bool TryGetMaximum(string id,out float value)=>_maxStats.TryGetValue(id,out value);
+        // ★ 适配：稳定扣粮直接共享当前属性槽。只接受不会触发补仓、修复、夹紧或死亡的区间。
+        internal bool TryAdvanceLinearMetabolism(float cost,bool multipleSteps)
+        {
+            if(!(cost>=0)||!_stats.TryGetValue("nutrient",out float food)||
+                !_stats.TryGetValue("health",out float health)||!(health>0))return false;
+            float after=food-cost;
+            if(!(after>4)||health<100&&(multipleSteps||after>5)||
+                !_maxStats.TryGetValue("nutrient",out float capacity)||!(food<=capacity))return false;
+            if(food!=after){_stats["nutrient"]=after;ValueRevision++;}
+            return true;
+        }
         // ★ 适配：营养转移只需当前空位，不应每帧构造整份存档数值列表。
         public float CapacityRemaining(string id)=>_stats.TryGetValue(id,out float value)&&_maxStats.TryGetValue(id,out float maximum)?Mathf.Max(0,maximum-value):0;
 
@@ -111,8 +122,11 @@ namespace DarwinPark.Entities.Stats
         public void Feed(float amount)
         {
             if (amount <= 0 || !TryGet("nutrient", out float before)) return;
-            Modify("nutrient", amount);
-            TryGet("nutrient", out float after);
+            // ★ 适配：本次补给在一次读取中完成饱食更新和溢出计算，保留原来的夹紧和属性版本。
+            float maximum = _maxStats.TryGetValue("nutrient",out var limit)?limit:100f;
+            float after = Mathf.Clamp(before+amount,0f,maximum);
+            _stats["nutrient"]=after;
+            if(after!=before)ValueRevision++;
             float overflow = Mathf.Max(0, amount - (after - before));
             if (overflow > 0) Modify("storedNutrient", overflow);
         }
@@ -134,7 +148,13 @@ namespace DarwinPark.Entities.Stats
                 if(id=="health"&&delta<0)Simulation.EntityWorkScheduler.Wake(GetComponent<EntityGeneController>());
                 float after=Mathf.Clamp(before + delta, 0f, max);_stats[id] = after;if(after!=before)ValueRevision++;
                 // ★ 适配：同帧死亡或恢复立刻失效邻居计数；普通扣血不重建空间数据。
-                if(id=="health"&&(before>0)!=(after>0))Ecology.EntityNeighborhood.Changed(GetComponent<EntityGeneController>());
+                if(id=="health"&&(before>0)!=(after>0))
+                {
+                    Ecology.EntityNeighborhood.Changed(GetComponent<EntityGeneController>());
+                    // ★ 适配：零生命跨阈值同时影响本群领袖资格，立即通知局部群组索引。
+                    if(_population==null)_population=DarwinPark.Core.OptionalComponent.Read<Ecology.PopulationBehavior>(this);
+                    _population?.RefreshGroupIndex();
+                }
 
                 // ★ 核心修改：如果是扣血，触发变红闪烁
                 if (playHitFlash && id == "health" && delta < 0)

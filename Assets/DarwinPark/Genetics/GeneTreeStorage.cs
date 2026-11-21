@@ -40,6 +40,7 @@ namespace DarwinPark.Genetics
             if(Directory.Exists(directory)) foreach(var file in Directory.GetFiles(directory,"*.json",SearchOption.AllDirectories))
                 Add(result,File.ReadAllText(file),Path.GetFileNameWithoutExtension(file));
             else if(directory!=GenesFolder) throw new IOException("文件夹不存在："+directory);
+            NutritionEvolutionUpgrade.RestoreNutritionStates(result);
             return result;
         }
         private static void Add(Dictionary<string,string> map,string text,string name)
@@ -120,7 +121,7 @@ namespace DarwinPark.Genetics
         public static IEnumerable<TextAsset> RuntimeAssets()
         {
             Dictionary<string,string> catalog;
-            try { if(GeneRuntimeProfile.Catalog!=null){catalog=GeneRuntimeProfile.Catalog;Active=GeneRuntimeProfile.Tree;}else{catalog=ReadCatalog();Load();}Validate(Active,catalog); }
+            try { if(GeneRuntimeProfile.Catalog!=null){catalog=GeneRuntimeProfile.Catalog;Active=GeneRuntimeProfile.Tree;NutritionEvolutionUpgrade.RestoreNutritionStates(catalog);}else{catalog=ReadCatalog();Load();}Validate(Active,catalog); }
             catch(Exception ex){throw new InvalidDataException("新内容配置加载失败，未使用旧版本兜底："+ex.Message,ex); }
             return catalog.Select(k=>new TextAsset(k.Value){name=k.Key}).ToArray();
         }

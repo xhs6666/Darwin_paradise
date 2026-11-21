@@ -17,6 +17,15 @@ namespace DarwinPark.Entities.Ecology
         // ✦ 修复（Bug回归）：感知选目标时使用已观察坐标，不从可达性判断旁路读取目标的新位置。
         public static bool CanReach(EntityGeneController genes,DarwinEntity target,Vector3 observedPosition)
         {var planet=EcologyQueries.Planet;if(planet?.Data?.Navigation==null||genes.GetAttribute("swimSpeed")>0)return true;int a=Region(genes,genes.transform.position,planet);return a>0&&a==Region(target,observedPosition,planet);}
+        internal static bool CanReach(EntityGeneController genes,Vector3 point)
+        {
+            var planet=EcologyQueries.Planet;var graph=planet?.Data?.Navigation;
+            if(graph==null||genes.GetAttribute("swimSpeed")>0)return true;
+            int source=Region(genes,genes.transform.position,planet);
+            if(source<=0)return false;
+            int destination=graph.Closest(planet.transform.InverseTransformPoint(point).normalized);
+            return destination>=0&&graph.Regions[destination]==source;
+        }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset()=>_entries=new();
     }
 }

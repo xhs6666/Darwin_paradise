@@ -8,13 +8,14 @@ namespace DarwinPark.Genetics
     {
         public List<GeneInstance> Genes = new();
         public string BodyPlanId="organism_basic";
+        public ReproductiveSex Sex;
         public List<PartOverride> BodyOverrides=new();
 
         // Persistence snapshots keep gene instance identities and never consume the simulation RNG.
         public static Genome Snapshot(Genome source)
         {
             if(source==null)return null;
-            var copy=new Genome { BodyPlanId=source.BodyPlanId };
+            var copy=new Genome { BodyPlanId=source.BodyPlanId,Sex=source.Sex };
             foreach(var part in source.BodyOverrides)
                 copy.BodyOverrides.Add(new PartOverride{slotId=part.slotId,scale=part.scale,position=part.position,rotation=part.rotation});
             foreach(var gene in source.Genes)copy.Genes.Add(gene.Snapshot());
@@ -27,6 +28,7 @@ namespace DarwinPark.Genetics
             if (source == null) return null;
             var copy = new Genome();
             copy.BodyPlanId=source.BodyPlanId;
+            copy.Sex=source.Sex;
             foreach(var part in source.BodyOverrides)copy.BodyOverrides.Add(new PartOverride{slotId=part.slotId,scale=part.scale,position=part.position,rotation=part.rotation});
             foreach (var gene in source.Genes)
             {

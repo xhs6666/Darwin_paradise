@@ -108,6 +108,9 @@ namespace DarwinPark.EditorTools
                     populationGene.Value=20;successor.Genes.Recalculate();
                     if(originalQueen.Queen!=successor)throw new InvalidOperationException("同帧恢复种群表达后王后缓存未更新");
                     Results.Add("PASS: same-frame gene mode changes invalidate group/queen lookup");
+                    // ★ 修复（防Bug回归）：普通死亡、角色和模式变化保持局部更新，整表重建只用于显式回退。
+                    if(PopulationGroupIndex.BuildCount!=builds+1)throw new InvalidOperationException("局部成员变化触发了全表重建");
+                    Results.Add("PASS: local membership changes avoid global rebuild");
                     var worker=entities.Select(e=>e.GetComponent<AntColonyMember>()).First(m=>m.Role==AntRole.Worker);
                     var plantGenome=new Genome();plantGenome.Add(GeneInstance.Create("gene_growth",50,0));var previous=EntityRegistry.All.ToArray();DarwinEntity.Spawner(plantGenome,worker.transform.position,"运输索引验证");var plant=EntityRegistry.All.Single(e=>!previous.Contains(e));string plantId=EcologyIdentity.Of(plant);
                     worker.State.livingTarget=plantId;worker.State.scan=1;worker.Advance(.01f);

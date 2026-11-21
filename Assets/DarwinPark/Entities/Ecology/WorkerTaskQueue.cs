@@ -22,6 +22,11 @@ namespace DarwinPark.Entities.Ecology
         private static int WorkIndex(List<PlannedEntityTask> tasks)=>tasks.Count>0&&tasks[0].kind==PlannedTaskKind.Feed?1:0;
         // ★ 适配：纯查询不为等待批次的空闲工匠创建计划。
         internal static bool HasWork(AntColonyMember worker)=>worker.State.plan?.tasks is List<PlannedEntityTask> tasks&&WorkIndex(tasks)<tasks.Count;
+        // ★ 新增：合法尸体还必须可实际抵达，队头和新候选使用相同规则。
+        internal static bool CanCollect(ColonyResource resource,AntColonyMember worker)=>ColonyCorpseAccess.Available(resource,worker)&&
+            ColonyActivityRange.Contains(worker.Population,resource.transform.position)&&
+            (EcologyQueries.Distance(worker.transform.position,resource.transform.position)<=AntColonySettings.Current.transportReach||
+             LandReachability.CanReach(worker.Genes,resource));
         public static void Complete(AntColonyMember worker)
         {var tasks=Tasks(worker);int i=WorkIndex(tasks);if(i<tasks.Count)tasks.RemoveAt(i);}
         public static void PickedUp(AntColonyMember worker)
@@ -43,8 +48,8 @@ namespace DarwinPark.Entities.Ecology
                 var task=tasks[current];
                 if(task.kind==PlannedTaskKind.Deliver&&(!string.IsNullOrEmpty(state.carriedResource)||!string.IsNullOrEmpty(state.carriedLiving)))return;
                 var resource=task.kind==PlannedTaskKind.CollectCorpse?ColonyResource.Find(task.target):null;var entity=task.kind==PlannedTaskKind.CollectLiving?EcologyIdentity.Find(task.target):null;
-                if(resource!=null&&ColonyCorpseAccess.Available(resource,worker)&&ColonyActivityRange.Contains(worker.Population,resource.transform.position)&&resource.Claim(worker)){state.resourceTarget=task.target;state.livingTarget=null;return;}
-                if(entity!=null&&AntColonyWorker.Valid(entity,worker)&&!AntColonyWorker.Claimed(entity,worker)){state.livingTarget=task.target;state.resourceTarget=null;return;}
+                if(resource!=null&&CanCollect(resource,worker)&&resource.Claim(worker)){state.resourceTarget=task.target;state.livingTarget=null;return;}
+                if(entity!=null&&AntColonyWorker.Valid(entity,worker)&&LandReachability.CanReach(worker.Genes,entity)&&!AntColonyWorker.Claimed(entity,worker)){state.livingTarget=task.target;state.resourceTarget=null;return;}
                 tasks.RemoveAt(current);state.resourceTarget=state.livingTarget=null;
             }
             if(state.scan>0)return;state.scan=AntColonySettings.Current.scanInterval;
@@ -53,10 +58,10 @@ namespace DarwinPark.Entities.Ecology
             var origin=worker.transform.position;var settings=AntColonySettings.Current;int limit=SimulationOptimization.Current.taskQueue?SimulationOptimization.Current.workerQueueLimit:1;
             ResourceCoordinates.Query(origin,settings.transportSearchRadius,true,true,Resources);
             Resources.Sort((a,b)=>(a.position-origin).sqrMagnitude.CompareTo((b.position-origin).sqrMagnitude));
-            foreach(var item in Resources){var r=item.resource;if(tasks.Count>=limit)break;if(ColonyCorpseAccess.Available(r,worker)&&!r.HasLiveClaim&&ColonyActivityRange.Contains(Circles,item.position)&&Included.Add(r.State.id))tasks.Add(new PlannedEntityTask{kind=PlannedTaskKind.CollectCorpse,target=r.State.id});}Resources.Clear();
+            foreach(var item in Resources){var r=item.resource;if(tasks.Count>=limit)break;if(ColonyCorpseAccess.Available(r,worker)&&!r.HasLiveClaim&&ColonyActivityRange.Contains(Circles,item.position)&&(EcologyQueries.Distance(origin,item.position)<=settings.transportReach||LandReachability.CanReach(worker.Genes,r))&&Included.Add(r.State.id))tasks.Add(new PlannedEntityTask{kind=PlannedTaskKind.CollectCorpse,target=r.State.id});}Resources.Clear();
             EntityCoordinateGrid.Query(origin,ResourceCoordinates.BroadRadius(origin,settings.transportSearchRadius),Entities);
             Entities.Sort((a,b)=>(a.position-origin).sqrMagnitude.CompareTo((b.position-origin).sqrMagnitude));
-            foreach(var item in Entities){var e=item.entity;if(tasks.Count>=limit)break;if(EcologyQueries.Distance(origin,item.position)<=settings.transportSearchRadius&&ColonyActivityRange.Contains(Circles,item.position)&&AntColonyWorker.Valid(e,worker,Circles)&&!AntColonyWorker.Claimed(e,worker)){string id=EcologyIdentity.Of(e);if(Included.Add(id))tasks.Add(new PlannedEntityTask{kind=PlannedTaskKind.CollectLiving,target=id});}}Entities.Clear();Included.Clear();Circles.Clear();
+            foreach(var item in Entities){var e=item.entity;if(tasks.Count>=limit)break;if(EcologyQueries.Distance(origin,item.position)<=settings.transportSearchRadius&&ColonyActivityRange.Contains(Circles,item.position)&&AntColonyWorker.Valid(e,worker,Circles)&&LandReachability.CanReach(worker.Genes,e)&&!AntColonyWorker.Claimed(e,worker)){string id=EcologyIdentity.Of(e);if(Included.Add(id))tasks.Add(new PlannedEntityTask{kind=PlannedTaskKind.CollectLiving,target=id});}}Entities.Clear();Included.Clear();Circles.Clear();
             // 下一项在同一次推进激活，完成任务不必再等待扫描周期。
             if(current<tasks.Count)Select(worker);
         }

@@ -100,6 +100,11 @@
       "error": false
     },
     {
+      "id": "gene_sex_determination",
+      "position": {"x": 440, "y": 420},
+      "error": false
+    },
+    {
       "id": "gene_oviparous",
       "position": {
         "x": 480,
@@ -229,6 +234,12 @@
     {
       "from": "gene_reproduction",
       "to": "gene_sexual",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_sexual",
+      "to": "gene_sex_determination",
       "kind": "evolution",
       "value": 100
     },

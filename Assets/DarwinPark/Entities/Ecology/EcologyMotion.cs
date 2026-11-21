@@ -8,8 +8,11 @@ namespace DarwinPark.Entities.Ecology
     // ★ 修复（防Bug回归）：逃离 > 群体命令 > 领地边界 > 配置的实体状态；领地不再无条件抢占觅食。
     public static class EcologyMotion
     {
-        public static bool Immobilized(EntityGeneController genes)=>ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null||ActiveSimulationBatch.Read<ParasiteBehavior>(genes)?.Active==true||ActiveSimulationBatch.Read<EggIncubation>(genes)?.Incubating==true||AntColonyWorker.IsCarried(ActiveSimulationBatch.Read<DarwinEntity>(genes));
+        public static bool Immobilized(EntityGeneController genes)=>ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null||ActiveSimulationBatch.Read<ParasiteBehavior>(genes)?.Active==true||genes?.IsIncubating==true||AntColonyWorker.IsCarried(ActiveSimulationBatch.Read<DarwinEntity>(genes));
         public static bool Directive(EntityGeneController genes,out Vector3 point,out DarwinEntity target,out float multiplier)
+            =>Directive(genes,out point,out target,out multiplier,false);
+
+        internal static bool Directive(EntityGeneController genes,out Vector3 point,out DarwinEntity target,out float multiplier,bool starving)
         {
             target=null;point=genes.transform.position;multiplier=1;
             // ★ 适配：补给插队先维持生命，原反击/运输命令仍保留，完成后恢复。
@@ -27,6 +30,8 @@ namespace DarwinPark.Entities.Ecology
             if(territory!=null&&territory.Active&&territory.EvictionRemaining>0)return territory.Destination(out point,out multiplier);
             if(population!=null&&population.Destination(out point,out target))return true;
             if(territory!=null&&territory.Destination(out point,out multiplier))return true;
+            // ★ 修复（防Bug回归）：具备捕食资格且口粮归零时，例行领地巡逻和休息让位给觅食。
+            if(starving)return false;
             // ★ 修复（防Bug回归）：休息及状态回退不能落回行动基因的自动捕食；反击已在前面由真实受击意图处理。
             if(PatrolRhythm.Defensive(genes))
             {

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using DarwinPark.Core;
 using DarwinPark.Entities.Logic;
 using DarwinPark.Entities.Stats;
+using DarwinPark.Genetics;
 using UnityEngine;
 
 namespace DarwinPark.Entities.Ecology
@@ -14,6 +15,7 @@ namespace DarwinPark.Entities.Ecology
         private static bool Valid(EntityGeneController owner,DarwinEntity entity,float range,float required)
         {
             if(entity==null||entity.Genes==owner||!EcologyQueries.Alive(entity)||AntColonyReproduction.BlocksOrdinary(entity.Genes)||entity.Genes.CurrentAge!=AgeState.Adult||entity.Genes.IsGestating||(entity.transform.position-owner.transform.position).sqrMagnitude>range*range)return false;
+            if(!SexTraits.AcceptsMate(owner.Evaluation,entity.Genes.Evaluation))return false;
             var stats=entity.GetComponent<EntityStats>();if(stats==null||!stats.TryGet("storedNutrient",out var reserve)||reserve<required)return false;
             foreach(var gene in entity.Genes.Genome.Genes)if(entity.Genes.GetLogic(gene) is ReproductionGeneLogic&&GeneBehaviorAuthority.IsPrimary<ReproductionGeneLogic>(entity.Genes,gene)&&entity.Genes.GetEvaluation(gene)?.State?.StateId=="sexual")return true;
             return false;

@@ -28,7 +28,7 @@ namespace DarwinPark.Genetics
         public float copyStrength=1;
         public List<string> missingStateIds=new();
         // ★ 新增：模板、默认实体和放置统一恢复基因状态，不能把禁用、缺失状态或复制强度丢掉。
-        public GeneInstance CreateInstance(){var gene=GeneInstance.Create(definitionId,value,tier);if(!string.IsNullOrEmpty(stateId))gene.StateId=stateId;gene.Enabled=enabled;gene.CopyStrength=copyStrength;gene.MissingStateIds=new List<string>(missingStateIds);return gene;}
+        public GeneInstance CreateInstance(){var gene=GeneInstance.Create(definitionId,value,tier);gene.Enabled=enabled;gene.CopyStrength=copyStrength;gene.MissingStateIds=new List<string>(missingStateIds);return gene;}
     }
 
 }

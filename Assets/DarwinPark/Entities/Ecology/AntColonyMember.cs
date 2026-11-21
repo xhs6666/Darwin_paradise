@@ -58,7 +58,7 @@ namespace DarwinPark.Entities.Ecology
         // ★ 修复（防Bug回归）：固定分工的文本只在变化时解析，不能每次读取移动属性都重新解析枚举。
         public AntRole Role {get{if(_roleText!=State.role){_roleText=State.role;_role=Enum.TryParse<AntRole>(State.role,out var role)?role:AntRole.None;}return _role;}}
         public bool Active=>Population!=null&&Population.Active&&Population.Mode==EcologySettings.Load().antState;
-        public bool Young=>Genes.CurrentAge==AgeState.Infant||OptionalComponent.Read<EggIncubation>(this)?.Incubating==true;
+        public bool Young=>Genes.CurrentAge==AgeState.Infant||Genes.IsIncubating;
         public string GroupId=>Population.GroupId;
         public string Id=>EcologyIdentity.Of(Entity);
         public IEnumerable<AntColonyMember> Group=>Population.GroupMembers.Select(p=>DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(p)).Where(m=>m!=null&&m.Active);
@@ -85,8 +85,12 @@ namespace DarwinPark.Entities.Ecology
         private CentralGeneLogic _dispatcher;
         private float _roleElapsed, _roleRemaining;
         private string _roleWork;
-        private bool _roleYoung, _roleRelief, _roleFeeding;
+        private bool _roleYoung, _roleRelief, _roleHunt, _roleFeeding;
+        private bool _soldierStarving;
         internal bool ReliefWorker {get;set;}
+        internal bool EmergencyHunter {get;private set;}
+        // ★ 适配：临时任务由王后调配，出生分工、基因锁和存档身份仍使用 Role。
+        public AntRole WorkingRole=>ReliefWorker?AntRole.Worker:EmergencyHunter?AntRole.Soldier:Role;
         private float _assignedLandSpeed;
         internal float AssignedLandSpeed(AntColonyMember queen)=>_orderQueen==queen&&_orderRevision==Genes.LogicRevision
             ?_assignedLandSpeed:EcologyMotion.MobileLandSpeed(Genes);
@@ -94,10 +98,11 @@ namespace DarwinPark.Entities.Ecology
         // ★ 适配：派工者按群关系和王后表达版本失效，子步无需重复选择同一个中枢。
         internal CentralGeneLogic Dispatcher(out AntColonyMember queen)
         {
-            if(_dispatchRevision!=PopulationGroupIndex.Revision||_dispatchQueen!=null&&!_dispatchQueen.gameObject.activeInHierarchy)
+            long revision=PopulationGroupIndex.GroupRevision(Population);
+            if(_dispatchRevision!=revision||_dispatchQueen!=null&&!_dispatchQueen.gameObject.activeInHierarchy)
             {
                 _dispatchQueen=Queen;
-                _dispatchRevision=PopulationGroupIndex.Revision;
+                _dispatchRevision=PopulationGroupIndex.GroupRevision(Population);
                 _dispatchGeneRevision=-1;
                 _dispatcher=null;
             }
@@ -110,6 +115,7 @@ namespace DarwinPark.Entities.Ecology
             return queen!=null?_dispatcher:null;
         }
         internal bool Carrying=>!string.IsNullOrEmpty(State.carriedResource)||!string.IsNullOrEmpty(State.carriedLiving);
+        internal bool CanChangeWork=>!Carrying&&string.IsNullOrEmpty(WorkTarget)&&!EntityActivityPlan.BlocksAutomatic(this);
         private readonly Dictionary<string,float> _suppression=new Dictionary<string,float>();
         private string _suppressionRole;
         private void Awake(){Genes=GetComponent<EntityGeneController>();Entity=GetComponent<DarwinEntity>();Population=DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(this);}
@@ -123,7 +129,7 @@ namespace DarwinPark.Entities.Ecology
         {
             if(group!=null)Population.JoinColony(group,role==AntRole.Queen);
             State.role=role.ToString();State.lockedGenome=AntColonySettings.Current.Rule(role).frozenGenome?JsonUtility.ToJson(Genes.Genome):null;
-            PopulationGroupIndex.Invalidate();
+            Population.RefreshGroupIndex();
             Genes.IsGestating=false;_suppressionRole=null;Genes.Recalculate();
             if(GetComponent<ColonyMemberMarker>()==null)gameObject.AddComponent<ColonyMemberMarker>();
             if(role==AntRole.Queen)EnsureSupplyPoints();
@@ -132,7 +138,10 @@ namespace DarwinPark.Entities.Ecology
         {
             var source=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(parent);if(source==null||!source.Active||child==null)return;
             var pop=DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(child);if(pop==null)return;
-            var member=Ensure(pop);member.Assign(source.ChooseBirthRole(),source.GroupId);
+            var member=Ensure(pop);
+            var role=source.ChooseBirthRole();
+            if(role==AntRole.Reproductive&&child.Genes.Evaluation.Sex==ReproductiveSex.Male)role=AntRole.Worker;
+            member.Assign(role,source.GroupId);
         }
         public AntRole ChooseBirthRole()
         {
@@ -154,8 +163,13 @@ namespace DarwinPark.Entities.Ecology
 
         internal bool AdvanceNeeds(float dt)
         {
-            if(Role==AntRole.None)Assign(Population.LeaderFlag?AntRole.Queen:ChooseBirthRole());
-            if(Simulation.ActiveSimulationBatch.Read<EggIncubation>(Genes)?.Incubating==true)return false;
+            if(Role==AntRole.None)
+            {
+                bool male=Genes.Evaluation.Sex==ReproductiveSex.Male;
+                var role=!male&&(Population.LeaderFlag||Genes.Evaluation.Sex==ReproductiveSex.Female&&Queen==null)?AntRole.Queen:ChooseBirthRole();
+                Assign(male&&(role==AntRole.Reproductive||role==AntRole.Queen)?AntRole.Worker:role);
+            }
+            if(Genes.IsIncubating)return false;
             ColonyResource.Feed(this,dt);
             return true;
         }
@@ -165,11 +179,17 @@ namespace DarwinPark.Entities.Ecology
             // ★ 适配：只在主动性能采样期间计时，定位完整场景的实际消耗。
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.ColonyTasks);
             State.scan-=dt;State.reproductionCooldown=Mathf.Max(0,State.reproductionCooldown-dt);
-            if(OptionalComponent.Read<EggIncubation>(this)?.Incubating==true)return;
-            if(Young&&!ReliefWorker){Activity=ColonyActivity.Young;return;}
+            if(Genes.IsIncubating)return;
+            if(Young&&!ReliefWorker&&!EmergencyHunter&&!emergencyCollector&&!(Role==AntRole.Queen&&Carrying))
+            {if(Role==AntRole.Queen&&State.startup!=null)State.startup.collecting=false;Activity=ColonyActivity.Young;return;}
             // ★ 新增：用户计划接管行为时暂存原分工任务，不覆盖顺序或丢弃正在搬运的货物。
             if(EntityActivityPlan.BlocksAutomatic(this))return;
-            if(Role==AntRole.Reproductive){BeginFounding();return;}
+            if(Role==AntRole.Reproductive)
+            {
+                if(Genes.Evaluation.Sex==ReproductiveSex.Male)Assign(AntRole.Worker);
+                else BeginFounding();
+                return;
+            }
             if(State.founding)
             {
                 // ★ 修复（防Bug回归）：迁居途中也必须先补给，原定建群点保留，不能带着饥饿一直赶路。
@@ -180,31 +200,35 @@ namespace DarwinPark.Entities.Ecology
                 return;
             }
             if(Role==AntRole.Queen){Activity=ColonyActivity.Reproduce;ColonyFoundingSupport.Advance(this,dt,emergencyCollector,adultWorkers);AntColonyReproduction.Advance(this,dt);return;}
-            if(Role==AntRole.Worker){AntColonyWorker.Advance(this,dt);return;}
+            if(WorkingRole==AntRole.Worker){AntColonyWorker.Advance(this,dt);return;}
             if(Role==AntRole.Mate){Activity=ColonyActivity.Mate;return;}
             AdvanceSoldier(dt);
         }
 
         internal void AdvanceLocalRole(float dt)
         {
-            ReliefWorker=Young&&Role==AntRole.Worker&&Carrying;
+            ReliefWorker=Role!=AntRole.Queen&&Carrying&&(Role!=AntRole.Worker||Young);
+            EmergencyHunter=false;
             AdvanceRole(dt+_roleElapsed);
             _roleElapsed=0;
             _roleQueen=null;
         }
 
         // ★ 新增：派工间隔按游戏时间累加。携带与交付保持实时，空闲成员无需每帧重查分工。
-        internal void AdvanceDispatchedRole(AntColonyMember queen,float dt,bool relief)
+        internal void AdvanceDispatchedRole(AntColonyMember queen,float dt,bool relief,bool emergencyHunter)
         {
             bool young=Young;
             bool carrying=Carrying;
-            ReliefWorker=relief||young&&Role==AntRole.Worker&&carrying;
+            // 已领取的货物跨存档和换班都要先送完，临时分工本身由王后重新计算。
+            ReliefWorker=relief||carrying&&(Role!=AntRole.Worker||young);
+            EmergencyHunter=emergencyHunter&&!ReliefWorker;
             string work=WorkTarget;
             _roleElapsed+=dt;
             _roleRemaining-=dt;
-            bool changed=_roleQueen!=queen||_roleYoung!=young||_roleRelief!=ReliefWorker||
+            bool changed=_roleQueen!=queen||_roleYoung!=young||_roleRelief!=ReliefWorker||_roleHunt!=EmergencyHunter||
                 _roleWork!=work||_roleFeeding!=(State.plan?.feeding==true)||_orderRevision!=Genes.LogicRevision;
             if(!changed&&!carrying&&_roleRemaining>0)return;
+            if(_roleRelief&&!ReliefWorker&&Role!=AntRole.Worker)AntColonyWorker.Release(this);
             var settings=SimulationOptimization.Current;
             if(_roleQueen!=queen)
             {
@@ -212,7 +236,8 @@ namespace DarwinPark.Entities.Ecology
                 _roleRemaining=settings.decisionSeconds*(1+phase);
             }
             else if(_roleRemaining<=0)_roleRemaining=settings.decisionSeconds;
-            _roleQueen=queen;_roleYoung=young;_roleRelief=ReliefWorker;
+            if(_roleHunt!=EmergencyHunter){State.scan=0;HuntTarget=null;}
+            _roleQueen=queen;_roleYoung=young;_roleRelief=ReliefWorker;_roleHunt=EmergencyHunter;
             AdvanceRole(_roleElapsed);
             if(this!=null&&GroupId==queen.GroupId)AssignMovement(queen,_roleElapsed);
             _roleElapsed=0;
@@ -265,15 +290,20 @@ namespace DarwinPark.Entities.Ecology
             State.foundingPoint=EcologyQueries.ToLocal(EcologyQueries.Surface(center+tangent*Radius*AntColonySettings.Current.foundingDistanceRatio));
             State.founding=true;State.supplyPoints.Clear();Assign(AntRole.Queen,Guid.NewGuid().ToString("N"));State.supplyPoints.Clear();
             // ★ 新增：在种群标识变化的真实建群入口记录来源，而不是按地理接近猜测谱系。
-            PopulationArchive.RecordFounding(parentGroup,GroupId,Population.Mode,Entity.DisplayName);
+            PopulationArchive.RecordFounding(parentGroup,GroupId,Population.Mode);
+            Population.ApplyPopulationName(PopulationArchive.Find(GroupId));
             Activity=ColonyActivity.Founding;
         }
         private void AdvanceSoldier(float dt)
         {
             // ★ 修复（防Bug回归）：持续可见的猎物不能永久占据饥饿士兵的补给优先级。
-            if(ColonyFeeding.Destination(this,out _))return;
+            if(ColonyFeeding.Destination(this,out _)){_soldierStarving=false;return;}
+            bool starving=EcologyEnergyBudget.IsStarving(Simulation.ActiveSimulationBatch.Read<Stats.EntityStats>(Genes));
+            bool urgent=starving&&!_soldierStarving;
+            _soldierStarving=starving;
             if(!PerceivedTargets.Valid(Genes,HuntTarget,false,out _))HuntTarget=null;
-            if(State.scan<=0&&Simulation.ActionDecisionCadence.RoutineTurn(Genes))
+            // ★ 适配：无补给且饱食归零时跳过上次击杀后的巡逻等待，后续仍遵循扫描间隔。
+            if(urgent||State.scan<=0&&Simulation.ActionDecisionCadence.RoutineTurn(Genes))
             {
                 State.scan=AntColonySettings.Current.scanInterval;
                 // ★ 适配：士兵从观察收件箱选择，不再为每次巡猎排序全体活体。
@@ -302,17 +332,17 @@ namespace DarwinPark.Entities.Ecology
             if(checkSupply&&ColonyFeeding.Destination(this,out point))return true;
             if(State.founding){point=EcologyQueries.ToWorld(State.foundingPoint);return true;}
             // ★ 修复（防Bug回归）：跟随终点是各自站位，不能让同群成员持续向王后的身体中心挤压。
-            if(Young&&!ReliefWorker||Role==AntRole.Mate){point=ColonyFormation.Home(this,Center,AntColonySettings.Current.feedRadius*.8f);return true;}
+            if(Young&&!ReliefWorker&&!EmergencyHunter&&!ColonyFoundingSupport.Collecting(this)||Role==AntRole.Mate){point=ColonyFormation.Home(this,Center,AntColonySettings.Current.feedRadius*.8f);return true;}
             // ★ 适配：工匠成年前王后可以临时执行采集/运输，继续共用原有实际货物与扣粮路径。
-            if(Role==AntRole.Worker||ColonyFoundingSupport.Collecting(this)){point=AntColonyWorker.Destination(this);return true;}
-            if(Role==AntRole.Soldier&&PerceivedTargets.Valid(Genes,HuntTarget,false,out point)){target=HuntTarget;return true;}
-            if(Role==AntRole.Soldier&&State.patrolRemaining>0)
+            if(WorkingRole==AntRole.Worker||ColonyFoundingSupport.Collecting(this)){point=AntColonyWorker.Destination(this);return true;}
+            if(WorkingRole==AntRole.Soldier&&PerceivedTargets.Valid(Genes,HuntTarget,false,out point)){target=HuntTarget;return true;}
+            if(WorkingRole==AntRole.Soldier&&State.patrolRemaining>0)
             {
                 // ★ 适配：巡逻路径与捕猎、图层使用同一批王后和补给活动中心。
                 var circle=ColonyActivityRange.PatrolCircle(this);
                 point=ColonyFormation.Landward(this,ColonyActivityRange.Boundary(circle,State.circleAngle,AntColonySettings.Current.soldierPatrolRadiusRatio));
             }
-            else if(Role==AntRole.Soldier)point=ColonyFormation.Home(this,Center,Radius*.75f);
+            else if(WorkingRole==AntRole.Soldier)point=ColonyFormation.Home(this,Center,Radius*.75f);
             return true;
         }
         public bool TrySupplyDestination(out Vector3 point)
@@ -331,6 +361,11 @@ namespace DarwinPark.Entities.Ecology
             if(Frozen&&!string.IsNullOrEmpty(State.lockedGenome)&&JsonUtility.ToJson(Genes.Genome)!=State.lockedGenome)
                 Genes.Genome=JsonUtility.FromJson<Genome>(State.lockedGenome);
         }
+        // ★ 修复（防Bug回归）：已授权的人工修改成为新的遗传基线，分工仍锁定自然变异。
+        public void AcceptManualGeneEdit()
+        {
+            if(Frozen)State.lockedGenome=JsonUtility.ToJson(Genes.Genome);
+        }
         public static IReadOnlyDictionary<string,float> ExpressionSuppression(EntityGeneController genes)
         {
             var member=OptionalComponent.Read<AntColonyMember>(genes);if(member==null||!member.Active||member.Role==AntRole.None)return null;
@@ -348,12 +383,13 @@ namespace DarwinPark.Entities.Ecology
         {
             var member=Simulation.ActiveSimulationBatch.Read<AntColonyMember>(genes);if(member==null||!member.Active||member.Role==AntRole.None)return value;
             var rule=AntColonySettings.Current.Rule(member.Role);
-            if(id=="attack")return member.Young?0:value*rule.attackMultiplier;
+            if(id=="attack")return member.WorkingRole==AntRole.Soldier&&(!member.Young||member.EmergencyHunter)
+                ?value*AntColonySettings.Current.Rule(AntRole.Soldier).attackMultiplier:0;
             if(id=="moveSpeed")return value*(member.State.founding?1:rule.moveMultiplier);
             return value;
         }
         public AntColonyMemberSave Capture()=>State.Snapshot();
-        public void Suspend(){AntColonyWorker.Release(this);HuntTarget=null;_orderQueen=null;_roleQueen=null;_roleElapsed=0;ReliefWorker=false;}
-        public void Restore(AntColonyMemberSave state){if(state==null||!state.HasData)return;State=state.Snapshot();if(State.partnerGenome?.Genes?.Count==0)State.partnerGenome=null;_suppressionRole=null;PopulationGroupIndex.Invalidate();Genes.Recalculate();Population.EnsureMembership();if(GetComponent<ColonyMemberMarker>()==null)gameObject.AddComponent<ColonyMemberMarker>();}
+        public void Suspend(){AntColonyWorker.Release(this);HuntTarget=null;_orderQueen=null;_roleQueen=null;_roleElapsed=0;ReliefWorker=EmergencyHunter=false;}
+        public void Restore(AntColonyMemberSave state){if(state==null||!state.HasData)return;State=state.Snapshot();if(State.partnerGenome?.Genes?.Count==0)State.partnerGenome=null;_suppressionRole=null;Population.RefreshGroupIndex();Genes.Recalculate();Population.EnsureMembership();if(GetComponent<ColonyMemberMarker>()==null)gameObject.AddComponent<ColonyMemberMarker>();}
     }
 }

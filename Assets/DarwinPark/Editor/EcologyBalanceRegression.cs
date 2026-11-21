@@ -98,7 +98,9 @@ namespace DarwinPark.EditorTools
             var reproduction=(ReproductionGeneLogic)plant.Genes.GetLogic(rep);float original=reproduction.CalculateGestationTime(1);
             var nutrition=plant.Genes.Genome.Genes.Single(g=>g.DefinitionId=="gene_nutrition");nutrition.Value=30;plant.Genes.Recalculate();float inhibited=reproduction.CalculateGestationTime(1);
             Check(inhibited>original,"营养基因对繁殖基因的促进改变有效孵化速度和实际孕育时长");nutrition.Value=50;plant.Genes.Recalculate();
-            Check(reproduction.CalculateGestationTime(.01f)==70&&reproduction.CalculateGestationTime(100)==300,"孕育仍遵守 7～30 游戏日边界");
+            var timing=GestationTimingSettings.Current;float secondsPerDay=LifeCycleSettings.Load().secondsPerDay;
+            Check(reproduction.CalculateGestationTime(.01f)>=timing.minimumDays*secondsPerDay&&
+                reproduction.CalculateGestationTime(100)<=timing.maximumDays*secondsPerDay,"孕育遵守配置的游戏日边界");
             var stats=plant.GetComponent<EntityStats>();stats.TryGet("storedNutrient",out float beforeReserve);
             var nutritionLogic=plant.Genes.GetLogic(nutrition);nutritionLogic.OnUpdate(1);stats.TryGet("storedNutrient",out float afterReserve);
             Check(afterReserve>beforeReserve,"植物营养生产溢出进入储存，能够积累繁殖预算");
@@ -149,19 +151,21 @@ namespace DarwinPark.EditorTools
             // ★ 新增：模拟真实旧档中约 272 秒剩余孕育和 150 秒休养，验证不因恢复生长而在生产前老死。
             var legacyParent=Spawn(center);Adult(legacyParent);legacyParent.Genes.IsGestating=true;legacyParent.Genes.Recalculate();
             var legacyGene=legacyParent.Genes.Genome.Genes.Single(g=>g.DefinitionId=="gene_reproduction");var legacyLogic=(ReproductionGeneLogic)legacyParent.Genes.GetLogic(legacyGene);
-            legacyLogic.RestoreState(new ReproductionSaveState{gene=legacyGene.InstanceId,gestation=272});
+            float legacyDuration=(timing.maximumDays+1)*secondsPerDay;
+            legacyLogic.RestoreState(new ReproductionSaveState{gene=legacyGene.InstanceId,gestation=legacyDuration});
             var restingParent=Spawn(center+Vector3.right*3);Adult(restingParent);
             var restingGene=restingParent.Genes.Genome.Genes.Single(g=>g.DefinitionId=="gene_reproduction");var restingLogic=(ReproductionGeneLogic)restingParent.Genes.GetLogic(restingGene);
             restingLogic.RestoreState(new ReproductionSaveState{gene=restingGene.InstanceId,cooldown=150});
             var oldWorld=JsonUtility.FromJson<WorldSaveData>(JsonUtility.ToJson(read));oldWorld.ecologyBalanceSettings=null;
             oldWorld.entities=new List<EntitySaveState>{EntitySaveState.Capture(legacyParent),EntitySaveState.Capture(restingParent)};
-            Check(EcologyLegacySaveUpgrade.Apply(oldWorld,EntityRegistry.All)==2&&legacyLogic.CaptureState().gestation<100&&restingLogic.CaptureState().cooldown==5,"旧孕育/休养收纳到新周期，不重置生命周期或重复扣储备");
+            float cooldown=EcologyReproductionTiming.CooldownSeconds(restingParent.Genes);
+            Check(EcologyLegacySaveUpgrade.Apply(oldWorld,EntityRegistry.All)>=1&&legacyLogic.CaptureState().gestation<legacyDuration&&restingLogic.CaptureState().cooldown==Mathf.Min(150,cooldown),"旧孕育/休养收纳到新周期，不重置生命周期或重复扣储备");
             float remaining=legacyLogic.CaptureState().gestation;legacyLogic.OnUpdate(1);
             Check(EcologyLegacySaveUpgrade.Apply(oldWorld,EntityRegistry.All)==0&&Mathf.Abs(legacyLogic.CaptureState().gestation-(remaining-1))<.001f,"已迁移世界再次检查不重置剩余孕育");
             string upgradedFile=Path.Combine(Folder,"legacy-upgraded.json");WorldSaveStore.Write(oldWorld,upgradedFile);
             var upgradedWorld=WorldSaveStore.Read(upgradedFile);
-            Check(upgradedWorld.ecologyBalanceSettings==EcologyBalanceSettings.CurrentJson&&upgradedWorld.entities[0].reproduction.Single().gestation<100,"旧计时迁移和规则标记同步写盘读取");
-            for(int step=0;step<1000&&EntityRegistry.All.Count==2;step++){legacyParent.Genes.AdvanceSimulation(.1f);Vitals.Invoke(legacyParent.GetComponent<EntityVitals>(),new object[]{.1f});}
+            Check(upgradedWorld.ecologyBalanceSettings==EcologyBalanceSettings.CurrentJson&&upgradedWorld.entities[0].reproduction.Single().gestation<legacyDuration,"旧计时迁移和规则标记同步写盘读取");
+            for(int step=0;step<Mathf.CeilToInt(remaining*10)+100&&EntityRegistry.All.Count==2;step++){legacyParent.Genes.AdvanceSimulation(.1f);Vitals.Invoke(legacyParent.GetComponent<EntityVitals>(),new object[]{.1f});}
             Check(EcologyQueries.Alive(legacyParent)&&EntityRegistry.All.Count>2,"旧长孕育实体在新规则下实际存活并产下后代");Cleanup();
             if(SessionState.GetBool(QuickKey,false))yield break;
             foreach(int seed in new[]{17,41,83})

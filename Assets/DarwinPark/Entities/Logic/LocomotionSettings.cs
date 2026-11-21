@@ -7,7 +7,7 @@ namespace DarwinPark.Entities.Logic
     [Serializable]
     public sealed class LocomotionSettings
     {
-        public float hungerThreshold = 8, attackReach = .5f, attackInterval = 1;
+        public float hungerThreshold = 8, attackReach = .5f, attackInterval = 1, contactSenseRadius = 2f;
         // ★ 适配：正常近距离猎食的收益须覆盖代谢与移动消耗。
         public float grazeDamage = 20, biteNutrition = .65f, killNutrition = 12;
         public float wanderInterval = 6, wanderDistance = 20, wanderSpeedRatio = .4f, steering = 12;

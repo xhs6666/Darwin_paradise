@@ -36,7 +36,7 @@ namespace DarwinPark.UI
             _next=Time.unscaledTime+refreshInterval;if(WorldRuntimeGate.Ready&&!WorldAuthority.IsReplica)PopulationArchive.Observe();_groups.Clear();
             // ★ 适配：历史种群再多也只扫描一次存活实体，避免每个已灭绝档案都重新遍历全地图。
             var leaders=EntityRegistry.All.Where(EcologyQueries.Alive).Select(e=>e.GetComponent<PopulationBehavior>()).Where(p=>p!=null&&p.Active&&!string.IsNullOrEmpty(p.GroupId)).GroupBy(p=>p.GroupId).ToDictionary(g=>g.Key,g=>g.First());
-            foreach(var record in PopulationArchive.All.OrderByDescending(r=>r.current).ThenBy(r=>r.firstSeen))
+            foreach(var record in PopulationArchive.Ordered(PopulationArchive.All))
             {
                 leaders.TryGetValue(record.id,out var pop);
                 _groups.Add(new GroupRow{Id=record.id,Name=record.name,Mode=record.mode,Count=record.current,Leader=pop!=null?(pop.Leader??pop).GetComponent<DarwinEntity>():null});

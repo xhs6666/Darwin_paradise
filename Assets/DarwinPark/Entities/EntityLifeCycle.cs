@@ -46,7 +46,7 @@ namespace DarwinPark.Entities
                 HasDied=true;_stats.TryGet("health",out hp);_stats.Modify("health",-Mathf.Max(0,hp),false);
                 DarwinPark.Core.OptionalComponent.Read<EntityManualControl>(this)?.Release();
                 // ★ 适配：寿终也留下尚未被吸收的营养；清场仍走原有显式销毁路径。
-                Ecology.EntityDeathSettlement.Die(GetComponent<DarwinEntity>());
+                Ecology.EntityDeathSettlement.Die(GetComponent<DarwinEntity>(),cause:Ecology.EntityLossCause.Lifespan);
             }
         }
         // ★ 适配：读档直接恢复寿命，不运行出生初始化。

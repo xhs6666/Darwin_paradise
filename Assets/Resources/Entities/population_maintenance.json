@@ -6,6 +6,7 @@
   "minimumAdditionalGenes": 1,
   "maximumAdditionalGenes": 5,
   "pollGameSeconds": 1,
+  "detectionThresholdPercent": 5,
   "extraBreedingDelaySeconds": 30,
   "minimumGeneValue": 1,
   "maximumGeneValue": 100

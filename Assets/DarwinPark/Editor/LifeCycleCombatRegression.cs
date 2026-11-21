@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using DarwinPark.Core;
 using DarwinPark.Entities;
+using DarwinPark.Entities.Ecology;
 using DarwinPark.Entities.Logic;
 using DarwinPark.Entities.Stats;
 using DarwinPark.Entities.Vitals;
@@ -105,7 +106,9 @@ namespace DarwinPark.EditorTools
                 report.AppendLine("PASS: no mutation within stage; one check at birth/adult/elder; repeated stage call ignored; disabled growth cannot prevent terminal death (health zero/inactive)");
                 var parent=Spawn(pos+tangent*35,-1,true);parent.Genes.CurrentAge=AgeState.Adult;parent.Genes.Recalculate();
                 var repGene=parent.Genes.Genome.Genes.First(g=>g.DefinitionId=="gene_reproduction");var rep=(ReproductionGeneLogic)parent.Genes.GetLogic(repGene);
-                Check(Mathf.Abs(rep.CalculateGestationTime(.01f)-70)<.01f && Mathf.Abs(rep.CalculateGestationTime(100)-300)<.01f,"孕育没有限制7～30天");
+                var timing=GestationTimingSettings.Current;float day=LifeCycleSettings.Load().secondsPerDay;
+                float shortDuration=rep.CalculateGestationTime(.01f),longDuration=rep.CalculateGestationTime(100);
+                Check(shortDuration>=timing.minimumDays*day&&longDuration<=timing.maximumDays*day&&shortDuration<longDuration,"体型影响保持在配置孕育上下限内");
                 var parentStats=parent.GetComponent<EntityStats>();parentStats.Modify("storedNutrient",100);int oldChecks=parent.Genes.StageMutationChecks;
                 rep.OnUpdate(.1f);Check(parent.Genes.IsGestating,"无性繁殖未开始");
                 float duration=(float)typeof(ReproductionGeneLogic).GetField("_gestationTimer",Private).GetValue(rep);
@@ -118,7 +121,7 @@ namespace DarwinPark.EditorTools
                 var radial=(child.transform.position-builder.transform.position).normalized;float outside=builder.GetComponent<MeshCollider>().bounds.extents.magnitude+10;
                 Check(builder.GetComponent<MeshCollider>().Raycast(new Ray(builder.transform.position+radial*outside,-radial),out var surface,outside),"幼体脚下没有真实地表");
                 Check(Vector3.Dot(child.transform.position-surface.point,radial)>.5f,"幼体出生在地形内部");
-                report.AppendLine($"PASS: gestation clamps 70..300 simulated seconds (7..30 days); stationary asexual parent births after full timer; child scattered {delta.magnitude:F2}m and above actual terrain; inherited gene retained; no parental mutation on delivery");
+                report.AppendLine($"PASS: gestation uses configured bounds; stationary asexual parent births after full timer; child scattered {delta.magnitude:F2}m and above actual terrain; inherited gene retained; no parental mutation on delivery");
                 typeof(SimulationControlPanel).GetMethod("ToggleParamPopup",Private).Invoke(control,new object[]{"btn_param_temp","温度"});
                 var editor=UnityEngine.Object.FindFirstObjectByType<PlanetParameterEditor>();Check(editor!=null,"参数未打开");
                 var button=control.GetComponentsInChildren<Button>(true).First(b=>b.name=="btn_param_temp");button.onClick.Invoke();

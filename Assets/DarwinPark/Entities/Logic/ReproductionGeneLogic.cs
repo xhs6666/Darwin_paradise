@@ -15,6 +15,7 @@ namespace DarwinPark.Entities.Logic
         private float _gestationTimer = 0f;
         private float _cooldownTimer = 0f;
         private float _mateWaitTimer;
+        private float _deliveryRetry;
         private bool _parthenogenetic;
         private float _maintenanceWait;
         // ★ 适配：固定本胎总数和剩余数量，满额/空间不足时保留，不重复生产已出生子代。
@@ -36,7 +37,7 @@ namespace DarwinPark.Entities.Logic
         // ★ 适配：孕育计时、产后冷却与配偶基因组一起保存，不能读档后立即生产或丢失后代遗传。
         public ReproductionSaveState CaptureState()=>new ReproductionSaveState{gene=_gene.InstanceId,gestation=_gestationTimer,cooldown=_cooldownTimer,partner=_partnerGenome,mateWait=_mateWaitTimer,maintenanceWait=_maintenanceWait,parthenogenetic=_parthenogenetic,litter=MultipleBirthPolicy.Copy(_litter)};
         // ★ 修复（防Bug回归）：Unity内联序列化可能把null配偶恢复为空Genome，不能因此把单亲孕育误判为有性。
-        public void RestoreState(ReproductionSaveState state){MultipleBirthPolicy.Validate(state.litter);_litter=MultipleBirthPolicy.Copy(state.litter);_gestationTimer=state.gestation;_cooldownTimer=state.cooldown;_partnerGenome=state.partner?.Genes?.Count>0?state.partner:null;_mateWaitTimer=state.mateWait;_maintenanceWait=state.maintenanceWait;_parthenogenetic=state.parthenogenetic;}
+        public void RestoreState(ReproductionSaveState state){MultipleBirthPolicy.Validate(state.litter);_litter=MultipleBirthPolicy.Copy(state.litter);_gestationTimer=state.gestation;_cooldownTimer=state.cooldown;_deliveryRetry=0;_partnerGenome=state.partner?.Genes?.Count>0?state.partner:null;_mateWaitTimer=state.mateWait;_maintenanceWait=state.maintenanceWait;_parthenogenetic=state.parthenogenetic;}
         public void OnUpdate(float dt)
         {
             // ★ 适配：按需区分重算、签名与实际行为成本。
@@ -57,13 +58,29 @@ namespace DarwinPark.Entities.Logic
                 _mateWaitTimer=0;
                 // ★ 适配：满额后完成的孕育等待空位，不伪造出生或重复消耗孕育营养。
                 if(_gestationTimer<=0&&!Ecology.ColonyContinuityPriority.CanSpawn(_controller))return;
-                _gestationTimer -= dt;
-                // ★ 适配：孕育额外营养开销与生态收支共用配置，避免长孕育必然饿死。
-                stats.Modify("nutrient", -Ecology.EcologyBalanceSettings.Current.gestationFoodPerSecond * dt*DarwinPark.Core.GameplayTuning.Current.baseMetabolismMultiplier);
+                // ★ 修复（防Bug回归）：只扣仍在孕育的时间，待产阶段即使缺可用宿主或落点也不会重复扣粮。
+                float gestating = Mathf.Min(dt, Mathf.Max(0, _gestationTimer));
+                if (gestating > 0)
+                {
+                    _gestationTimer = Mathf.Max(0, _gestationTimer - dt);
+                    var pace = Ecology.NaturalPopulationPace.Current;
+                    float rate = Ecology.EcologyBalanceSettings.Current.gestationFoodPerSecond;
+                    // ★ 适配：自然孕育最长跨多个季节，把旧的单胎营养预算分摊到自然孕育期，避免额外支出随年限成倍增加。
+                    if (pace.enabled) rate = Mathf.Min(rate, _settings.gestationNutrientDrain / (Ecology.GestationTimingSettings.Current.maximumDays * _settings.secondsPerDay));
+                    stats.Modify("nutrient", -rate * gestating * DarwinPark.Core.GameplayTuning.Current.baseMetabolismMultiplier);
+                }
 
                 if (_gestationTimer <= 0f)
                 {
-                    if(!MultipleBirthPolicy.Deliver(ref _litter,SpawnOffspring,()=>stats.Modify("nutrient",-Ecology.EcologyBalanceSettings.Current.birthFoodCost)))return;
+                    // ★ 修复（防Bug回归）：缺可用地面或寄生宿主时错峰重试，不在每个小步重复搜索。
+                    _deliveryRetry -= dt - gestating;
+                    if (_deliveryRetry > 0) return;
+                    if(!MultipleBirthPolicy.Deliver(ref _litter,SpawnOffspring,()=>stats.Modify("nutrient",-Ecology.EcologyBalanceSettings.Current.birthFoodCost)))
+                    {
+                        _deliveryRetry = DarwinPark.Core.SimulationOptimization.Current.decisionSeconds;
+                        return;
+                    }
+                    _deliveryRetry = 0;
                     _controller.IsGestating = false;
                     _controller.Recalculate();
                     _cooldownTimer = Ecology.EcologyReproductionTiming.CooldownSeconds(_controller);
@@ -84,6 +101,8 @@ namespace DarwinPark.Entities.Logic
                 Ecology.EcologyDiagnostics.Blocked(Ecology.EcologyDiagnostics.ReproductionBlock.Age);
                 return;
             }
+            if(!SexTraits.CanGestate(_controller.Genome,_controller.Evaluation))
+            {_mateWaitTimer=0;_maintenanceWait=0;return;}
 
             // ★ 核心修改：根据体型计算所需营养和时间
             float size = 1f;
@@ -146,6 +165,8 @@ namespace DarwinPark.Entities.Logic
             _maintenanceWait=0;
             _controller.IsGestating = true;
 
+            // ★ 适配：重试计时仅属于当前这一胎，受孕后从新的孕育时长开始。
+            _deliveryRetry=0;
             _gestationTimer=CalculateGestationTime(size);
 
             // ★ 修复（防Bug回归）：提示使用与孕育计时相同的配置日长，避免调整日长后显示失真。
@@ -170,20 +191,21 @@ namespace DarwinPark.Entities.Logic
         private bool SpawnOffspring()
         {
             bool hasAction=_controller.Evaluation.Genes.Exists(g=>g.IsActive && _controller.GetLogic(g.Gene) is LocomotionGeneLogic);
-            if(DarwinEntity.Spawner==null || !OffspringPlacement.TryGetPosition(_controller.transform.position,_partnerGenome==null && !hasAction,out var spawnPos))return false;
+            // ★ 修复（防Bug回归）：地表定位会命中水底，无法水下呼吸的亲本应等待可用陆地点。
+            if(DarwinEntity.Spawner==null || !OffspringPlacement.TryGetPosition(_controller.transform.position,_partnerGenome==null && !hasAction,out var spawnPos,_controller.GetAttribute("waterBreathing")<=0))return false;
             // ★ 新增：遗传形体、离散模式和部位参数随基因一起复制，不能出生时退回默认身体。
             var childGenome=Genome.Copy(_controller.Genome);
             for(int i=0;i<childGenome.Genes.Count;i++)
             {
                 var copy=childGenome.Genes[i];var original=_controller.Genome.Genes[i];copy.OriginInstanceId=original.InstanceId;
                 var partnerGene=_partnerGenome?.Genes.Find(g=>g.DefinitionId==original.DefinitionId);
-                if(partnerGene!=null){copy.Value=(original.Value+partnerGene.Value)*.5f;copy.StateId=Random.value<.5f?original.StateId:partnerGene.StateId;}
+                if(partnerGene!=null){copy.Value=(original.Value+partnerGene.Value)*.5f;}
             }
 
             if (DarwinEntity.Spawner != null)
             {
                 // ★ 适配：卵生后代的孵化状态独立于母体孕育，不会把卵直接当作已出生幼体。
-                if(!Ecology.EcologyReproduction.Spawn(_controller,childGenome,spawnPos))return false;
+                if(!Ecology.EcologyReproduction.Spawn(_controller,childGenome,spawnPos,_partnerGenome!=null))return false;
             }
             Debug.Log($"[繁殖] {_controller.gameObject.name} 孕育完成，产下了后代！");
 

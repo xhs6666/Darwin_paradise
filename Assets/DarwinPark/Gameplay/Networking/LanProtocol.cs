@@ -18,6 +18,8 @@ using UnityEngine;
         public string[] selection;public RtsOrderKind order;
         public List<SavedGeneDefinition> definitions;public GeneTreeDocument tree;
         public RandomSpawnRecipe recipe;public PopulationMaintenanceRule maintenanceRule;
+        public EcologyRatioProfile ecologyRatio;
+        public EcologyCombinationSettings ecologyCombinations;
         public PartOverride bodyPart;public EntityActivityPlanSave activityPlan;
     }
     [Serializable] public sealed class LanActor

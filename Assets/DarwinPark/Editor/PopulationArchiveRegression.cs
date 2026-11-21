@@ -28,6 +28,8 @@ namespace DarwinPark.EditorTools
         private static string Folder=>Path.GetFullPath("Artifacts/PopulationArchiveReview");
         static PopulationArchiveRegression(){EditorApplication.update+=()=>{if(!_started&&Application.isPlaying&&SessionState.GetBool(Key,false)&&LanSession.Instance!=null){_started=true;LanSession.Instance.StartCoroutine(Guard());}};}
         public static void RunBatch(){Application.runInBackground=true;SessionState.SetBool(Key,true);EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");EditorApplication.EnterPlaymode();}
+        public static void RunNamingBatch(){SessionState.SetBool(Key+".Naming",true);RunBatch();}
+        public static void RunSexTraitsBatch(){SessionState.SetBool(Key+".SexTraits",true);RunBatch();}
         private static void Check(bool value,string text){if(!value)throw new InvalidOperationException(text);Passed.Add(text);File.WriteAllText(Path.Combine(Folder,"progress.txt"),string.Join("\n",Passed));}
         private static IEnumerator Guard()
         {
@@ -37,10 +39,11 @@ namespace DarwinPark.EditorTools
         }
         private static DarwinEntity Spawn(Vector3 point,string group,AntRole role,AgeState age=AgeState.Adult)
         {
-            var genome=new Genome();foreach(var def in new[]{("gene_growth",50f),("gene_population",20f)})genome.Add(GeneInstance.Create(def.Item1,def.Item2,GeneDatabase.Get(def.Item1).Tier));
+            var genome=new Genome();foreach(var def in new[]{("gene_growth",50f),("gene_nervous_system",50f),("gene_locomotion",50f),("gene_population",20f)})genome.Add(GeneInstance.Create(def.Item1,def.Item2,GeneDatabase.Get(def.Item1).Tier));
             var before=EntityRegistry.All.ToArray();DarwinEntity.Spawner(genome,point,"档案验证实体");var entity=EntityRegistry.All.Single(e=>!before.Contains(e));entity.Genes.mutationChance=0;entity.GetComponent<EntityLifeCycle>().RestoreProgress(age==AgeState.Infant?0:age==AgeState.Adult?LifeCycleSettings.Load().adultProgress:LifeCycleSettings.Load().elderProgress);entity.Genes.RestoreStageState(age,3,2);entity.Genes.Recalculate();
             foreach(var component in entity.GetComponents<MonoBehaviour>())if(component is EntityGeneController||component is DarwinPark.Entities.Vitals.EntityVitals||component is DarwinPark.Entities.Vitals.EntityEnvironmentHazard||component is PlanetGravity||component is EntitySurfaceAnchor||component is PopulationBehavior||component is TerritoryBehavior||component.GetType().Name=="EntityAIController")component.enabled=false;
-            entity.GetComponent<Rigidbody>().isKinematic=true;AntColonyMember.Ensure(entity.GetComponent<PopulationBehavior>()).Assign(role,group);entity.DisplayName=role==AntRole.Queen?"山谷蚁群":"成员 "+role;return entity;
+            entity.GetComponent<Rigidbody>().isKinematic=true;entity.DisplayName=role==AntRole.Queen?"山谷蚁群":"成员 "+role;
+            AntColonyMember.Ensure(entity.GetComponent<PopulationBehavior>()).Assign(role,group);return entity;
         }
         private static IEnumerator Capture(string file){yield return null;yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(Folder,file+".png"));yield return null;yield return null;}
         // ★ 新增：检查实际身体材质槽的颜色，避免只验证配置字段却漏掉渲染或共享材质污染。
@@ -49,6 +52,18 @@ namespace DarwinPark.EditorTools
         {var block=new MaterialPropertyBlock();renderer.GetPropertyBlock(block,0);if(block.isEmpty)renderer.GetPropertyBlock(block);return block.HasColor("_BaseColor")?block.GetColor("_BaseColor"):block.HasColor("_Color")?block.GetColor("_Color"):renderer.sharedMaterial.color;}
         private static IEnumerator Run()
         {
+            if(SessionState.GetBool(Key+".SexTraits",false))
+            {
+                SessionState.SetBool(Key+".SexTraits",false);
+                yield return VerifySexTraits();
+                yield break;
+            }
+            if(SessionState.GetBool(Key+".Naming",false))
+            {
+                SessionState.SetBool(Key+".Naming",false);
+                yield return VerifyNaming();
+                yield break;
+            }
             // ★ 修复（防Bug回归）：日期必须与底栏日历一致，整日/月/年切换不按小数天数四舍五入。
             Check(PopulationWorkbench.Day(6818)=="第 1 年 11 月 17 日","累计681.8天显示为游戏年月日");
             Check(PopulationWorkbench.Day(0)=="第 0 年 1 月 1 日"&&PopulationWorkbench.Day(299.9f)=="第 0 年 1 月 30 日"&&PopulationWorkbench.Day(300)=="第 0 年 2 月 1 日"&&PopulationWorkbench.Day(3650)=="第 1 年 1 月 1 日","日期起点、跨月及跨年与底栏一致");
@@ -91,7 +106,7 @@ namespace DarwinPark.EditorTools
             var second=Spawn(home,child,AntRole.Reproductive).GetComponent<AntColonyMember>();second.Advance(.1f);string grandchild=second.GroupId;Check(PopulationArchive.Find(grandchild)?.parentId==child,"多代发展链记录准确");PopulationArchive.Observe();
             var changing=queen.GetComponent<PopulationBehavior>();changing.Advance(.1f);queen.Genes.Genome.Genes.First(g=>g.DefinitionId=="gene_population").Value=80;queen.Genes.Recalculate();changing.Advance(.1f);string wolf=changing.GroupId;
             Check(wolf!=parent&&PopulationArchive.Find(wolf)?.parentId==parent,"种群状态变化独立成群保留原来源");
-            var offspring=new Genome();offspring.Add(GeneInstance.Create("gene_growth",50,GeneDatabase.Get("gene_growth").Tier));offspring.Add(GeneInstance.Create("gene_population",80,GeneDatabase.Get("gene_population").Tier));
+            var offspring=Genome.Copy(queen.Genes.Genome);
             var beforeBirth=new HashSet<string>(PopulationArchive.All.Select(r=>r.id));EcologyReproduction.Spawn(queen.Genes,offspring,ColonyActivityRange.Boundary(new ActivityCircle("test",home,150),0));
             Check(PopulationArchive.All.Any(r=>!beforeBirth.Contains(r.id)&&r.parentId==wolf),"非蚁群后代在外独立成群也记录真实来源");PopulationArchive.Observe();
             workbench.Open(parent,4);yield return Capture("descendants");workbench.Select(parent,3);yield return Capture("history");workbench.Select(parent,5);yield return Capture("members");workbench.Select(parent,6);yield return Capture("display-settings");workbench.Close();
@@ -110,6 +125,204 @@ namespace DarwinPark.EditorTools
             var legacy=JsonUtility.FromJson<WorldSaveData>(JsonUtility.ToJson(data));legacy.colony.population=null;session.Open(legacy);while(session.Busy)yield return null;clock.Pause();PopulationArchive.Observe();Check(PopulationArchive.All.All(g=>!g.originKnown&&string.IsNullOrEmpty(g.parentId)),"旧存档缺档案时兼容且不伪造历史和谱系");
             yield return ParthenogenesisRegression.Verify(session,builder,clock,Check);
             var menu=Object.FindFirstObjectByType<GameMainMenu>();menu.ShowPause();menu.ReturnToMainMenu();yield return null;Check(!PopulationArchive.All.Any()&&!workbench.Visible,"卸载世界清理档案及独立窗口");
+        }
+
+        private static IEnumerator VerifySexTraits()
+        {
+            yield return null;
+            var session=Object.FindFirstObjectByType<WorldSessionManager>();
+            var builder=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();builder.subdivisions=24;
+            typeof(WorldSessionManager).GetField("_initialTerrain",Private).SetValue(session,JsonUtility.ToJson(builder));
+            PlanetClimateMap.Instance.mapResolution=64;PlanetOreSystem.Instance.mapResolution=32;
+            session.Create("性别与条件部件验证",20261120,.5f,20,44);
+            while(session.Busy)yield return null;
+            var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();
+            foreach(var entity in EntityRegistry.All.ToArray())Object.DestroyImmediate(entity.gameObject);
+            NaturalPopulationPace.Current.enabled=false;
+            Check(SexTraits.FromGametes("paternal",true,true)==ReproductiveSex.Male&&
+                SexTraits.FromGametes("maternal",true,true)==ReproductiveSex.Female&&
+                SexTraits.FromGametes("paternal",false,false)==ReproductiveSex.Female&&
+                SexTraits.FromGametes("maternal",false,false)==ReproductiveSex.Male,"父系读父方 Y，母系读母方 W");
+            var femaleGenome=new Genome{Sex=ReproductiveSex.Female};
+            foreach(string id in new[]{"gene_growth","gene_nutrition","gene_heterotrophy","gene_locomotion","gene_reproduction","gene_asexual","gene_storage",SexTraits.GeneId})
+                femaleGenome.Add(GeneInstance.Create(id,50,GeneDatabase.Get(id).Tier));
+            var maleGenome=Genome.Copy(femaleGenome);maleGenome.Sex=ReproductiveSex.Male;
+            var femaleEvaluation=GeneValueResolver.Resolve(femaleGenome);var maleEvaluation=GeneValueResolver.Resolve(maleGenome);
+            Check(maleEvaluation.Attributes["attack"]==femaleEvaluation.Attributes["attack"]+2&&
+                maleEvaluation.Attributes["moveSpeed"]==femaleEvaluation.Attributes["moveSpeed"]+1,"雄性只增强已具有的攻击与移动能力");
+            var femaleParts=MorphologyExpression.Resolve(femaleGenome,femaleEvaluation);
+            var maleParts=MorphologyExpression.Resolve(maleGenome,maleEvaluation);
+            Check(femaleParts.Any(part=>part.slotId=="uterus"&&MorphologyRegistry.Part(part.partId).hidden)&&
+                !maleParts.Any(part=>part.slotId=="uterus"),"雌性激活隐藏子宫，雄性无该部件");
+            Check(Mathf.Approximately(maleParts[0].color.r,.72f*femaleParts[0].color.r),"雄性条件参数使身体颜色变深");
+            Check(SexTraits.CanGestate(femaleGenome,femaleEvaluation)&&!SexTraits.CanGestate(maleGenome,maleEvaluation)&&
+                SexTraits.AcceptsMate(femaleEvaluation,maleEvaluation)&&!SexTraits.AcceptsMate(femaleEvaluation,femaleEvaluation),
+                "隐藏子宫提供孕育资格，有性雌性只接受雄性配偶");
+            var saved=new MorphologyExpression.Resolver().Capture(femaleGenome,femaleEvaluation);
+            Check(new MorphologyExpression.Resolver().Resolve(maleGenome,maleEvaluation,null,saved).All(part=>part.slotId!="uterus"),
+                "复用形体缓存不会把另一性别的器官带入");
+            var prior=JsonUtility.FromJson<MorphologySnapshot>(MorphologyRegistry.Capture());
+            prior.settings.sexTraitVersion=0;prior.settings.parts.Remove("uterus_internal");
+            prior.parts.RemoveAll(part=>part.id=="uterus_internal");
+            var body=prior.bodies.Single(item=>item.id=="organism_basic");
+            body.slots.RemoveAll(slot=>slot.id=="uterus");body.stateModifiers.Clear();
+            body.stateModifiers.Add(new PartModifier{slotId="body",parameter="scaleX",minimum=1.2f,maximum=1.2f,
+                activation=new PartActivation{trait="geneState",requireGene=SexTraits.GeneId,value="paternal"}});
+            MorphologyRegistry.UseSnapshot(JsonUtility.ToJson(prior));
+            Check(SexTraits.CanGestate(femaleGenome,femaleEvaluation),"旧体型快照补齐条件部件");
+            var alternate=Genome.Copy(femaleGenome);
+            alternate.Genes.Single(gene=>gene.DefinitionId==SexTraits.GeneId).Value=75;
+            Check(Mathf.Approximately(MorphologyExpression.Resolve(femaleGenome,femaleEvaluation)[0].scale.x,
+                1.2f*MorphologyExpression.Resolve(alternate,GeneValueResolver.Resolve(alternate))[0].scale.x),
+                "同一注册表可按指定基因状态修改部件参数");
+
+            Vector3 home=EcologyQueries.Surface(builder.transform.position+Vector3.up*(builder.radius+builder.heightScale));
+            var female=EntitySpawnCapture.Create(femaleGenome,home,"雌性回归");
+            var male=EntitySpawnCapture.Create(maleGenome,home,"雄性回归");
+            if(Camera.main!=null)Camera.main.transform.position=home+Vector3.up;
+            female.GetComponent<EntityBodyView>().Rebuild();male.GetComponent<EntityBodyView>().Rebuild();
+            Check(female.GetComponent<EntityBodyView>().Parts.Any(part=>part.slotId=="uterus")&&
+                female.GetComponent<MeshFilter>().sharedMesh.vertexCount==male.GetComponent<MeshFilter>().sharedMesh.vertexCount,
+                "隐藏子宫纳入身体表达，但不增加合并网格几何");
+            foreach(var entity in new[]{female,male})
+            {
+                entity.GetComponent<EntityLifeCycle>().RestoreProgress(LifeCycleSettings.Load().adultProgress);
+                entity.Genes.RestoreStageState(AgeState.Adult,3,2);entity.Genes.Recalculate();
+                entity.GetComponent<EntityStats>().Modify("storedNutrient",1000,false);
+                foreach(var gene in entity.Genes.Genome.Genes)
+                    if(entity.Genes.GetLogic(gene) is DarwinPark.Entities.Logic.ReproductionGeneLogic logic)logic.OnUpdate(.1f);
+            }
+            Check(female.Genes.IsGestating&&!male.Genes.IsGestating,"正常繁殖入口允许有子宫雌性开始孕育，拒绝雄性");
+            var children=EntityRegistry.All.ToHashSet();
+            Check(EcologyReproduction.Spawn(female.Genes,Genome.Copy(female.Genes.Genome),home,true)&&
+                EntityRegistry.All.Single(entity=>!children.Contains(entity)).Genes.Genome.Sex!=ReproductiveSex.Unspecified,"真实出生写入子代性别");
+            female.Genes.Genome.Add(GeneInstance.Create("gene_oviparous",50,GeneDatabase.Get("gene_oviparous").Tier));female.Genes.Recalculate();
+            children=EntityRegistry.All.ToHashSet();
+            Check(EcologyReproduction.Spawn(female.Genes,Genome.Copy(female.Genes.Genome),home,true)&&
+                EntityRegistry.All.Single(entity=>!children.Contains(entity)).GetComponent<EggIncubation>()?.Incubating==true,
+                "有效卵生基因仍能产出带性别的独立卵");
+            session.SaveNow(false);
+            var world=WorldSaveStore.Read(WorldSaveStore.FileFor(session.Current.id));
+            Check(world.entities.Single(entity=>entity.name=="雌性回归").genome.Sex==ReproductiveSex.Female&&
+                LanWorldSnapshot.Frame(1).actors.Any(actor=>actor.state.name=="雄性回归"&&actor.state.genome.Sex==ReproductiveSex.Male),
+                "性别写入世界文件和联机实体快照");
+            session.Open(world);while(session.Busy)yield return null;clock.Pause();
+            Check(EntityRegistry.All.Single(entity=>entity.DisplayName=="雌性回归").Genes.Evaluation.Sex==ReproductiveSex.Female,
+                "实际读档保留性别与形体能力");
+        }
+
+        // ★ 新增：无图形批处理覆盖真实出生、衍生、改名、收藏、灭绝、谱系层级和重载。
+        private static IEnumerator VerifyNaming()
+        {
+            yield return null;
+            var session=Object.FindFirstObjectByType<WorldSessionManager>();
+            var builder=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();builder.subdivisions=24;
+            typeof(WorldSessionManager).GetField("_initialTerrain",Private).SetValue(session,JsonUtility.ToJson(builder));
+            PlanetClimateMap.Instance.mapResolution=64;PlanetOreSystem.Instance.mapResolution=32;
+            session.Create("种群命名与收藏验证",20261120,.5f,20,44);
+            while(session.Busy)yield return null;
+            var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();
+            foreach(var entity in EntityRegistry.All.ToArray())Object.DestroyImmediate(entity.gameObject);
+            PopulationArchive.Clear();
+            Vector3 home=EcologyQueries.Surface(builder.transform.position+Vector3.up*(builder.radius+builder.heightScale));
+
+            var genome=new Genome();
+            genome.Add(GeneInstance.Create("gene_growth",50,GeneDatabase.Get("gene_growth").Tier));
+            var mother=EntitySpawnCapture.Create(Genome.Copy(genome),home,"母名测试");
+            var lone=Born(mother,genome);
+            Check(lone.DisplayName==lone.GivenName+"·"+mother.GivenName&&lone.MaternalName==mother.GivenName,
+                "独居后代使用本名与母亲本名");
+
+            string rootId=Guid.NewGuid().ToString("N"),rivalId=Guid.NewGuid().ToString("N");
+            var queen=Spawn(home,rootId,AntRole.Queen);
+            Spawn(home,rivalId,AntRole.Queen);Spawn(home,rivalId,AntRole.Worker);Spawn(home,rivalId,AntRole.Soldier);
+            PopulationArchive.Observe();
+            var root=PopulationArchive.Find(rootId);
+            Check(PopulationNameTable.Names.Contains(root.name)&&root.name==root.givenName&&
+                queen.DisplayName==queen.GivenName+"·"+root.givenName,"初始种群使用表内单名，王后和成员采用种群本名");
+            queen.Rename("改名后的王后");
+            Check(root.name==root.givenName&&queen.DisplayName=="改名后的王后·"+root.givenName,"王后改名不会改写种群名");
+            var newborn=Born(queen,queen.Genes.Genome);
+            var newbornPopulation=newborn.GetComponent<PopulationBehavior>();
+            Check(newbornPopulation.GroupId==rootId&&newborn.DisplayName==newborn.GivenName+"·"+root.givenName,
+                "同群新生后代使用种群本名作为后缀");
+            // ★ 适配：繁殖个体允许改基因，避免被工匠或士兵的锁定基因还原测试变更。
+            newborn.GetComponent<AntColonyMember>().Assign(AntRole.Reproductive);
+            newborn.Genes.Genome.Genes.Single(gene=>gene.DefinitionId=="gene_population").Enabled=false;
+            newborn.Genes.Recalculate();newbornPopulation.Advance(.1f);
+            Check(newborn.DisplayName==newborn.GivenName+"·"+queen.GivenName,"失去种群资格后恢复母名");
+
+            var founder=Spawn(home,rootId,AntRole.Reproductive).GetComponent<AntColonyMember>();founder.Advance(.1f);
+            string childId=founder.GroupId;var child=PopulationArchive.Find(childId);
+            var pioneer=Spawn(home,childId,AntRole.Reproductive).GetComponent<AntColonyMember>();pioneer.Advance(.1f);
+            string grandchildId=pioneer.GroupId;var grandchild=PopulationArchive.Find(grandchildId);
+            Check(child.parentId==rootId&&child.name==child.givenName+"·"+root.givenName&&
+                grandchild.parentId==childId&&grandchild.name==grandchild.givenName+"·"+child.givenName&&
+                pioneer.Entity.DisplayName==pioneer.Entity.GivenName+"·"+grandchild.givenName,
+                "两代衍生群只拼接直属来源本名，迁群成员使用新群本名");
+
+            var workbench=PopulationWorkbench.Ensure();workbench.Open(rootId,4);
+            var rows=workbench.LineageRows(rootId);
+            Check(rows.Select(row=>(row.record.id,row.depth)).SequenceEqual(new[]{(rootId,0),(childId,1),(grandchildId,2)}),
+                "真实衍生群在谱系树按父子深度排列");
+            Check(workbench.ApplyFavorite(true)&&PopulationArchive.Ordered(PopulationArchive.All).First().id==rootId,
+                "收藏后小型种群排在未收藏的大型存活种群前");
+            workbench.Close();clock.Pause();
+            clock.RestoreState(10,1);RemoveMembers(rootId);
+            clock.RestoreState(20,1);RemoveMembers(rivalId);
+            Check(PopulationArchive.Find(rootId).ExtinctionTime==10&&PopulationArchive.Find(rivalId).ExtinctionTime==20&&
+                PopulationArchive.Ordered(PopulationArchive.All).First(record=>record.current==0).id==rootId,
+                "较早灭绝的收藏种群排在灭绝区最前");
+            workbench.Open(rootId,4);Check(workbench.ApplyFavorite(false)&&
+                PopulationArchive.Ordered(PopulationArchive.All).First(record=>record.current==0).id==rivalId,
+                "取消收藏后按灭绝时间从近到远排列");
+            workbench.ApplyFavorite(true);workbench.Close();
+
+            var data=WorldSaveStore.Read(WorldSaveStore.FileFor(session.Current.id));
+            string pioneerId=EcologyIdentity.Of(pioneer.Entity);
+            var frame=LanWorldSnapshot.Frame(1,true);
+            Check(data.colony.population.groups.Single(record=>record.id==rootId).favorite&&
+                frame.population.groups.Single(record=>record.id==rootId).favorite&&
+                data.entities.Any(entity=>entity.name==lone.DisplayName&&entity.maternalName==mother.GivenName),
+                "收藏和母名实际进入存档，收藏同步到联机快照");
+            session.Open(data);while(session.Busy)yield return null;clock.Pause();
+            Check(PopulationArchive.Find(rootId).favorite&&PopulationArchive.Find(rootId).ExtinctionTime==10&&
+                PopulationArchive.Find(grandchildId).name==grandchild.name,"存档重载恢复收藏、灭绝时间与衍生名");
+
+            var savedPioneer=data.entities.Single(entity=>entity.ecology?.id==pioneerId);
+            savedPioneer.lineageNameSaved=false;
+            savedPioneer.name="蚁群创始王后·潜渊3";
+            data.colony.population.groups.Single(record=>record.id==grandchildId).givenName="潜渊3";
+            session.Open(data);while(session.Busy)yield return null;clock.Pause();
+            var repaired=PopulationArchive.Members(grandchildId).Single();
+            var namePool=JsonUtility.FromJson<NamePoolJson>(Resources.Load<TextAsset>("Names/name_pool").text);
+            Check(namePool.givenNames.Contains(repaired.GivenName)&&
+                repaired.DisplayName==repaired.GivenName+"·"+PopulationArchive.Find(grandchildId).givenName&&
+                !PopulationArchive.Find(grandchildId).givenName.Any(char.IsDigit),"旧档修复模板前缀和带数字的种群名");
+            savedPioneer.lineageNameSaved=true;
+            savedPioneer.name="蚁群创始王后·潜渊3";
+            session.Open(data);while(session.Busy)yield return null;clock.Pause();
+            Check(PopulationArchive.Members(grandchildId).Single().GivenName=="蚁群创始王后","保留新档明确保存的同名手动改名");
+
+            foreach(var record in data.colony.population.groups){record.givenName=null;record.name="旧王后名";}
+            session.Open(data);while(session.Busy)yield return null;clock.Pause();
+            var migrated=PopulationArchive.Find(grandchildId);
+            Check(migrated.givenName!="旧王后名"&&migrated.name==migrated.givenName+"·"+PopulationArchive.Find(childId).givenName&&
+                PopulationArchive.Members(grandchildId).All(entity=>entity.DisplayName.EndsWith("·"+migrated.givenName,StringComparison.Ordinal)),
+                "旧存档恢复时迁移种群与成员名称，保留谱系关联");
+
+            DarwinEntity Born(DarwinEntity source,Genome genes)
+            {
+                var before=EntityRegistry.All.ToHashSet();
+                if(!EcologyReproduction.Spawn(source.Genes,Genome.Copy(genes),home))
+                    throw new InvalidOperationException("验证用后代生成失败");
+                return EntityRegistry.All.Single(entity=>!before.Contains(entity));
+            }
+            void RemoveMembers(string id)
+            {
+                foreach(var entity in PopulationArchive.Members(id))Object.DestroyImmediate(entity.gameObject);
+                PopulationArchive.Observe();
+            }
         }
     }
 }

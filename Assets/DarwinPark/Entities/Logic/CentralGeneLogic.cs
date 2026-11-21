@@ -12,6 +12,7 @@ namespace DarwinPark.Entities.Logic
     // ★ 新增：行为决策从行动基因移出，中枢是唯一自主行为写入者。
     public class CentralGeneLogic : IGeneLogic
     {
+        public enum ForagingActivity { None, SearchingPrey, Hunting, SearchingFood, Grazing }
         private EntityGeneController _controller;
         private GeneInstance _gene;
         private LocomotionSettings _settings;
@@ -22,6 +23,8 @@ namespace DarwinPark.Entities.Logic
         private string _diet;
         private bool _canDigest;
         private bool _wasDispatched;
+        private bool _wantedFood, _wasStarving;
+        private ForagingActivity _foragingActivity;
         private float _speed;
         private float _actionCooldown, _wanderTimer;
         private Vector3 _wanderPoint;
@@ -32,8 +35,8 @@ namespace DarwinPark.Entities.Logic
         private readonly Simulation.ActionDecisionCadence _decision=new();
         private long _staffingRevision=-1;
         private float _staffingRemaining;
-        private int _adultMembers, _adultWorkers;
-        private AntColonyMember _relief;
+        private int _adultWorkers;
+        private AntColonyMember _relief,_reliefHunter;
 
         public virtual void Initialize(EntityGeneController controller, GeneInstance gene)
         {
@@ -44,43 +47,51 @@ namespace DarwinPark.Entities.Logic
         internal void DispatchColony(AntColonyMember queen,float dt)
         {
             var group=PopulationGroupIndex.DispatchMembers(queen.Population);
+            long groupRevision=PopulationGroupIndex.GroupRevision(queen.Population);
             _staffingRemaining-=dt;
             // ★ 适配：库存和成年工匠编制单独刷新，平时一次遍历下发任务，免去每帧为同组重复点名。
-            if(_staffingRevision!=PopulationGroupIndex.Revision||_staffingRemaining<=0)
-                RefreshStaffing(queen,group);
+            if(_staffingRevision!=groupRevision||_staffingRemaining<=0)
+                RefreshStaffing(queen,group,groupRevision);
             // ★ 适配：未成年王后同样能派工；她自己的成年分工仍由原资格约束。
-            queen.AdvanceRole(dt,_adultMembers==0&&_relief==null,_adultWorkers);
+            queen.AdvanceRole(dt,_adultWorkers==0&&_relief==null,_adultWorkers);
             queen.AssignMovement(queen,dt);
             foreach(var population in group)
             {
                 var member=CurrentMember(population,queen);
-                if(member!=null)member.AdvanceDispatchedRole(queen,dt,member==_relief);
+                if(member!=null)member.AdvanceDispatchedRole(queen,dt,member==_relief,member==_reliefHunter);
             }
         }
 
-        private void RefreshStaffing(AntColonyMember queen,IReadOnlyList<PopulationBehavior> group)
+        private void RefreshStaffing(AntColonyMember queen,IReadOnlyList<PopulationBehavior> group,long groupRevision)
         {
             _staffingRemaining=SimulationOptimization.Current.decisionSeconds;
-            _staffingRevision=PopulationGroupIndex.Revision;
-            _adultMembers=_adultWorkers=0;
-            _relief=null;
+            _staffingRevision=groupRevision;
+            _adultWorkers=0;
+            bool hasAdultSoldier=false;
+            AntColonyMember youngWorker=null,youngSoldier=null,idleWorker=null;
             foreach(var population in group)
             {
                 var member=CurrentMember(population,queen);
-                if(member==null)continue;
-                bool worker=member.Role==AntRole.Worker;
-                if(!member.Young)
+                if(member==null||member.Role!=AntRole.Worker&&member.Role!=AntRole.Soldier||!CanDeploy(member))continue;
+                if(member.Role==AntRole.Worker)
                 {
-                    _adultMembers++;
-                    if(worker)_adultWorkers++;
+                    if(member.Young)youngWorker??=member;
+                    else
+                    {
+                        _adultWorkers++;
+                        if(member.CanChangeWork)idleWorker??=member;
+                    }
                 }
-                // ★ 修复（防Bug回归）：只允许已孵化、有行动能力的幼工临时采集；没有可用幼工则由王后接手。
-                else if(_adultMembers==0&&_relief==null&&worker&&!EcologyMotion.Immobilized(member.Genes)&&
-                    EcologyMotion.MobileSpeed(member.Genes)>0&&GeneBehaviorAuthority.Primary<CentralGeneLogic>(member.Genes)!=null)
-                    _relief=member;
+                else if(!member.Young)hasAdultSoldier=true;
+                else if(!member.Carrying)youngSoldier??=member;
             }
-            if(_adultMembers>0)_relief=null;
+            // ★ 新增：先留一名采集者。缺士兵时临时启用已孵化士兵或有余量的空闲成年工匠。
+            _relief=_adultWorkers==0?youngWorker??youngSoldier:null;
+            _reliefHunter=hasAdultSoldier?null:youngSoldier!=null&&youngSoldier!=_relief?youngSoldier:_adultWorkers>1?idleWorker:null;
         }
+
+        private static bool CanDeploy(AntColonyMember member)=>!EcologyMotion.Immobilized(member.Genes)&&
+            EcologyMotion.MobileSpeed(member.Genes)>0&&GeneBehaviorAuthority.Primary<CentralGeneLogic>(member.Genes)!=null;
 
         private static AntColonyMember CurrentMember(PopulationBehavior population,AntColonyMember queen)
         {
@@ -92,6 +103,7 @@ namespace DarwinPark.Entities.Logic
         {
             // ★ 适配：按需采样独立列出行动逻辑，和其包含的队形/邻域子项区分。
             using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.Locomotion);
+            _foragingActivity=ForagingActivity.None;
             if (dt <= 0||!_controller.gameObject.activeInHierarchy) return;
             // ★ 适配：行动授权和马达从当前表达快照读取，避免每次补算重新查找同一基因。
             if (_expressionRevision != _controller.LogicRevision || !ReferenceEquals(_expression, _controller.Evaluation))
@@ -158,12 +170,18 @@ namespace DarwinPark.Entities.Logic
                     MoveDirective(stats,assigned?point:_controller.transform.position,assigned?target:null,speed*multiplier,dt);
                 return;
             }
+            // ★ 修复（防Bug回归）：授权捕食的幼体与成体在饥饿或口粮归零时立即作废旧的巡逻意图。
+            bool wantsFood=(_canDigest||colonyMember&&member.WorkingRole==AntRole.Soldier)&&
+                (_diet==null||_diet=="hunt"||_diet=="herbivore")&&
+                EcologyEnergyBudget.WantsFood(_controller,stats,_settings.hungerThreshold);
+            bool starving=wantsFood&&!colonyMember&&EcologyEnergyBudget.IsStarving(stats);
+            if(wantsFood!=_wantedFood||starving!=_wasStarving){_decision.Reset();_wantedFood=wantsFood;_wasStarving=starving;}
             bool decide=_decision.Due(_controller,dt);
             // ★ 适配：状态迁移从逐小步移到意图刷新。食物容量和饱食度仍由各结算入口实时读取。
             if(decide)
             {
                 if(!colonyMember)_controller.RefreshMovementState(dt);
-                _decision.directive=EcologyMotion.Directive(_controller,out _decision.point,out _decision.target,out _decision.multiplier);
+                _decision.directive=EcologyMotion.Directive(_controller,out _decision.point,out _decision.target,out _decision.multiplier,starving);
             }
             if(_decision.directive)
             {
@@ -171,20 +189,20 @@ namespace DarwinPark.Entities.Logic
                 return;
             }
             // ★ 适配：由生态预算决定是否需补充繁殖储备，仓储充足后避免过度捕食。
-            if ((_diet == "hunt" || _diet == "herbivore") &&
-                (_canDigest||colonyMember&&member.Role==AntRole.Soldier) &&
-                EcologyEnergyBudget.WantsFood(_controller,stats,_settings.hungerThreshold))
+            if (wantsFood)
             {
                 bool graze = _diet == "herbivore";
                 if(decide)FindTarget(graze);
                 else if(_target!=null&&!PerceivedTargets.Valid(_controller,_target,graze,out _observedTarget))_target=null;
                 if (_target != null)
                 {
+                    _foragingActivity=graze?ForagingActivity.Grazing:ForagingActivity.Hunting;
                     _lastSeenTarget=_target;
                     motor.Move(_observedTarget, speed, dt);
                     TryBite(stats, graze);
                     return;
                 }
+                _foragingActivity=graze?ForagingActivity.SearchingFood:ForagingActivity.SearchingPrey;
                 if(_lastSeenTarget!=null&&EntityPerceptionHub.TryRecall(_controller,_lastSeenTarget,out var known)&&LandReachability.CanReach(_controller,_lastSeenTarget,known.position))
                 {motor.Move(known.position,speed,dt);return;}
                 // 没有猎物时继续搜索漫游，不能永久 return 原地饿死。
@@ -199,6 +217,16 @@ namespace DarwinPark.Entities.Logic
             motor.Move(EcologyQueries.ToWorld(_wanderPoint), speed * _settings.wanderSpeedRatio, dt);
         }
 
+        // ★ 新增：详情只读取本轮实际选择的觅食活动，不运行寻路、感知或重算饥饿。
+        public static ForagingActivity ReadForagingActivity(EntityGeneController genes)
+        {
+            if(genes==null||OptionalComponent.Read<EntityManualControl>(genes)?.IsControlled==true)
+                return ForagingActivity.None;
+            var central=GeneBehaviorAuthority.Primary<CentralGeneLogic>(genes);
+            return central!=null&&central._expressionRevision==genes.LogicRevision
+                ?central._foragingActivity:ForagingActivity.None;
+        }
+
         private bool MoveDirective(EntityStats stats,Vector3 point,DarwinEntity target,float speed,float dt)
         {
             _target=target;
@@ -208,7 +236,7 @@ namespace DarwinPark.Entities.Logic
                 var pop=ActiveSimulationBatch.Read<PopulationBehavior>(_controller);
                 if(explicitOrder?.State.active==true&&explicitOrder.State.kind==RtsOrderKind.Attack||pop?.ManualRemaining>0)
                     EntityNeighborhood.TryPosition(target,out point);
-                else if(!EntityPerceptionHub.TryLocate(_controller,target,out point))
+                else if(!PerceivedTargets.TryLocate(_controller,target,out point))
                 {
                     if(EntityPerceptionHub.TryRecall(_controller,target,out var known)&&LandReachability.CanReach(_controller,target,known.position))
                     {_motor.Move(known.position,speed,dt);return true;}

@@ -63,10 +63,6 @@ namespace DarwinPark.Genetics
 
     public class GeneDefinition
     {
-        // ★ 修复（防Bug回归）：行动分类始终由数值决定状态；世界内嵌定义或自定义树不能重新启用错误的模式控件。
-        private bool _explicitState;
-        public bool ExplicitState {get=>_explicitState&&Category!=GeneCategory.Locomotion;set=>_explicitState=value;}
-        public string DefaultStateId;
         public float BodyColorWeight;
         public List<PartBinding> PartBindings=new();
         public List<PartModifier> PartModifiers=new();
@@ -91,8 +87,8 @@ namespace DarwinPark.Genetics
         public List<GeneStateDefinition> States = new List<GeneStateDefinition>();
         public List<GeneSuppressionRule> SuppressionRules = new List<GeneSuppressionRule>();
 
-        // ★ 修复（防Bug回归）：运行求值与只读检查共用状态入口，行动基因随数值变化，禁用状态也不另猜模式。
-        public GeneStateDefinition ResolveState(GeneInstance gene)=>ExplicitState?States.Find(s=>s.StateId==gene.StateId&&!gene.MissingStateIds.Contains(s.StateId)):ResolveState(gene.Value,gene.MissingStateIds);
+        // ★ 修复（防Bug回归）：所有基因统一按原始值匹配已配置的状态中心，旧手选状态不再参与求值。
+        public GeneStateDefinition ResolveState(GeneInstance gene)=>ResolveState(gene.Value,gene.MissingStateIds);
 
         public GeneStateDefinition ResolveState(float value, ICollection<string> missingStates)
         {

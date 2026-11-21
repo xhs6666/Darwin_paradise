@@ -39,8 +39,6 @@
   "requiresGenes": [
     "gene_heterotrophy"
   ],
-  "explicitState": false,
-  "defaultStateId": "",
   "entityStateTagVersion": 1,
   "entityStateTags": []
 }

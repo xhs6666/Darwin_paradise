@@ -10,19 +10,24 @@ namespace DarwinPark.Entities
         public static void Advance(PlanetGravity owner,Rigidbody body,Collider collider,PhysicsMaterial material,EntityGeneController genes,EntityGroundProbe probe)
             => Advance(owner,body,collider,material,genes,probe,ServiceLocator.TryGet<SimulationClock>(out var clock)&&!clock.IsRunning,null);
 
-        internal static void Advance(PlanetGravity owner,Rigidbody body,Collider collider,PhysicsMaterial material,
-            EntityGeneController genes,EntityGroundProbe probe,bool paused,PlanetGroundFrame? frame)
+        internal static EntityGroundSample? Advance(PlanetGravity owner,Rigidbody body,Collider collider,PhysicsMaterial material,
+            EntityGeneController genes,EntityGroundProbe probe,bool paused,PlanetGroundFrame? frame,EntityGroundSample? prepared=null,bool awake=false)
         {
             using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.Gravity);
-            if(body==null||body.isKinematic)return;
+            if(body==null||!awake&&body.isKinematic)return null;
             if(paused)
-            {EntityGroundProbe.Velocity(body,Vector3.zero);if(body.angularVelocity!=Vector3.zero)body.angularVelocity=Vector3.zero;return;}
-            if(owner.planet==null||StationaryBodyRest.RemainsAsleep(body,genes))return;
-            var ground=frame.HasValue?probe.Read(frame.Value):probe.Read(owner.planet);var inward=-ground.up;
+            {EntityGroundProbe.Velocity(body,Vector3.zero);if(body.angularVelocity!=Vector3.zero)body.angularVelocity=Vector3.zero;return null;}
+            if(owner.planet==null||!awake&&StationaryBodyRest.RemainsAsleep(body,genes))return null;
+            var ground=prepared??(frame.HasValue?probe.Read(frame.Value):probe.Read(owner.planet));var inward=-ground.up;
             Vector3? contactExtents=null;
             // 基础表达为0时所有移动修饰仍为0，不必为静止实体遍历群体、角色和附着组件。
             float moveSpeed=GroundMotionSnapshot.Speed(genes);
-            if(material!=null){var settings=LocomotionSettings.Load();bool moving=moveSpeed>0&&Vector3.ProjectOnPlane(body.linearVelocity,ground.up).sqrMagnitude>settings.frictionMotionThreshold*settings.frictionMotionThreshold;probe.Friction(material,moving?settings.movingFriction:settings.stationaryFriction);}
+            // ★ 适配：同一物理回调内的重力 AddForce 由 PhysX 在求解时应用，摩擦与岸线可共享求解前的速度和投影。
+            var velocity=body.linearVelocity;
+            float radialSpeed=Vector3.Dot(velocity,ground.up);
+            var tangent=velocity-ground.up*radialSpeed;
+            float tangentSquared=tangent.sqrMagnitude;
+            if(material!=null){var settings=LocomotionSettings.Load();bool moving=moveSpeed>0&&tangentSquared>settings.frictionMotionThreshold*settings.frictionMotionThreshold;probe.Friction(material,moving?settings.movingFriction:settings.stationaryFriction);}
             float ratio=owner.planetRadius/Mathf.Max(ground.distance,owner.planetRadius);float multiplier=Mathf.Clamp(ratio*ratio,.45f,1),assist=!ground.underwater&&ground.distance>owner.planetRadius+60?Mathf.Min(20,(ground.distance-owner.planetRadius-60)*.25f):0;
             // ★ 新增：游泳维持入水深度并保留切向推进，不能被旧的溺水下沉路径清掉全部行动速度。
             // ★ 修复（防Bug回归）：同一物理步只解析一次游泳表达，供入水与岸边处理共用。
@@ -32,42 +37,41 @@ namespace DarwinPark.Entities
             bool swimming=ground.underwater&&swimSpeed>0;
             if(swimming)
             {
-                float radialSpeed=owner.ManualControl!=null?Mathf.Clamp((ground.immersion-.28f)*2.8f,-.75f,.75f):0;
-                EntityGroundProbe.Velocity(body,Vector3.ProjectOnPlane(body.linearVelocity,ground.up)+ground.up*radialSpeed);
+                float swimRadialSpeed=owner.ManualControl!=null?Mathf.Clamp((ground.immersion-.28f)*2.8f,-.75f,.75f):0;
+                EntityGroundProbe.Velocity(body,velocity,tangent+ground.up*swimRadialSpeed);
             }
             else body.AddForce(inward*(owner.baseGravity*multiplier+assist),ForceMode.Acceleration);
-            if(ground.underwater&&!swimming)EntityGroundProbe.Velocity(body,inward*Mathf.Max(0,Vector3.Dot(body.linearVelocity,inward)));
+            if(ground.underwater&&!swimming)EntityGroundProbe.Velocity(body,velocity,inward*Mathf.Max(0,-radialSpeed));
             else if(genes != null && swimSpeed <= 0)
             {
                 // ✦ 修复（Bug回归）：最终物理速度也检查海岸，碰撞推挤不能绕过寻路守卫。
-                var velocity = body.linearVelocity;
-                var tangent = Vector3.ProjectOnPlane(velocity, ground.up);
-                if(tangent.sqrMagnitude>=1e-8f)
+                if(tangentSquared>=1e-8f)
                 {
                     Bounds? bounds=collider!=null?collider.bounds:null;
                     contactExtents=bounds?.extents;
                     float bodyRadius=contactExtents?.magnitude??0;
                     var safe=frame.HasValue
-                        ? GuardVelocity(owner,body,ground,tangent,frame.Value,bounds,bodyRadius)
+                        ? GuardVelocity(owner,body,ground,probe,tangent,frame.Value,bounds,bodyRadius)
                         : LandRoutePlan.SafeVelocity(probe.Builder,ground.position,tangent,bodyRadius);
                     owner.ShoreBlocked=safe.sqrMagnitude==0;
-                    EntityGroundProbe.Velocity(body,safe+ground.up*Vector3.Dot(velocity,ground.up));
+                    if(!safe.Equals(tangent))EntityGroundProbe.Velocity(body,velocity,safe+ground.up*radialSpeed);
                 }
 
             }
             // 与旧20米向内射线保持同一资格；穿地由共享安全网处理，不能把地下误当成已接触。
-            if(!ground.hasSurface||ground.altitude<0||ground.altitude>20)return;
+            if(!ground.hasSurface||ground.altitude<0||ground.altitude>20)return ground;
             float radius=contactExtents?.y??(collider!=null?collider.bounds.extents.y:1);
             if(ground.altitude<=radius+.5f)
             {
-                if(moveSpeed<=0){var velocity=body.linearVelocity;var tangent=velocity-ground.normal*Vector3.Dot(velocity,ground.normal);if(tangent.sqrMagnitude>.01f)EntityGroundProbe.Velocity(body,velocity-tangent*.9f);}
+                if(moveSpeed<=0){var contactVelocity=body.linearVelocity;var contactTangent=contactVelocity-ground.normal*Vector3.Dot(contactVelocity,ground.normal);if(contactTangent.sqrMagnitude>.01f)EntityGroundProbe.Velocity(body,contactVelocity,contactVelocity-contactTangent*.9f);}
                 EntityGroundProbe.Align(body,ground.normal,15);StationaryBodyRest.TryRest(body,genes,collider,ground,owner.planet,moveSpeed);
             }
             else EntityGroundProbe.Align(body,ground.up,5);
+            return ground;
         }
 
         private static Vector3 GuardVelocity(PlanetGravity owner,Rigidbody body,EntityGroundSample ground,
-            Vector3 tangent,in PlanetGroundFrame frame,Bounds? bounds,float radius)
+            EntityGroundProbe probe,Vector3 tangent,in PlanetGroundFrame frame,Bounds? bounds,float radius)
         {
             var graph=frame.data?.Navigation;
             float? localSweepRadius=null;
@@ -79,8 +83,10 @@ namespace DarwinPark.Entities
                 float envelope=radius+(bounds.Value.center-ground.position).magnitude+
                     2*(body.worldCenterOfMass-ground.position).magnitude;
                 localSweepRadius=envelope*frame.localRadiusScale;
+                if(frame.options.queuedGroundUpdates&&probe.ReuseDrySweep(graph,frame.toLocal,tangent,localSweepRadius.Value))
+                    return tangent;
             }
-            return LandRoutePlan.SafeVelocity(graph,frame.toLocal,frame.toWorld,ground.position,tangent,radius,localSweepRadius);
+            return LandRoutePlan.SafeVelocityLocal(graph,frame.toLocal,frame.toWorld,probe.LocalPosition,tangent,radius,localSweepRadius);
         }
 
 

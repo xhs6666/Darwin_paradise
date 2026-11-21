@@ -18,7 +18,7 @@ namespace DarwinPark.Genetics
         {
             if(!SimulationOptimization.Current.expressionCache||genome==null)return GeneValueResolver.ResolveUncached(genome,gestating,suppression,exempt,roles);
             GeneDatabase.EnsureLoaded();Key.Clear();Key.Append(gestating).Append(':').Append(suppression.ToString("R",CultureInfo.InvariantCulture));Text(exempt);
-            foreach(var gene in genome.Genes){Text(gene.DefinitionId);Text(gene.StateId);Key.Append(gene.Value.ToString("R",CultureInfo.InvariantCulture)).Append(':').Append(gene.CopyStrength.ToString("R",CultureInfo.InvariantCulture)).Append(':').Append(gene.Tier).Append(':').Append(gene.Enabled).Append(':');if(gene.MissingStateIds!=null)foreach(var id in gene.MissingStateIds)Text(id);Key.Append('|');float role=0;roles?.TryGetValue(gene.DefinitionId,out role);Key.Append(role.ToString("R",CultureInfo.InvariantCulture)).Append(';');}
+            foreach(var gene in genome.Genes){Text(gene.DefinitionId);Key.Append(gene.Value.ToString("R",CultureInfo.InvariantCulture)).Append(':').Append(gene.CopyStrength.ToString("R",CultureInfo.InvariantCulture)).Append(':').Append(gene.Tier).Append(':').Append(gene.Enabled).Append(':');if(gene.MissingStateIds!=null)foreach(var id in gene.MissingStateIds)Text(id);Key.Append('|');float role=0;roles?.TryGetValue(gene.DefinitionId,out role);Key.Append(role.ToString("R",CultureInfo.InvariantCulture)).Append(';');}
             string key=Key.ToString();
             if(Values.TryGetValue(key,out var cached))
             {

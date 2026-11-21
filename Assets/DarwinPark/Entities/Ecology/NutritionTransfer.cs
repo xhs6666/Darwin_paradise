@@ -27,19 +27,19 @@ namespace DarwinPark.Entities.Ecology
         }
         public static bool CanHuntForFood(EntityGeneController genes)
         {
-            var ant=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(genes);return ant!=null&&ant.Active&&ant.Role==AntRole.Soldier||CanDigest(genes);
+            var ant=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(genes);return AntColonyCombat.IsSoldier(ant)||CanDigest(genes);
         }
         // ★ 适配：行动的食草倾向只挑静止实体，捕猎倾向可挑移动实体；两者都必须有消化食性才能自主猎食。
         public static bool FoodTargetAllowed(EntityGeneController genes,DarwinEntity target)
         {
             if(!CanHuntForFood(genes)||!EcologyQueries.Alive(target))return false;
-            var movement=genes.Evaluation?.Genes.FirstOrDefault(g=>g.IsActive&&genes.GetLogic(g.Gene) is LocomotionGeneLogic&&GeneBehaviorAuthority.IsPrimary<LocomotionGeneLogic>(genes,g.Gene));
-            return movement?.State?.StateId!="herbivore"||target.Genes.GetAttribute("moveSpeed")<=0;
+            // ★ 修复（防Bug回归）：食性已独立表达，水陆行动分支无法区分食草与捕猎。
+            return GeneCapabilities.Diet(genes)!="herbivore"||target.Genes.GetAttribute("moveSpeed")<=0;
         }
         public static float Digest(DarwinEntity attacker,float available)
         {
             if(!EcologyQueries.Alive(attacker)||!CanDigest(attacker.Genes))return 0;
-            var soldier=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(attacker);if(soldier!=null&&soldier.Active&&soldier.Role==AntRole.Soldier)return 0;
+            var soldier=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(attacker);if(AntColonyCombat.IsSoldier(soldier))return 0;
             float budget=available*Mathf.Min(1,DarwinPark.Core.GameplayTuning.Current.nutritionGainMultiplier*Mathf.Clamp01(attacker.Genes.GetAttribute(NutritionEcologySettings.Current.digestionAttribute)));
             var population=DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(attacker);float absorbed=0;
             if(population!=null&&population.Active)

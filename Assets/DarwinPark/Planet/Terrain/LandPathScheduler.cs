@@ -97,10 +97,14 @@ namespace DarwinPark.Planet
         // ★ 适配：批量重力复用星球变换，同一套岸线、坡度和身体侧向检查继续用于精确路径。
         public static Vector3 SafeVelocity(LandNavigationGraph graph,in Matrix4x4 toLocal,in Matrix4x4 toWorld,
             Vector3 point,Vector3 velocity,float bodyRadius,float? localSweepRadius=null)
+            => SafeVelocityLocal(graph,toLocal,toWorld,toLocal.MultiplyPoint3x4(point),velocity,bodyRadius,localSweepRadius);
+
+        // ★ 适配：重力探针已取同一物理步的局部位置，直接验证该位置到预测终点的身体扫掠。
+        public static Vector3 SafeVelocityLocal(LandNavigationGraph graph,in Matrix4x4 toLocal,in Matrix4x4 toWorld,
+            Vector3 start,Vector3 velocity,float bodyRadius,float? localSweepRadius)
         {
             using var measuredCost = DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.ShoreGuard);
             if (graph == null) return Vector3.zero;
-            var start = toLocal.MultiplyPoint3x4(point);
             var motion = toLocal.MultiplyVector(velocity);
             var end = start + motion * Mathf.Max(.0001f, Time.fixedDeltaTime);
             // ★ 适配：尝试整段扫掠与精确回退共用局部起终点，接缝/近水拒绝后不重复转换。

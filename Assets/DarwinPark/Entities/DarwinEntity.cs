@@ -10,6 +10,31 @@ namespace DarwinPark.Entities
     public class DarwinEntity : MonoBehaviour
     {
         public string DisplayName;
+        public string MaternalName {get;internal set;}
+        public string GivenName=>FirstName(DisplayName);
+
+        public static string FirstName(string name)
+        {
+            if(string.IsNullOrWhiteSpace(name))return "";
+            int divider=name.IndexOf('·');
+            return (divider>0?name.Substring(0,divider):name).Trim();
+        }
+
+        // ★ 新增：种群姓氏随入退群更新，母名独立保存以便离群后恢复。
+        internal void ApplyLineageName(string populationName=null)
+        {
+            string given=GivenName;
+            string suffix=string.IsNullOrEmpty(populationName)?MaternalName:populationName;
+            DisplayName=string.IsNullOrEmpty(suffix)?given:given+"·"+suffix;
+        }
+
+        public void Rename(string name)
+        {
+            DisplayName=name;
+            var population=OptionalComponent.Read<Ecology.PopulationBehavior>(this);
+            string group=population!=null&&population.Active?Ecology.PopulationArchive.Find(population.GroupId)?.givenName:null;
+            if(!string.IsNullOrEmpty(group)||!string.IsNullOrEmpty(MaternalName))ApplyLineageName(group);
+        }
 
         public EntityGeneController Genes { get; private set; }
 
@@ -61,7 +86,8 @@ namespace DarwinPark.Entities
             // ★ 关键修改 2：删掉原有的 EntityFactory 调用，改为通过委托触发
             if (Spawner != null)
             {
-                Spawner.Invoke(genome, transform.position + UnityEngine.Random.insideUnitSphere * 1.5f, childName);
+                var child=EntitySpawnCapture.Create(genome,transform.position+UnityEngine.Random.insideUnitSphere*1.5f,childName);
+                if(child!=null){child.MaternalName=GivenName;child.ApplyLineageName();}
             }
             else
             {

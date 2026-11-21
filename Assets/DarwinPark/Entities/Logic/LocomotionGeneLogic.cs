@@ -47,14 +47,17 @@ namespace DarwinPark.Entities.Logic
             }
             Vector3 radial = (current-_planet.transform.position).normalized;
             Vector3 toward = Vector3.ProjectOnPlane(position-current, radial);
+            Vector3 heading=toward.normalized;
             // ★ 适配：行动使用时钟实际交付倍率，过载补算限速不造成物理时间分离。
             float scale = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.MotionTimeScale : 1;
             // ★ 修复（防Bug回归）：物理仍按真实步长运行，切向速度按倍率转换；限制到目标剩余距离避免高速越过。
-            float physicalSpeed = Mathf.Min(EntityMovementLimits.Speed(speed) * scale, toward.magnitude / Mathf.Max(Time.deltaTime, .001f));
-            Vector3 desired = toward.normalized * physicalSpeed;
-            if(toward.sqrMagnitude>1e-8f)_rb.MoveRotation(Quaternion.RotateTowards(_rb.rotation,Quaternion.LookRotation(toward.normalized,radial),_settings.turnDegreesPerSecond*dt));
+            // ★ 适配：目标方向和本步限速由转向、运动与避让共同消费。
+            float speedLimit=EntityMovementLimits.Speed(speed)*scale;
+            float physicalSpeed = Mathf.Min(speedLimit, toward.magnitude / Mathf.Max(Time.deltaTime, .001f));
+            Vector3 desired = heading * physicalSpeed;
+            if(toward.sqrMagnitude>1e-8f)_rb.MoveRotation(Quaternion.RotateTowards(_rb.rotation,Quaternion.LookRotation(heading,radial),_settings.turnDegreesPerSecond*dt));
             // ★ 适配：同群成员保持身体间距，重叠列也向侧面走开，不向王后头顶施加吸附或垂直速度。
-            desired=ColonyFormation.Avoid(_controller,desired,EntityMovementLimits.Speed(speed)*scale);
+            desired=ColonyFormation.Avoid(_controller,desired,speedLimit);
             Vector3 velocity = _rb.linearVelocity;
             float inward = Mathf.Min(0,Vector3.Dot(velocity,radial));
             Vector3 tangent = Vector3.Lerp(Vector3.ProjectOnPlane(velocity,radial),desired,1-Mathf.Exp(-_settings.steering*dt));

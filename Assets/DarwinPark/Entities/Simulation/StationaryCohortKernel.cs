@@ -57,7 +57,7 @@ namespace DarwinPark.Entities.Simulation
         {
             stats.Modify("health",delta.x,false);stats.Modify("nutrient",delta.y,false);stats.Modify("storedNutrient",delta.z,false);
             if(source!=null&&source.isActiveAndEnabled)environment?.CopySharedReadings(source);
-            if(stats.TryGet("health",out var health)&&health<=0)EntityDeathSettlement.Die(entity);
+            if(stats.TryGet("health",out var health)&&health<=0)EntityDeathSettlement.Die(entity,cause:EntityLossCause.SharedSettlement);
         }
         public static void Reproduce(EntityGeneController genes,float dt)=>PrimaryReproduction(genes)?.OnUpdate(dt);
         internal static ReproductionGeneLogic PrimaryReproduction(EntityGeneController genes)

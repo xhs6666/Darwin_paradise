@@ -65,6 +65,8 @@ namespace DarwinPark.Entities.Ecology
         {
             var planet=EcologyQueries.Planet;var root=planet!=null?planet.transform:null;
             var matrix=root!=null?root.localToWorldMatrix:Matrix4x4.identity;float size=ObservationSettings.Current.coordinateCellSize;
+            // ★ 适配：感知和避让可能一帧读数千次；核对同帧星球位姿后，仅在变化时重新读取逆矩阵和旋转。
+            if(ReferenceEquals(root,_root)&&size==_size&&matrix.Equals(_matrix))return _poseDirty;
             bool changed=matrix!=_matrix||root!=_root||size!=_size,rebuild=size!=_size||root!=_root;
             _poseDirty|=changed;
             _root=root;_matrix=matrix;_size=size;_worldToLocal=root!=null?root.worldToLocalMatrix:Matrix4x4.identity;_inverse=root!=null?Quaternion.Inverse(root.rotation):Quaternion.identity;_origin=root!=null?root.position:Vector3.zero;

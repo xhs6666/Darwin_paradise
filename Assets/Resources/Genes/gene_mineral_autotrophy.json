@@ -50,8 +50,6 @@
   "requiresGenes": [
     "gene_nutrition"
   ],
-  "explicitState": false,
-  "defaultStateId": "",
   "entityStateTagVersion": 1,
   "entityStateTags": []
 }

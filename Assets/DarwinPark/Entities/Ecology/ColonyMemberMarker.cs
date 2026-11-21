@@ -9,6 +9,8 @@ namespace DarwinPark.Entities.Ecology
         private LineRenderer _ring;private AntColonyMember _member;
         private string _group;
         private long _displayRevision=-1;
+        internal LineRenderer Ring=>_ring;
+        internal Color Color {get;private set;}
         private void Awake()
         {
             _member=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(this);_ring=ColonyAppearance.Circle(transform,"种群标记",.06f);_ring.positionCount=24;
@@ -18,9 +20,11 @@ namespace DarwinPark.Entities.Ecology
         private void LateUpdate()
         {
             bool show=_member!=null&&_member.Active&&_member.Role!=AntRole.None&&PopulationArchive.IsVisible(_member.GroupId)&&DarwinPark.Core.OptionalComponent.Read<EntityManualControl>(this)?.IsControlled!=true;
-            _ring.enabled=show;if(!show)return;
-            if(_group!=_member.GroupId||_displayRevision!=PopulationArchive.DisplayRevision){_group=_member.GroupId;_displayRevision=PopulationArchive.DisplayRevision;ColonyAppearance.Tint(_ring,ColonyAppearance.ColorFor(_group));}
+            if(_ring.enabled!=show)_ring.enabled=show;if(!show)return;
+            if(_group!=_member.GroupId||_displayRevision!=PopulationArchive.DisplayRevision){_group=_member.GroupId;_displayRevision=PopulationArchive.DisplayRevision;Color=ColonyAppearance.ColorFor(_group);ColonyAppearance.Tint(_ring,Color);}
         }
-        private void OnDisable(){if(_ring!=null)_ring.enabled=false;}
+        // ★ 适配：远景用实例批次，近景或不支持实例化的镜头仍读取相同的原线条和种群颜色。
+        private void OnEnable()=>ColonyMarkerBatches.Register(this);
+        private void OnDisable(){ColonyMarkerBatches.Remove(this);if(_ring!=null)_ring.enabled=false;}
     }
 }

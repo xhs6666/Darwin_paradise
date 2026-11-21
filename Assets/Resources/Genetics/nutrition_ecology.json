@@ -2,6 +2,7 @@
   "version": 1,
   "maximumEggsPerHost": 2,
   "nutritionGene": "gene_nutrition",
+  "legacyMetabolismState": "metabolism",
   "heterotrophyGene": "gene_heterotrophy",
   "scavengerGene": "gene_scavenging",
   "eggGene": "gene_parasitic",

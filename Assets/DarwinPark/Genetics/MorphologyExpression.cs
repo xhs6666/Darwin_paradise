@@ -36,11 +36,17 @@ namespace DarwinPark.Genetics
             public List<ExpressedPart> Resolve(Genome genome, GenomeEvaluation evaluation, Cache cache, SavedBodyComposition saved = null)
             {
                 var catalog = MorphologyRegistry.Settings;
+                var body=MorphologyRegistry.Body(genome.BodyPlanId);
                 _active.Clear();
                 _inputs.Clear();
                 _overrides.Clear();
                 foreach (var gene in evaluation.Genes)
                     if (gene.IsActive) _active.Add(gene.Definition.Id);
+                foreach(var slot in body.ConditionalSlots)
+                    if(MorphologyRegistry.IsActive(slot.activation,evaluation))_inputs.Add((slot,0,0));
+                if(body.stateModifiers!=null)
+                    foreach(var modifier in body.stateModifiers)
+                        if(MorphologyRegistry.IsActive(modifier.activation,evaluation))AddModifier(modifier,modifier.minimum);
 
                 foreach (var gene in evaluation.Genes)
                 {
@@ -48,17 +54,15 @@ namespace DarwinPark.Genetics
                     foreach (var binding in gene.Definition.PartBindings)
                     {
                         if ((!string.IsNullOrEmpty(binding.stateId) && binding.stateId != gene.State?.StateId) ||
-                            !Applies(binding.requireGene, binding.forbidGene)) continue;
+                            !Applies(binding.requireGene, binding.forbidGene)||
+                            body.SlotsById.TryGetValue(binding.slotId,out var slot)&&
+                            MorphologyRegistry.HasActivation(slot.activation)&&!MorphologyRegistry.IsActive(slot.activation,evaluation)) continue;
                         _inputs.Add((binding, 0, 0));
                     }
                     foreach (var rule in gene.Definition.PartModifiers)
                     {
-                        if (string.IsNullOrEmpty(rule.slotId) || !Applies(rule.requireGene, rule.forbidGene)) continue;
-                        float value = gene.EffectiveStrength;
-                        if (!string.IsNullOrEmpty(rule.attributeId))
-                            evaluation.Attributes.TryGetValue(rule.attributeId, out value);
-                        float factor = Mathf.Lerp(rule.minimum, rule.maximum, Mathf.InverseLerp(rule.rangeMin, rule.rangeMax, value));
-                        _inputs.Add((rule, factor, 0));
+                        if(MorphologyRegistry.HasActivation(rule.activation)&&!MorphologyRegistry.IsActive(rule.activation,evaluation))continue;
+                        AddModifier(rule,gene.EffectiveStrength);
                     }
                     if (gene.Definition.BodyColorWeight > 0 && gene.State != null)
                         _inputs.Add((gene.State, gene.EffectiveStrength, gene.Definition.BodyColorWeight * gene.Gene.CopyStrength));
@@ -76,7 +80,7 @@ namespace DarwinPark.Genetics
                     return cache.Parts;
 
                 var parts = saved?.Parts != null && saved.Key == CompositionKey(genome.BodyPlanId)
-                    ? saved.Parts : Assemble(MorphologyRegistry.Body(genome.BodyPlanId), evaluation);
+                    ? saved.Parts : Assemble(body, evaluation);
                 if (cache != null)
                 {
                     cache.Catalog = catalog;
@@ -88,6 +92,13 @@ namespace DarwinPark.Genetics
                     cache.Parts = parts;
                 }
                 return parts;
+
+                void AddModifier(PartModifier rule,float value)
+                {
+                    if(string.IsNullOrEmpty(rule.slotId)||!Applies(rule.requireGene,rule.forbidGene))return;
+                    if(!string.IsNullOrEmpty(rule.attributeId))evaluation.Attributes.TryGetValue(rule.attributeId,out value);
+                    _inputs.Add((rule,Mathf.Lerp(rule.minimum,rule.maximum,Mathf.InverseLerp(rule.rangeMin,rule.rangeMax,value)),0));
+                }
             }
 
             public SavedBodyComposition Capture(Genome genome, GenomeEvaluation evaluation, Cache cache = null)
@@ -108,7 +119,7 @@ namespace DarwinPark.Genetics
                     if(value!=null)foreach(char character in value)Add(character);
                 }
                 void Vector(Vector3 value){Number(value.x);Number(value.y);Number(value.z);}
-                Add(1); // Change when the assembly rules change.
+                Add(2);
                 long catalog=CatalogStamps.GetValue(MorphologyRegistry.Settings,_=>
                 {
                     ulong stamp=14695981039346656037UL;
@@ -123,6 +134,7 @@ namespace DarwinPark.Genetics
                     switch(input.source)
                     {
                         case PartBinding binding: Add(1);Text(binding.slotId);Text(binding.partId);break;
+                        case BodySlot slot: Add(6);Text(slot.id);Text(slot.partId);break;
                         case PartModifier rule: Add(2);Text(rule.slotId);Text(rule.parameter);Number(input.first);break;
                         case GeneStateDefinition state:
                             Add(3);
@@ -168,6 +180,9 @@ namespace DarwinPark.Genetics
                 {
                     switch (input.source)
                     {
+                        case BodySlot slot:
+                            _requested[slot.id]=slot.partId;
+                            break;
                         case PartBinding binding:
                             if (!body.SlotsById.ContainsKey(binding.slotId))
                                 throw new InvalidDataException("形体缺少槽位：" + binding.slotId);
@@ -195,12 +210,17 @@ namespace DarwinPark.Genetics
                 {
                     var slot = body.slots[i];
                     if (_requested.ContainsKey(slot.id) && !string.IsNullOrEmpty(slot.parent))
-                        _requested.TryAdd(slot.parent, body.SlotsById[slot.parent].partId);
+                    {
+                        var parent=body.SlotsById[slot.parent];
+                        if(!MorphologyRegistry.HasActivation(parent.activation)||MorphologyRegistry.IsActive(parent.activation,evaluation))
+                            _requested.TryAdd(slot.parent,parent.partId);
+                    }
                 }
                 var result = new List<ExpressedPart>(_requested.Count);
                 foreach (var slot in body.slots)
                 {
                     if (!_requested.TryGetValue(slot.id, out string id)) continue;
+                    if(!string.IsNullOrEmpty(slot.parent)&&!_placed.ContainsKey(slot.parent))continue;
                     var definition = MorphologyRegistry.Part(id);
                     Vector3 scale = slot.scale;
                     if (_modifiers.TryGetValue(slot.id, out var modifiers))
@@ -209,7 +229,7 @@ namespace DarwinPark.Genetics
                         {
                             if (rule.parameter == "scaleX") scale.x *= factor;
                             else if (rule.parameter == "scaleY") scale.y *= factor;
-                            else scale.z *= factor;
+                            else if(rule.parameter=="scaleZ")scale.z*=factor;
                         }
                     }
                     foreach (var change in _overrides)
@@ -226,6 +246,8 @@ namespace DarwinPark.Genetics
                         color = Color.Lerp(color, definition.ParsedEfficientColor, Mathf.Clamp01(efficiency / definition.efficiencyMaximum));
                     }
                     if (slot.id == "body" && weight > 0) color = mixed / weight;
+                    if(modifiers!=null)foreach(var (rule,factor) in modifiers)
+                        if(rule.parameter=="colorBrightness")color=new Color(color.r*factor,color.g*factor,color.b*factor,color.a);
 
                     var part = new ExpressedPart
                     {

@@ -47,8 +47,6 @@
   "requiresGenes": [
     "gene_heterotrophy"
   ],
-  "explicitState": true,
-  "defaultStateId": "herbivore",
   "entityStateTagVersion": 1,
   "entityStateTags": []
 }

@@ -58,6 +58,9 @@ namespace DarwinPark.Entities.Vitals
         private float _lastDrowningSeverity;
         /// <summary>当前温度方向上的适应系数：1=完全适应，0.3=方向相反，0=没有适应基因。</summary>
         private float _adaptationFactor;
+        private GenomeEvaluation _adaptationEvaluation;
+        private string _coldAdaptedId,_heatAdaptedId;
+        private bool _coldAdapted,_heatAdapted;
 
         private void Awake()
         {
@@ -113,9 +116,16 @@ namespace DarwinPark.Entities.Vitals
 
             if (_stats.TryGet("health", out float hp) && hp <= _config.deathHealthThreshold)
             {
-                Log.Info(Log.Tag.Entity, $"{name} 因环境伤害死亡");
+                // ★ 适配：记录死亡步的实际暴露，便于区分水体、持续冷热和进入检查前已有的失血。
+                string exposure = IsDrowning
+                    ? (_temperatureDamageScale > 0 ? "溺水、温度压力" : "溺水")
+                    : (_temperatureDamageScale > 0 ? "温度压力" : "无当步环境暴露");
+                Log.Info(Log.Tag.Entity, $"{name} 在环境结算时死亡（{exposure}）");
                 // ★ 适配：环境死亡与战斗、饥饿共用尸体结算，不直接删除剩余营养。
-                Ecology.EntityDeathSettlement.Die(GetComponent<DarwinEntity>());
+                var cause=IsDrowning
+                    ?(_temperatureDamageScale>0?Ecology.EntityLossCause.DrowningAndTemperature:Ecology.EntityLossCause.Drowning)
+                    :(_temperatureDamageScale>0?Ecology.EntityLossCause.Temperature:Ecology.EntityLossCause.Unknown);
+                Ecology.EntityDeathSettlement.Die(GetComponent<DarwinEntity>(),cause:cause);
             }
         }
 
@@ -178,8 +188,10 @@ namespace DarwinPark.Entities.Vitals
             if (damageScale <= 0f) return;
 
             // 环境压力同时消耗饱食度和生命值。用 Modify(..., false) 避免每帧闪红。
-            _stats.Modify("nutrient", -_config.temperatureNutrientDrainPerSecond * damageScale * dt*GameplayTuning.Current.baseMetabolismMultiplier, false);
-            _stats.Modify("health", -_config.temperatureHealthDamagePerSecond * damageScale * dt, false);
+            // ★ 修复（防Bug回归）：慢性温差每天的额外代谢和失血一起随日长换算，轻微冷热不会吞掉整日光合收入。
+            float exposureTime=damageScale*dt*Ecology.NaturalPopulationPace.ChronicStressScale;
+            _stats.Modify("nutrient", -_config.temperatureNutrientDrainPerSecond * exposureTime * GameplayTuning.Current.baseMetabolismMultiplier, false);
+            _stats.Modify("health", -_config.temperatureHealthDamagePerSecond * exposureTime, false);
         }
 
         // ✦ 新增：实时浸没深度也用于休眠分组和修复，避免岸边实体复制陆地代表的安全状态。
@@ -315,33 +327,26 @@ namespace DarwinPark.Entities.Vitals
         /// </summary>
         private float GetAdaptationStateFactor(bool isColdHazard)
         {
-            if (_genes == null || _genes.Genome == null) return 0f;
-
-            bool coldAdapted = false;
-            bool heatAdapted = false;
-
-            foreach (var gene in _genes.Genome.Genes)
+            var expression=_genes?.Evaluation;
+            if(expression==null)return 0f;
+            // ★ 适配：求值已按原始基因值解析状态；环境扣粮和扣血逐次照常结算，只有表达变化才重查适应方向。
+            if(!ReferenceEquals(_adaptationEvaluation,expression)||
+                _coldAdaptedId!=_config.coldAdaptedStateId||_heatAdaptedId!=_config.heatAdaptedStateId)
             {
-                if (gene == null || !gene.Enabled) continue;
-                var def = GeneDatabase.Get(gene.DefinitionId);
-                if (def == null) continue;
-                var state = def.ResolveState(gene.Value, gene.MissingStateIds);
-                if (state == null) continue;
-
-                if (state.StateId == _config.coldAdaptedStateId) coldAdapted = true;
-                else if (state.StateId == _config.heatAdaptedStateId) heatAdapted = true;
+                _adaptationEvaluation=expression;
+                _coldAdaptedId=_config.coldAdaptedStateId;
+                _heatAdaptedId=_config.heatAdaptedStateId;
+                _coldAdapted=_heatAdapted=false;
+                foreach(var gene in expression.Genes)
+                {
+                    if(gene.State==null)continue;
+                    if(gene.State.StateId==_coldAdaptedId)_coldAdapted=true;
+                    else if(gene.State.StateId==_heatAdaptedId)_heatAdapted=true;
+                    if(_coldAdapted&&_heatAdapted)break;
+                }
             }
-
-            if (isColdHazard)
-            {
-                if (coldAdapted) return 1f;
-                if (heatAdapted) return _config.mismatchedResistanceFactor;
-                return 0f;
-            }
-
-            if (heatAdapted) return 1f;
-            if (coldAdapted) return _config.mismatchedResistanceFactor;
-            return 0f;
+            if(isColdHazard?_coldAdapted:_heatAdapted)return 1f;
+            return (isColdHazard?_heatAdapted:_coldAdapted)?_config.mismatchedResistanceFactor:0f;
         }
 
         /// <summary>供基因面板显示当前环境压力，避免玩家只能看到温度却不知道是否受伤。</summary>

@@ -14,16 +14,16 @@ using UnityEngine.UI;
 namespace DarwinPark.UI
 {
     // ★ 修复（防Bug回归）：原IMGUI文本/默认勾选框与游戏Canvas混用导致焦点和输入不可靠；窗口统一用原生主题控件。
-    public sealed class RandomSpawnWorkbench:MonoBehaviour
+    public sealed partial class RandomSpawnWorkbench:MonoBehaviour
     {
         public static RandomSpawnWorkbench Instance {get;private set;}public bool Visible {get;private set;}
         public Vector2 windowSize=new(920,680);
-        private RandomSpawnPanel _owner;private RandomSpawnRecipe _draft;private string _ratio="30",_editingId,_status="",_search="",_presetId;
-        private bool _rules,_landOnly,_running,_blocked,_cursorVisible,_ruleEnabled=true;private CursorLockMode _cursorLock;
+        private RandomSpawnPanel _owner;private RandomSpawnRecipe _draft;private string _status="",_search="",_presetId;
+        private bool _rules,_ecologyPage,_landOnly,_running,_blocked,_cursorVisible;private CursorLockMode _cursorLock;
         private string _rulesStamp="";private bool _refreshQueued;private GameObject _blocker,_body,_footer;private RectTransform _panel,_geneContent;private Text _statusText,_sourceText;
         private InputField _searchInput,_conditionName;private float _nextCounts;private readonly List<Action> _countRefresh=new();
         private List<RandomSpawnPresetStore.Preset> _presets=new();
-        private Button _sourceTab,_rulesTab,_useGenesButton;private readonly List<(Button button,string name)> _templateButtons=new();
+        private Button _sourceTab,_ecologyTab,_useGenesButton;private readonly List<(Button button,string name)> _templateButtons=new();
         public static RandomSpawnWorkbench Ensure()=>Instance!=null?Instance:ServiceLocator.Get<UIRoot>().gameObject.AddComponent<RandomSpawnWorkbench>();
         private void Awake(){Instance=this;}
         public void Open(RandomSpawnPanel owner,bool rules=false)
@@ -36,7 +36,9 @@ namespace DarwinPark.UI
                 _cursorVisible=Cursor.visible;_cursorLock=Cursor.lockState;Cursor.visible=true;Cursor.lockState=CursorLockMode.None;
                 EntityPlacementTool.Instance?.CancelPlacement();FindFirstObjectByType<EntityPossessionInput>()?.Suspend();Visible=true;
             }
-            _owner=owner;_draft=Copy(owner.Recipe);_landOnly=owner.LandOnly;_editingId=null;_presetId=null;_ruleEnabled=true;_status="";_rules=rules;_search="";
+            owner.RefreshSavedCombination();
+            _owner=owner;_draft=Copy(owner.Recipe);_landOnly=owner.LandOnly;_presetId=null;_status="";_rules=rules;_ecologyPage=!rules&&_draft.method==RandomSpawnMethod.Ecology;_search="";
+            _combinationDraft=_draft.combination?.id?.Length>0?_draft.combination.Copy():null;_maintenanceCardDraft=null;_showLegacyRules=false;
             ReloadPresets();BuildWindow();
         }
         public void Close()
@@ -50,9 +52,9 @@ namespace DarwinPark.UI
             if(!Visible)return;if(!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||!WorldAuthority.CanEdit){Close();return;}
             if(Input.GetKeyDown(KeyCode.Escape)&&string.IsNullOrEmpty(Input.compositionString)){GameInputGate.ConsumeEscape();Close();return;}
             if(_panel!=null){var canvas=(RectTransform)_panel.parent;_panel.sizeDelta=new Vector2(Mathf.Min(windowSize.x,canvas.rect.width-24),Mathf.Min(windowSize.y,canvas.rect.height-24));}
-            if(Time.unscaledTime>=_nextCounts){_nextCounts=Time.unscaledTime+.5f;PopulationMaintenance.Refresh();
+            if(Time.unscaledTime>=_nextCounts){_nextCounts=Time.unscaledTime+.5f;
                 // ★ 适配：客户端命令由房主异步确认，规则快照变更后刷新原生列表，不能停留在提交前的开关状态。
-                if(_rules&&_rulesStamp!=JsonUtility.ToJson(PopulationMaintenance.Capture())){RebuildBody();return;}foreach(var refresh in _countRefresh)refresh();}
+                if(_rules&&_rulesStamp!=RulesStamp()){RebuildBody();return;}foreach(var refresh in _countRefresh)refresh();RefreshDetectionLabels();}
         }
         private void OnDisable()=>Close();private void OnDestroy(){Close();if(Instance==this)Instance=null;}
         private static RandomSpawnRecipe Copy(RandomSpawnRecipe source)=>JsonUtility.FromJson<RandomSpawnRecipe>(JsonUtility.ToJson(source));
@@ -62,7 +64,7 @@ namespace DarwinPark.UI
             return new RandomSpawnRecipe{method=RandomSpawnMethod.Template,name=template?.templateName??"默认实体",template=genome};
         }
         public void SelectTemplate(EntityTemplateData template){_draft=Template(template);_presetId=null;}
-        public void UseGeneRandom(){if(_draft.method!=RandomSpawnMethod.Genes)_draft.name="基因条件随机";_draft.method=RandomSpawnMethod.Genes;_draft.template=null;}
+        public void UseGeneRandom(){if(_draft.method!=RandomSpawnMethod.Genes)_draft.name="基因条件随机";_draft.method=RandomSpawnMethod.Genes;_draft.template=null;_draft.ecology=null;}
         public void SetGene(string id,bool include,bool selected)
         {
             UseGeneRandom();var chosen=include?_draft.included:_draft.excluded;var other=include?_draft.excluded:_draft.included;
@@ -71,19 +73,6 @@ namespace DarwinPark.UI
         public RandomSpawnRecipe Draft=>Copy(_draft);
         public bool ApplySelection()
         {try{_owner.SetRecipe(_draft);_owner.SetLandOnly(_landOnly);Close();return true;}catch(Exception ex){Status(ex.Message);return false;}}
-        public bool SaveRule(float percent)
-        {
-            if(!float.IsFinite(percent)||percent<0||percent>100){Status("目标比例请输入0～100之间的百分数");return false;}
-            var previous=PopulationMaintenance.Rules.FirstOrDefault(r=>r.id==_editingId);bool same=previous!=null&&SameSource(previous.source,_draft);
-            var rule=new PopulationMaintenanceRule{id=_editingId??Guid.NewGuid().ToString("N"),enabled=_ruleEnabled,ratio=percent/100f,landOnly=_landOnly,source=Draft,category=same?previous.category:PopulationRuleCategory.Source,minimumCount=same?previous.minimumCount:0};
-            try
-            {
-                var catalog=GeneDatabase.All.Select(d=>d.Id).ToArray();rule.source.Validate(catalog);var validation=PopulationMaintenance.Capture();validation.rules.RemoveAll(r=>r.id==rule.id);validation.rules.Add(rule);PopulationMaintenance.Validate(validation,catalog);
-                if(!LanEditActions.Submit(new LanCommand{kind="maintenanceSet",maintenanceRule=rule})){Status("无法保存规则，请检查权限或规则数量");return false;}
-                _editingId=rule.id;Persist();_rules=true;RebuildBody();return true;
-            }
-            catch(Exception ex){Status(ex.Message);return false;}
-        }
         // ★ 新增：命名条件保存成独立JSON，保存后即可在生成来源及维持比例列表中复用，不会自动开启比例规则。
         public bool SaveCondition(string name)
         {
@@ -132,17 +121,31 @@ namespace DarwinPark.UI
             Empty(_blocker);var canvas=ServiceLocator.Get<UIRoot>().MainCanvas.transform;
             _blocker=UIFactory.NewRect("RandomSpawnWorkbenchBlocker",canvas,typeof(Image));UIFactory.Stretch(_blocker.GetComponent<RectTransform>());_blocker.GetComponent<Image>().color=new Color(0,0,0,.65f);_blocker.transform.SetAsLastSibling();
             _panel=UIFactory.NewRect("RandomSpawnWorkbench",_blocker.transform,typeof(Image)).GetComponent<RectTransform>();_panel.anchorMin=_panel.anchorMax=new Vector2(.5f,.5f);_panel.sizeDelta=windowSize;UIVisualTheme.Paint(_panel.GetComponent<Image>());
-            Label(_panel,"Title","随机生成 · 选择实体与维持比例",.015f,.86f,12,36,24);Button(_panel,"Close","关闭",.89f,.985f,12,30,Close);
-            _sourceTab=Button(_panel,"SourceTab","生成来源（两种方式）",.015f,.5f,54,32,()=>{_rules=false;BuildWindow();},!_rules);
-            _rulesTab=Button(_panel,"RulesTab","维持比例规则",.5f,.985f,54,32,()=>{_rules=true;BuildWindow();},_rules);RebuildBody();
+            Label(_panel,"Title",_rules?"生态维持比例":"随机生成 · 选择实体",.015f,.86f,12,36,24);Button(_panel,"Close","关闭",.89f,.985f,12,30,Close);
+            _sourceTab=_ecologyTab=null;
+            if(_rules)
+                Label(_panel,"MaintenanceHelp","选择卡片和维持范围后，保存维持设置。",.015f,.985f,54,32,14);
+            else
+            {
+                _sourceTab=Button(_panel,"SourceTab","模板与基因条件",.015f,.5f,54,32,()=>{_ecologyPage=false;RebuildBody();},!_ecologyPage);
+                _ecologyTab=Button(_panel,"EcologyTab","生态生成",.5f,.985f,54,32,()=>{_ecologyPage=true;RebuildBody();},_ecologyPage);
+            }
+            RebuildBody();
         }
         private void RebuildBody()
         {
-            if(!Visible||_panel==null)return;_rulesStamp=JsonUtility.ToJson(PopulationMaintenance.Capture());Paint(_sourceTab,!_rules);Paint(_rulesTab,_rules);_templateButtons.Clear();Empty(_body);Empty(_footer);_countRefresh.Clear();_body=Rect("Body",_panel,.015f,96,.985f,142).gameObject;
-            if(_rules)DrawRules();else DrawSources();DrawFooter();
+            if(!Visible||_panel==null)return;_rulesStamp=_rules?RulesStamp():null;
+            if(!_rules){Paint(_sourceTab,!_ecologyPage);Paint(_ecologyTab,_ecologyPage);}
+            _templateButtons.Clear();Empty(_body);Empty(_footer);_countRefresh.Clear();
+            // ★ 适配：两处共用卡片编辑区域，窗口标题和入口调整不改变卡片尺寸。
+            _body=Rect("Body",_panel,.015f,96,.985f,142).gameObject;
+            if(_rules||_ecologyPage)DrawCombinationPage();else DrawSources();DrawFooter();
             // ★ 修复（防Bug回归）：同帧更换大量中文文本会扩充动态字体图集，下一帧统一更新旧文字的UV，避免按钮/页脚缺字。
             if(!_refreshQueued){_refreshQueued=true;StartCoroutine(RefreshText());}
         }
+        // ★ 适配：实时检测数据只更新读数，避免刷新整个页面打断正在编辑的字段。
+        private static string RulesStamp()=>JsonUtility.ToJson(PopulationMaintenance.EcologyProfile)+
+            JsonUtility.ToJson(PopulationMaintenance.Combinations())+Format(PopulationMaintenance.DetectionThreshold);
         private IEnumerator RefreshText()
         {
             yield return null;_refreshQueued=false;if(!Visible||_panel==null)yield break;
@@ -191,50 +194,104 @@ namespace DarwinPark.UI
             }
             _geneContent.sizeDelta=new Vector2(-18,y);_geneContent.anchoredPosition=Vector2.zero;
         }
-        // ★ 新增：模板/保存条件自动成为可配置行，只有主动启用才建规则，避免每个模板默认30%导致比例冲突。
-        public List<RandomSpawnRecipe> MaintenanceSources()
+        // ★ 适配：生态生成和维持使用同一套角色输入，分别应用到单批生成来源及世界繁殖规则。
+        private void DrawEcology()
         {
-            // ★ 适配：生态基础模板无需用户先保存即可选用，列出不等于启用额外比例规则。
-            var sources=new List<RandomSpawnRecipe>{Template(null)};sources.AddRange(EcologyDefaults.Current.templates.Select(t=>t.Recipe()));sources.AddRange(EntityTemplateManager.Templates.Select(Template));sources.AddRange(_presets.Select(p=>Copy(p.source)));
-            if(_draft.method==RandomSpawnMethod.Genes&&!sources.Any(s=>SameSource(s,_draft)))sources.Add(Draft);
-            foreach(var rule in PopulationMaintenance.Rules)if(!sources.Any(s=>SameSource(s,rule.source)))sources.Add(Copy(rule.source));return sources;
-        }
-        private static bool SameSource(RandomSpawnRecipe a,RandomSpawnRecipe b)=>a.method==b.method&&(a.method==RandomSpawnMethod.Template?a.name==b.name&&a.Matches(b.template):a.included.OrderBy(id=>id).SequenceEqual(b.included.OrderBy(id=>id))&&a.excluded.OrderBy(id=>id).SequenceEqual(b.excluded.OrderBy(id=>id)));
-        private static string Description(RandomSpawnRecipe source)
-        {
-            string Names(IEnumerable<string> ids)=>string.Join("、",ids.Select(id=>GeneDatabase.Get(id)?.DisplayName??id));
-            return source.method==RandomSpawnMethod.Template?"实体模板 · 完全复制":"必有："+(source.included.Count==0?"不限":Names(source.included))+"；必无："+(source.excluded.Count==0?"不限":Names(source.excluded));
-        }
-        private void DrawRules()
-        {
-            Label(_body.transform,"RuleHint","生态默认：生产者"+(EcologyDefaults.Current.producerRatio*100).ToString("0.#")+"% / 移动者"+(EcologyDefaults.Current.mobileRatio*100).ToString("0.#")+"%",0,.68f,0,27,14);
-            Button(_body.transform,"EcologyDefaults","应用生态默认项",.69f,1,0,28,()=>{if(LanEditActions.Submit(new LanCommand{kind="ecologyDefaults"})){Persist();RebuildBody();}else Status("未应用，请检查权限、规则上限或比例冲突");});
-            var content=Scroll(_body.transform,"MaintenanceSources",0,1,34,0);float y=0;
-            foreach(var source in MaintenanceSources())
+            var profile=_rules?PopulationMaintenance.EcologyProfile:
+                _draft.method==RandomSpawnMethod.Ecology?_draft.ecology:PopulationMaintenance.EcologyProfile;
+            var root=Scroll(_body.transform,"EcologyFields",0,1,0,0);
+            root.sizeDelta=new Vector2(-18,296);
+            root.parent.GetComponent<ScrollRect>().verticalScrollbarVisibility=ScrollRect.ScrollbarVisibility.AutoHide;
+            Label(root,"EcologyHint",_rules?"按实际营养能力统计活体。超额类别会延缓繁殖。":"按比例分配生成名额，选择符合生态角色与落点的实体。",.03f,.97f,2,30,15);
+            Label(root,"EcologyRoleHeading","生态角色",.03f,.32f,42,28,14);
+            Label(root,"EcologyRatioHeading","目标比例 (%)",.32f,.58f,42,28,14);
+            if(_rules)Label(root,"EcologyCountHeading","当前比例",.58f,.97f,42,28,14);
+            var fields=new InputField[3];
+            for(int i=0;i<fields.Length;i++)
             {
-                var rule=PopulationMaintenance.Rules.FirstOrDefault(r=>SameSource(r.source,source));var row=UIFactory.NewRect("MaintenanceRow",content,typeof(Image)).GetComponent<RectTransform>();RowPlace(row,0,1,y,104);UIVisualTheme.Paint(row.GetComponent<Image>(),"field");
-                Label(row,"Name",source.name,0,.52f,4,28,16);var count=Label(row,"Count","",.52f,1,4,28,13);Action refresh=()=>{int total=rule==null?EntityRegistry.All.Count(e=>EcologyQueries.Alive(e)):PopulationMaintenance.Denominator(rule);int matched=rule==null?EntityRegistry.All.Count(e=>EcologyQueries.Alive(e)&&source.Matches(e.Genes.Genome)):PopulationMaintenance.Count(rule);count.text="当前 "+matched+" / "+total+"（"+(total>0?100f*matched/total:0).ToString("0.#")+"%）";};_countRefresh.Add(refresh);refresh();
-                Label(row,"Conditions",rule?.category!=PopulationRuleCategory.Source&&rule!=null?EcologyMaintenancePolicy.Describe(rule):Description(source),0,1,34,28,13);Label(row,"RatioLabel","目标比例",0,.14f,69,28,13);var ratio=Field(row,"Ratio",rule==null?"30":(rule.ratio*100).ToString("0.#",CultureInfo.InvariantCulture),"百分比",.14f,.25f,69,28);ratio.contentType=InputField.ContentType.DecimalNumber;Label(row,"Percent","%",.25f,.29f,69,28);
-                Button(row,"ApplyRatio",rule==null?"启用维持":"保存比例",.3f,.47f,69,28,()=>{_draft=Copy(source);_editingId=rule?.id;_ruleEnabled=rule?.enabled??true;_landOnly=rule?.landOnly??_landOnly;if(float.TryParse(ratio.text,NumberStyles.Float,CultureInfo.InvariantCulture,out float value))SaveRule(value);else Status("请输入有效比例");});
-                if(rule!=null)
+                var role=(EcologyRole)i;
+                float y=78+46*i;
+                Label(root,"Role"+role,EcologyRoles.Name(role),.03f,.32f,y,34,15);
+                fields[i]=Field(root,"EcologyRatio"+role,profile.Weight(role).ToString("0.#####",CultureInfo.InvariantCulture),"0–100",.32f,.56f,y,34);
+                fields[i].contentType=InputField.ContentType.DecimalNumber;fields[i].characterLimit=9;
+                if(_rules)
                 {
-                    Button(row,"RuleEnabled",rule.enabled?"已启用":"已停用",.48f,.64f,69,28,()=>{var edit=JsonUtility.FromJson<PopulationMaintenanceRule>(JsonUtility.ToJson(rule));edit.enabled=!edit.enabled;if(LanEditActions.Submit(new LanCommand{kind="maintenanceSet",maintenanceRule=edit})){Persist();RebuildBody();}else Status("无法切换，请检查比例冲突或权限");},rule.enabled);
-                    Button(row,"DeleteRule","移除规则",.82f,1,69,28,()=>{if(LanEditActions.Submit(new LanCommand{kind="maintenanceRemove",target=rule.id})){if(_editingId==rule.id){_editingId=null;_ruleEnabled=true;}Persist();RebuildBody();}});
+                    var label=Label(root,"Actual"+role,"",.58f,.97f,y,34,14);
+                    void Refresh()
+                    {
+                        int total=PopulationMaintenance.EcologyTotal,count=PopulationMaintenance.EcologyCount(role);
+                        label.text=$"{count} / {total}  ·  {(total>0?100f*count/total:0):0.#}%";
+                    }
+                    _countRefresh.Add(Refresh);Refresh();
                 }
-                else Label(row,"Inactive","尚未启用",.48f,.64f,69,28,13);
-                Button(row,"EditSource","查看来源",.65f,.81f,69,28,()=>{_draft=Copy(source);_editingId=rule?.id;_ruleEnabled=rule?.enabled??true;_ratio=(100*(rule?.ratio??.3f)).ToString("0.#",CultureInfo.InvariantCulture);_presetId=_presets.FirstOrDefault(p=>SameSource(p.source,source))?.id;_rules=false;BuildWindow();});y+=112;
             }
-            content.sizeDelta=new Vector2(-18,y);
+            if(_rules)
+            {
+                var excluded=Label(root,"Unclassified","",.03f,.97f,215,30,13);
+                void RefreshExcluded()=>excluded.text="未分类或未孵化  "+PopulationMaintenance.EcologyCount(EcologyRole.Unclassified)+"（不计入比例）";
+                _countRefresh.Add(RefreshExcluded);RefreshExcluded();
+            }
+            Button(root,"ApplyEcology",_rules?"保存生态维持比例":"应用生态生成比例",.03f,.56f,253,35,()=>
+            {
+                bool Read(int index,out float value)=>float.TryParse(fields[index].text,NumberStyles.Float,CultureInfo.InvariantCulture,out value);
+                if(!Read(0,out float first)||!Read(1,out float second)||!Read(2,out float third))
+                {Status("请输入三个百分比，合计 100%");return;}
+                try
+                {
+                    var updated=EcologyRatioProfile.Create(first,second,third);
+                    if(_rules)
+                    {
+                        if(!LanEditActions.Submit(new LanCommand{kind="ecologyRatio",ecologyRatio=updated}))
+                        {Status("无法保存生态维持比例，请检查权限");return;}
+                        Persist();RebuildBody();
+                    }
+                    else
+                    {
+                        _draft=new RandomSpawnRecipe{method=RandomSpawnMethod.Ecology,name="生态生成",ecology=updated};
+                        ApplySelection();
+                    }
+                }
+                catch(InvalidDataException error){Status(error.Message);}
+            });
+            Button(root,"ResetEcology","恢复默认比例",.58f,.97f,253,35,()=>
+            {
+                var defaults=EcologyRatioProfile.Default();
+                for(int i=0;i<fields.Length;i++)fields[i].text=defaults.Weight((EcologyRole)i).ToString(CultureInfo.InvariantCulture);
+            });
+            if(_showLegacyRules)
+            {
+                root.sizeDelta=new Vector2(-18,338);
+                Button(root,"ReturnCombinationRules","返回组合维持",.03f,.56f,297,32,()=>{_showLegacyRules=false;RebuildBody();});
+            }
         }
-        private void RefreshSourceLabel(){if(_sourceText!=null)_sourceText.text="当前来源："+(_draft.method==RandomSpawnMethod.Template?"模板 · "+_draft.name:"基因随机 · 必有"+_draft.included.Count+"项 / 必无"+_draft.excluded.Count+"项");}
+
+        private void RefreshSourceLabel()
+        {
+            if(_sourceText==null)return;
+            _sourceText.text=_draft.method switch
+            {
+                RandomSpawnMethod.Ecology=>"当前来源：生态生成 · "+_draft.name,
+                RandomSpawnMethod.Template=>"当前来源：模板 · "+_draft.name,
+                _=>"当前来源：基因随机 · 必有"+_draft.included.Count+"项 / 必无"+_draft.excluded.Count+"项"
+            };
+        }
         private void DrawFooter()
         {
             var rt=Rect("Footer",_panel,.015f,0,.985f,12);rt.anchorMax=new Vector2(.985f,0);rt.offsetMax=new Vector2(0,132);_footer=rt.gameObject;
-            _sourceText=Label(rt,"CurrentSource","",0,1,0,28,14);RefreshSourceLabel();Button(rt,"ApplySelection","应用生成来源",0,.36f,32,32,()=>ApplySelection());Label(rt,"RatioLabel","维持",.36f,.42f,32,32,14);
-            var ratio=Field(rt,"DraftRatio",_ratio,"比例",.42f,.49f,32,32);ratio.contentType=InputField.ContentType.DecimalNumber;ratio.onValueChanged.AddListener(value=>_ratio=value);Label(rt,"Percent","%",.49f,.52f,32,32,14);
-            Button land=null;land=Button(rt,"LandOnly",_landOnly?"仅陆地":"全部地表",.52f,.66f,32,32,()=>{_landOnly=!_landOnly;land.GetComponentInChildren<Text>().text=_landOnly?"仅陆地":"全部地表";});
-            Button(rt,"SaveRule",_editingId==null?"新增维持规则":"保存规则修改",.66f,1,32,32,()=>{if(float.TryParse(_ratio,NumberStyles.Float,CultureInfo.InvariantCulture,out float value))SaveRule(value);else Status("请输入有效比例");});
-            _statusText=Label(rt,"Status",_status,0,1,72,52,12);_statusText.color=UIVisualTheme.Muted;
+            _detectionCurrentText=_detectionPreviousText=null;
+            if(_rules)
+            {
+                Label(rt,"RuleStatus",!PopulationMaintenance.EcologyProfile.enabled?"生态维持已暂停，保存比例可恢复。":
+                    GameplayTuning.Current.populationRatioControlEnabled?"世界比例调节已开启":"在第一页「规则控制」开启世界比例调节",0,1,0,27,14);
+                DrawDetectionControls(rt);
+            }
+            else
+            {
+                _sourceText=Label(rt,"CurrentSource","",0,1,0,28,14);RefreshSourceLabel();
+                if(!_ecologyPage)Button(rt,"ApplySelection","应用生成来源",0,.43f,32,32,()=>ApplySelection());
+                Button land=null;land=Button(rt,"LandOnly",_landOnly?"仅陆地":"全部地表",.46f,.78f,32,32,()=>{_landOnly=!_landOnly;land.GetComponentInChildren<Text>().text=_landOnly?"仅陆地":"全部地表";});
+            }
+            _statusText=Label(rt,"Status",_status,0,1,_rules?105:72,_rules?24:52,12);_statusText.color=UIVisualTheme.Muted;
         }
     }
 }

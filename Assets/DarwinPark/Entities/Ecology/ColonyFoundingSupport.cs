@@ -11,16 +11,16 @@ namespace DarwinPark.Entities.Ecology
     {
         private static bool Running=>WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading&&!WorldAuthority.IsReplica;
         private static bool Enabled=>Running&&EcologyDefaults.Current.enableFoundingSupport;
-        public static bool Collecting(AntColonyMember queen)=>Running&&queen.Role==AntRole.Queen&&!queen.Young&&!queen.State.founding&&queen.State.startup?.collecting==true;
+        public static bool Collecting(AntColonyMember queen)=>Running&&queen.Role==AntRole.Queen&&!queen.State.founding&&queen.State.startup?.collecting==true;
         public static bool NeedsWorker(AntColonyMember queen)
             =>Enabled&&queen.Role==AntRole.Queen&&queen.Group.Count(m=>m.Role==AntRole.Worker)<EcologyDefaults.Current.minimumWorkers;
         public static void Advance(AntColonyMember queen,float dt,bool emergencyCollector=false,int adultWorkers=-1)
         {
-            if(!Running||dt<=0||queen.Young||queen.Role!=AntRole.Queen||queen.State.founding)return;
+            if(!Running||dt<=0||queen.Role!=AntRole.Queen||queen.State.founding||queen.Young&&!emergencyCollector&&!queen.Carrying)return;
             var settings=EcologyDefaults.Current;
             if(!settings.enableFoundingSupport&&!emergencyCollector&&!queen.Carrying&&queen.State.startup==null)return;
             var state=queen.State.startup??=new ColonyFoundingSave();
-            if(settings.enableFoundingSupport&&state.version==0)
+            if(settings.enableFoundingSupport&&!queen.Young&&state.version==0)
             {
                 // 标记先于发粮，保存/重算/重复进入不能重复领取；已有成熟大群也不能因升级获得额外储粮。
                 state.version=1;

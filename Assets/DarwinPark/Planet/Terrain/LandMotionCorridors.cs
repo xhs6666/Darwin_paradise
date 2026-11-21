@@ -10,6 +10,7 @@ namespace DarwinPark.Planet
         private const float AngularMargin = .0001f;
         private readonly float[] _edges, _edgeLengths;
         private readonly bool[] _verified;
+        private readonly float[] _waterBounds;
         private readonly int _width;
 
         internal LandMotionCorridors(PlanetTerrainData data, float surfaceRadius, float slope, float clearance)
@@ -19,6 +20,7 @@ namespace DarwinPark.Planet
             _edges = new float[_width + 1];
             _edgeLengths = new float[_width + 1];
             _verified = new bool[6 * _width * _width];
+            _waterBounds = new float[_verified.Length];
             if (subdivisions < 2 || data.Vertices == null || data.Triangles?.Length != 36 * subdivisions * subdivisions ||
                 data.HeightScale < 0 || surfaceRadius <= 0 || slope <= 0) return;
             for (int i = 0; i <= _width; i++)
@@ -33,8 +35,9 @@ namespace DarwinPark.Planet
             {
                 float water = WaterUpperBound(data, face, column, row);
                 float minimum = water + clearance + Mathf.Max(.01f, Mathf.Abs(water) * AngularMargin);
-                _verified[Index(face, column, row)] =
-                    VerifyTile(data, face, column, row, minimum, slope * surfaceRadius * (1 - AngularMargin));
+                int index=Index(face,column,row);
+                _waterBounds[index]=water;
+                _verified[index]=VerifyTile(data,face,column,row,minimum,slope*surfaceRadius*(1-AngularMargin));
             }
         }
 
@@ -99,6 +102,22 @@ namespace DarwinPark.Planet
             if (!Contains(u, v, depth, x, y, padding)) return false;
             RadialTerrainSurface.ProjectFace(face, end, out u, out v, out depth);
             return Contains(u, v, depth, x, y, padding);
+        }
+
+        // ★ 新增：到四条块边界的最短距离给出完全位于已认证陆块内的球形范围。
+        internal bool TrySafeRadius(Vector3 center,out float radius,out float waterUpper)
+        {
+            radius=0;waterUpper=0;
+            if(!RadialTerrainSurface.TryFace(center,out int face,out float u,out float v,out float depth))return false;
+            int x=Tile(u/depth),y=Tile(v/depth);
+            int index=Index(face,x,y);
+            if(!_verified[index])return false;
+            waterUpper=_waterBounds[index];
+            float horizontal=Mathf.Min((u-_edges[x]*depth)/_edgeLengths[x],(_edges[x+1]*depth-u)/_edgeLengths[x+1]);
+            float vertical=Mathf.Min((v-_edges[y]*depth)/_edgeLengths[y],(_edges[y+1]*depth-v)/_edgeLengths[y+1]);
+            float boundary=Mathf.Min(horizontal,vertical);
+            radius=boundary-Mathf.Max(.01f,(depth+boundary)*AngularMargin);
+            return float.IsFinite(radius)&&radius>0;
         }
 
         private int Tile(float coordinate)

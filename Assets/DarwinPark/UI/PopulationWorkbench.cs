@@ -26,6 +26,8 @@ namespace DarwinPark.UI
         private float _rangeOpacity;
         private Vector2 _detailsScroll,_listScroll;
         private List<PopulationRecord> _all=new List<PopulationRecord>();private List<DarwinEntity> _members=new List<DarwinEntity>();
+        private ILookup<string,PopulationRecord> _children;
+        private readonly HashSet<string> _collapsed=new();
         private List<PopulationChartValue> _genes=new List<PopulationChartValue>(),_ages=new List<PopulationChartValue>();
         public static PopulationWorkbench Ensure()
         {
@@ -53,7 +55,8 @@ namespace DarwinPark.UI
         public void RefreshNow()
         {
             _next=Time.unscaledTime+.5f;if(!WorldAuthority.IsReplica&&WorldRuntimeGate.Ready)PopulationArchive.Observe();
-            _all=PopulationArchive.All.OrderByDescending(r=>r.current>0).ThenByDescending(r=>r.current).ThenBy(r=>r.firstSeen).ThenBy(r=>r.id).ToList();
+            _all=PopulationArchive.Ordered(PopulationArchive.All).ToList();
+            _children=_all.OrderBy(r=>r.firstSeen).ThenBy(r=>r.id,StringComparer.Ordinal).ToLookup(r=>r.parentId);
             _members=PopulationArchive.Members(SelectedId).OrderBy(e=>e.DisplayName).ThenBy(EcologyIdentity.Of).ToList();_genes=PopulationDistributions.Genes(SelectedId,_expressed);_ages=PopulationDistributions.Ages(SelectedId);
         }
         public bool ApplyDisplay(string color,bool visible,bool? syncEntityColor=null,float? rangeOpacity=null)
@@ -65,9 +68,18 @@ namespace DarwinPark.UI
             catch(Exception ex){_status="颜色已应用，保存失败："+ex.Message;Debug.LogWarning("[种群配置] "+ex.Message);}
             return true;
         }
+        public bool ApplyFavorite(bool favorite)
+        {
+            if(!LanEditActions.Submit(new LanCommand{kind="populationFavorite",target=SelectedId,enabled=favorite}))
+            {_status="无法修改收藏，请检查当前世界权限。";return false;}
+            _page=0;_listScroll=Vector2.zero;
+            RefreshNow();
+            _status=WorldAuthority.IsReplica?"已向房主提交收藏设置。":favorite?"已收藏种群。":"已取消收藏。";
+            return true;
+        }
         public void Close()
         {
-            if(!Visible)return;Visible=false;GameInputGate.Blocked=WorldRuntimeGate.Ready?_blocked:true;
+            if(!Visible)return;Visible=false;_collapsed.Clear();GameInputGate.Blocked=WorldRuntimeGate.Ready?_blocked:true;
             if(_inputBlocker!=null){_inputBlocker.SetActive(false);Destroy(_inputBlocker);_inputBlocker=null;}
             Cursor.lockState=_cursorLock;Cursor.visible=_cursorVisible;
             if(_running&&!WorldAuthority.Online&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading)ServiceLocator.Get<SimulationClock>().Play();
@@ -109,7 +121,8 @@ namespace DarwinPark.UI
             foreach(var record in records.Skip(_page*groupsPerPage).Take(groupsPerPage))
             {
                 var style=new GUIStyle(record.id==SelectedId?RuntimeMenuTheme.Selected:GUI.skin.button){alignment=TextAnchor.MiddleLeft,wordWrap=true,fontSize=14};
-                if(GUILayout.Button(record.name+" · "+record.id.Substring(0,6)+"\n"+Mode(record)+"  "+(record.current>0?record.current+"个体":"已灭绝"),style,GUILayout.Height(52)))Select(record.id,SelectedTab);
+                string state=record.current>0?record.current+"个体":"灭绝于 "+Day(record.ExtinctionTime);
+                if(GUILayout.Button((record.favorite?"★ ":"")+record.name+" · "+record.id.Substring(0,6)+"\n"+Mode(record)+"  "+state,style,GUILayout.Height(52)))Select(record.id,SelectedTab);
             }
             if(records.Count==0)GUILayout.Label("没有符合条件的种群");GUILayout.EndScrollView();
             GUILayout.BeginHorizontal();if(GUILayout.Button("上一页"))_page=Mathf.Max(0,_page-1);GUILayout.Label((_page+1)+" / "+pages,GUILayout.Width(55));if(GUILayout.Button("下一页"))_page=Mathf.Min(pages-1,_page+1);GUILayout.EndHorizontal();
@@ -118,7 +131,13 @@ namespace DarwinPark.UI
         private void DrawDetails(float width,float height)
         {
             var record=PopulationArchive.Find(SelectedId);if(record==null){GUILayout.Label("从左侧选择种群。已灭绝种群也会保留历史档案。",new GUIStyle(GUI.skin.label){wordWrap=true});return;}
+            GUILayout.BeginHorizontal();
             GUILayout.Label(record.name+" · "+Mode(record),new GUIStyle(RuntimeMenuTheme.Title){fontSize=22});
+            GUILayout.FlexibleSpace();
+            bool enabled=GUI.enabled;GUI.enabled=enabled&&WorldAuthority.CanEdit;
+            if(GUILayout.Button(record.favorite?"★ 取消收藏":"☆ 收藏种群",GUILayout.Width(112),GUILayout.Height(28)))ApplyFavorite(!record.favorite);
+            GUI.enabled=enabled;
+            GUILayout.EndHorizontal();
             GUILayout.Label("种群编号 "+record.id.Substring(0,6),RuntimeMenuTheme.Muted);
             string[] tabs={"概览","基因","年龄","发展历史","衍生种群","成员","显示设置"};int tab=GUILayout.SelectionGrid(SelectedTab,tabs,width>=670?7:4,GUILayout.Height(width>=670?32:66));if(tab!=SelectedTab){SelectedTab=tab;_detailsScroll=Vector2.zero;}
             _detailsScroll=GUILayout.BeginScrollView(_detailsScroll);
@@ -184,14 +203,53 @@ namespace DarwinPark.UI
             GUILayout.Space(8);GUILayout.Label("采样明细：时间 / 总数 / 幼年 / 成年 / 老年",RuntimeMenuTheme.Muted);
             foreach(var item in record.samples.AsEnumerable().Reverse())GUILayout.Label(Day(item.time)+"    "+item.members+" / "+item.infants+" / "+item.adults+" / "+item.elders);
         }
+        // ★ 新增：先列父节点再列子枝，折叠时跳过整条分支，避免一长列里丢失父子关系。
+        public List<(PopulationRecord record,int depth,bool last,bool hasChildren)> LineageRows(string id)
+        {
+            var result=new List<(PopulationRecord,int,bool,bool)>();
+            var root=PopulationArchive.Find(id);
+            if(root==null||_children==null)return result;
+            var pending=new Stack<(PopulationRecord record,int depth,bool last)>();
+            var visited=new HashSet<string>();
+            pending.Push((root,0,true));
+            while(pending.Count>0)
+            {
+                var node=pending.Pop();
+                if(!visited.Add(node.record.id))continue;
+                var children=_children[node.record.id];
+                bool hasChildren=children.Any();
+                result.Add((node.record,node.depth,node.last,hasChildren));
+                if(!hasChildren||_collapsed.Contains(node.record.id))continue;
+                bool last=true;
+                foreach(var child in children.Reverse()){pending.Push((child,node.depth+1,last));last=false;}
+            }
+            return result;
+        }
+
         private void DrawDescendants(PopulationRecord record)
         {
-            if(!string.IsNullOrEmpty(record.parentId)&&PopulationArchive.Find(record.parentId) is PopulationRecord parent&&GUILayout.Button("← 来源："+parent.name))Select(parent.id,4);
-            var descendants=new List<(PopulationRecord,int)>();var queue=new Queue<(string,int)>();var visited=new HashSet<string>{record.id};queue.Enqueue((record.id,0));
-            while(queue.Count>0){var item=queue.Dequeue();foreach(var child in _all.Where(r=>r.parentId==item.Item1))if(visited.Add(child.id)){descendants.Add((child,item.Item2+1));queue.Enqueue((child.id,item.Item2+1));}}
-            GUILayout.Label("衍生种群 "+descendants.Count+"（含后续世代）",RuntimeMenuTheme.Muted);
-            foreach(var item in descendants){var child=item.Item1;if(GUILayout.Button("第"+item.Item2+"代 · "+child.name+" · "+child.id.Substring(0,6)+" · "+(child.current>0?child.current+"个体":"已灭绝"),GUILayout.Height(34)))Select(child.id,0);}
-            if(descendants.Count==0)GUILayout.Label("尚未记录该种群建立新的衍生种群。");
+            if(PopulationArchive.Find(record.parentId) is PopulationRecord parent&&GUILayout.Button("← 来源："+parent.name))
+            {Select(parent.id,4);return;}
+            var rows=LineageRows(record.id);
+            foreach(var item in rows)
+            {
+                var node=item.record;
+                GUILayout.BeginHorizontal();
+                GUILayout.Space(Mathf.Min(12,item.depth)*18);
+                if(item.depth>0)GUILayout.Label(item.last?"└":"├",RuntimeMenuTheme.Muted,GUILayout.Width(14));
+                if(item.hasChildren)
+                {
+                    bool collapsed=_collapsed.Contains(node.id);
+                    if(GUILayout.Button(collapsed?"▸":"▾",GUILayout.Width(25),GUILayout.Height(30)))
+                    {if(collapsed)_collapsed.Remove(node.id);else _collapsed.Add(node.id);}
+                }
+                else GUILayout.Space(25);
+                string label=(node.favorite?"★ ":"")+node.name+" · "+(node.current>0?node.current+" 个体":"已灭绝");
+                bool select=GUILayout.Button(label,item.depth==0?RuntimeMenuTheme.Selected:GUI.skin.button,GUILayout.Height(30));
+                GUILayout.EndHorizontal();
+                if(select&&node.id!=record.id){Select(node.id,0);break;}
+            }
+            if(rows.Count==1&&!rows[0].hasChildren)GUILayout.Label("尚无已记录的衍生种群。",RuntimeMenuTheme.Muted);
         }
         private void DrawMembers()
         {

@@ -45,21 +45,13 @@ namespace DarwinPark.Entities.Vitals
             if(IsIncubating()){AdvanceIncubating();return;}
             using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.Vitals);
             float rate=Ecology.EcologyEnergyBudget.Consumption(_genes,baseMetabolism,moveMetabolism);
-            // ★ 适配：满血且合并扣除后仍高于补仓阈值时，所有小步只有线性消耗。
-            // 接近阈值、受伤或非标准消耗继续走逐步结算，保留补仓、修复和饥饿事件。
-            if (steps > 1 && rate >= 0 &&
-                _stats.TryGet("health", out float health) && health >= 100f &&
-                _stats.TryGet("nutrient", out float nutrient) && nutrient - rate * dt > 4f &&
-                _stats.TryGetMaximum("nutrient", out float maxNutrient) && nutrient <= maxNutrient)
-            {
-                _stats.Modify("nutrient", -rate * dt);
-                return;
-            }
+            // ★ 适配：1 倍速通常只有一个子步。稳定生命状态可直接扣粮，省去每个活体的修复和仓储重复读取。
+            if(gameObject.activeInHierarchy&&_stats.TryAdvanceLinearMetabolism(rate*dt,steps>1))return;
             for(int i=0;i<steps&&gameObject.activeInHierarchy;i++)
                 ApplyVitalsStep(SimulationSubsteps.Slice(dt,i,steps),rate);
         }
 
-        private bool IsIncubating()=>OptionalComponent.Read<Ecology.EggIncubation>(this)?.Incubating==true;
+        private bool IsIncubating()=>_genes!=null&&_genes.IsIncubating;
         private void AdvanceIncubating()
         {
             if(_stats.TryGet("health",out float health)&&health<=0)
@@ -112,11 +104,15 @@ namespace DarwinPark.Entities.Vitals
             // 与真实海平面 Data.SeaLevel 不一致，导致陆地低地被误判为水下。
             // 溺水与温度伤害已迁移到 EntityEnvironmentHazard，由 EnvironmentConfig 数据驱动。
 
-            if (_stats.TryGet("nutrient", out var finalNutrient) && finalNutrient <= 0f)
-                _stats.Modify("health", -GameplayTuning.Current.starvationDamagePerSecond * dt);
+            bool starving=_stats.TryGet("nutrient",out var finalNutrient)&&finalNutrient<=0f;
+            if (starving)
+            {
+                // ★ 修复（防Bug回归）：断粮是持续失血，逐帧重启受击协程会放大大群同时断粮的负载。
+                _stats.Modify("health", -GameplayTuning.Current.starvationDamagePerSecond * dt * Ecology.NaturalPopulationPace.ChronicStressScale, false);
+            }
 
             if (_stats.TryGet("health", out var finalHp) && finalHp <= 0f)
-                Ecology.EntityDeathSettlement.Die(GetComponent<DarwinEntity>());
+                Ecology.EntityDeathSettlement.Die(GetComponent<DarwinEntity>(),cause:starving?Ecology.EntityLossCause.Starvation:Ecology.EntityLossCause.Unknown);
         }
     }
 }

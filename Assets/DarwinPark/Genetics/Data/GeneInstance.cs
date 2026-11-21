@@ -9,7 +9,7 @@ namespace DarwinPark.Genetics
     {
         public string InstanceId;
         public string DefinitionId;
-        // ★ 新增：游泳/两栖演化方向独立保存，不可把方向当作实际游泳、陆行或跳跃能力。
+        // ★ 适配：保留旧存档字段用于往返，表达状态由基因值重新推导。
         public string StateId;
         public float Value = 50f;
         public int Tier;
@@ -32,7 +32,6 @@ namespace DarwinPark.Genetics
             {
                 InstanceId = Guid.NewGuid().ToString("N"),
                 DefinitionId = defId,
-                StateId=GeneDatabase.Get(defId)?.DefaultStateId,
                 Value = Mathf.Clamp(value, 0f, 100f),
                 Tier = tier,
                 InteractionPosition = UnityEngine.Random.insideUnitSphere * 50f // 简化版位置采样

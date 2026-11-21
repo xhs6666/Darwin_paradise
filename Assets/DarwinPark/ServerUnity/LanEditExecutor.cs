@@ -29,17 +29,19 @@ namespace DarwinPark.UI
                 case "clearEntities":return WorldEntityActions.ClearAll();
                 case "gene":
                     if(!EcologyQueries.Alive(entity)||!LanSession.Finite(command.value))return false;
-                    var gene=entity.Genes.Genome.Find(command.gene);if(gene==null)return false;gene.Value=Mathf.Clamp(command.value,0,100);entity.Genes.Recalculate();return true;
+                    var gene=entity.Genes.Genome.Find(command.gene);if(gene==null)return false;
+                    gene.Value=Mathf.Clamp(command.value,0,100);
+                    OptionalComponent.Read<AntColonyMember>(entity)?.AcceptManualGeneEdit();
+                    entity.Genes.Recalculate();return true;
                 case "addGene":
                     if(!EcologyQueries.Alive(entity)||entity.Genes.Genome.Genes.Count>=LanSettings.Current.maximumGenomeGenes)return false;var definition=GeneDatabase.All.FirstOrDefault(g=>g.Id==command.gene);if(definition==null)return false;
                     entity.Genes.Genome.Add(GeneInstance.Create(definition.Id,50,definition.Tier));entity.Genes.Recalculate();return true;
-                case "geneState":
-                    if(!EcologyQueries.Alive(entity)||entity.GetComponent<AntColonyMember>()?.Frozen==true)return false;
-                    var modeGene=entity.Genes.Genome.Find(command.gene);var modeDefinition=modeGene!=null?GeneDatabase.Get(modeGene.DefinitionId):null;
-                    if(modeDefinition?.ExplicitState!=true||!modeDefinition.States.Any(s=>s.StateId==command.name)||modeGene.MissingStateIds.Contains(command.name))return false;
-                    modeGene.StateId=command.name;entity.Genes.Recalculate();return true;
                 case "rename":
-                    if(!EcologyQueries.Alive(entity))return false;entity.DisplayName=string.IsNullOrWhiteSpace(command.name)?entity.Genes.GetRandomName():command.name.Trim().Substring(0,Mathf.Min(command.name.Trim().Length,64));return true;
+                    if(!EcologyQueries.Alive(entity))return false;entity.Rename(string.IsNullOrWhiteSpace(command.name)?entity.Genes.GetRandomName():command.name.Trim().Substring(0,Mathf.Min(command.name.Trim().Length,64)));return true;
+                case "populationFavorite":
+                    if(!PopulationArchive.SetFavorite(command.target,command.enabled))return false;
+                    Object.FindFirstObjectByType<WorldSessionManager>()?.SaveNow();
+                    return true;
                 case "spawn":
                     if(!EntityPopulationLimit.CanSpawn||!LanSession.Finite(command.point)||!ValidGenome(command.genome)||DarwinEntity.Spawner==null)return false;
                     var surfacePoint=EcologyQueries.Surface(command.point);float altitude=Vector3.Dot(command.point-surfacePoint,EcologyQueries.Up(surfacePoint));
@@ -52,6 +54,9 @@ namespace DarwinPark.UI
                     return ValidGenome(command.genome)&&RandomPlanetSpawner.Ensure(ServiceLocator.Get<SimulationClock>().gameObject).StartBatch(command.genome,command.count,command.landOnly);
                 case "randomRecipe":return RandomPlanetSpawner.Ensure(ServiceLocator.Get<SimulationClock>().gameObject).StartRecipe(command.recipe,command.count,command.landOnly);
                 case "maintenanceSet":return PopulationMaintenance.Set(command.maintenanceRule);
+                case "ecologyRatio":return PopulationMaintenance.SetEcology(command.ecologyRatio);
+                case "ecologyCombinations":return PopulationMaintenance.SetCombinations(command.ecologyCombinations,command.enabled);
+                case "ecologyDetectionThreshold":return PopulationMaintenance.SetDetectionThreshold(command.value);
                 case "maintenanceRemove":return PopulationMaintenance.Remove(command.target);
                 // ★ 适配：默认规则由房主一次性校验/应用，客户端不自行创建另一份生态。
                 case "ecologyDefaults":return EcologyDefaults.ApplyRules();
@@ -77,7 +82,7 @@ namespace DarwinPark.UI
             if(genome==null)return true;
             if(genome.Genes==null||genome.Genes.Count>LanSettings.Current.maximumGenomeGenes)return false;
             try{MorphologyRegistry.ValidateGenome(genome);}catch(System.Exception){return false;}
-            return genome.Genes.All(g=>g!=null&&g.MissingStateIds!=null&&LanSession.Finite(g.CopyStrength)&&g.CopyStrength>=0&&LanSession.Finite(g.Value)&&g.Value>=0&&g.Value<=100&&GeneDatabase.All.Any(d=>d.Id==g.DefinitionId&&(!d.ExplicitState||d.States.Exists(s=>s.StateId==g.StateId))));
+            return genome.Genes.All(g=>g!=null&&g.MissingStateIds!=null&&LanSession.Finite(g.CopyStrength)&&g.CopyStrength>=0&&LanSession.Finite(g.Value)&&g.Value>=0&&g.Value<=100&&GeneDatabase.All.Any(d=>d.Id==g.DefinitionId));
         }
     }
 }

@@ -64,10 +64,12 @@ Shader "DarwinPark/PlanetScattering"
    float horizon=-sqrt(saturate(1-seaRadiusSquared/max(1e-4,radius*radius)));
    float aboveHorizon=dot(p,light)/max(radius,.001)-horizon;
    float daylight=smoothstep(-.018,.032,aboveHorizon);
-   float warm=(1-smoothstep(.018,twilightWidth,aboveHorizon))*exp(-altitude/(scale*.9));
-   float3 blue=lerp(_ScatterColor.rgb,_ScatterColor.rgb*float3(.68,1.75,1.30),saturate(altitude/(scale*1.6)));
-   float3 dayColor=lerp(blue*rayleigh,_TwilightColor.rgb*1.25,warm);
-   dayColor+=forwardGlow*(.92+warm*1.45)*lerp(float3(.55,.85,1),float3(1,.72,.43),warm);
+   float warm=(1-smoothstep(.009,twilightWidth*.55,aboveHorizon))*exp(-altitude/(scale*1.5));
+   float3 blue=lerp(_ScatterColor.rgb,_ScatterColor.rgb*float3(.65,1.65,1.12),saturate(altitude/(scale*1.6)));
+   // ★ 修复：以中性低空光带衔接外侧蓝散射和贴地夕照，避免红橙与蓝的中间值形成紫带。
+   float3 dayColor=lerp(blue*rayleigh,float3(.93,1.07,1.08),smoothstep(0,.34,warm));
+   dayColor=lerp(dayColor,_TwilightColor.rgb*1.25,smoothstep(.40,.92,warm));
+   dayColor+=forwardGlow*(1.15+warm)*float3(.91,1.03,1.06);
    float density=exp(-altitude/scale)*step/scale;
    float night=saturate(_NightScattering)*(1-daylight);
    optical+=density*(daylight+night);

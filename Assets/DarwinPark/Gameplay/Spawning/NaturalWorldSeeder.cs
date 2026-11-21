@@ -38,7 +38,8 @@ namespace DarwinPark.UI
                     if(template==null){Debug.LogWarning("[自然种源] 缺少初始模板："+id);break;}
                     Debug.LogWarning("[自然种源] 世界模板缺少"+id+"，使用内置同名种源；不覆盖世界模板");
                 }
-                var genome=template.Recipe().CreateGenome();var child=EntitySpawnCapture.Create(genome,point,template.name);
+                // ★ 修复（防Bug回归）：初始种源沿用模板基因，实体名由统一工厂生成。
+                var genome=template.Recipe().CreateGenome();var child=EntitySpawnCapture.Create(genome,point);
                 if(child!=null){child.GetComponent<EntityLifeCycle>().RestoreProgress(0);child.Genes.RestoreStageState(DarwinPark.Entities.AgeState.Infant,1,1);child.Genes.Recalculate();made++;}yield return null;
             }
             if(session.Current?.id==world){session.SaveNow();Debug.Log("[自然种源] 已建立初始种源 "+made+"；后续依靠自然繁殖");}

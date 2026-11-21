@@ -11,6 +11,7 @@ namespace DarwinPark.Entities
         private static PlanetGravityBatch _instance;
         private readonly List<PlanetGravity> _bodies = new();
         private readonly Dictionary<Transform, PlanetGroundFrame> _frames = new();
+        private readonly List<(PlanetGravity body, Transform planet)> _groundRequests = new();
 
         internal static void Register(PlanetGravity body)
         {
@@ -43,8 +44,11 @@ namespace DarwinPark.Entities
             if (Physics.simulationMode == SimulationMode.Script) return;
             using var performance = PerformanceTimings.Measure(PerformanceTimings.Area.GravityBatch);
             _frames.Clear();
+            _groundRequests.Clear();
             var options = SimulationOptimization.Current;
             bool paused = ServiceLocator.TryGet<SimulationClock>(out var clock) && !clock.IsRunning;
+            Transform sharedPlanet=null;
+            PlanetGroundFrame sharedFrame=default;
             for (int index = 0; index < _bodies.Count; index++)
             {
                 var body = _bodies[index];
@@ -56,13 +60,23 @@ namespace DarwinPark.Entities
                     continue;
                 }
 
-                if (!_frames.TryGetValue(planet, out var frame))
+                PlanetGroundFrame frame;
+                // ★ 适配：主星球实体直接共用上下文，队列收集和消费都免去逐体词典查找。
+                if(ReferenceEquals(planet,sharedPlanet))frame=sharedFrame;
+                else if (!_frames.TryGetValue(planet, out frame))
                 {
                     frame = new PlanetGroundFrame(planet, options);
                     _frames.Add(planet, frame);
+                    if(sharedPlanet==null){sharedPlanet=planet;sharedFrame=frame;}
                 }
-                body.AdvancePhysics(paused, frame);
+                if(!options.queuedGroundUpdates)
+                    body.AdvancePhysics(paused, frame);
+                else if(!body.TryAdvanceWithGroundSnapshot(frame))
+                    _groundRequests.Add((body,planet));
             }
+            // ★ 新增：只处理失效样本，在 PhysX 开始前完成，避免移动、传送或地形变化多等一个物理步。
+            foreach(var request in _groundRequests)
+                request.body.AdvancePhysics(false,ReferenceEquals(request.planet,sharedPlanet)?sharedFrame:_frames[request.planet],awake:true);
         }
 
         private void OnDestroy()

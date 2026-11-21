@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "baseDays": 50,
+  "minimumDays": 15,
+  "maximumDays": 360,
+  "lowStrength": 10,
+  "highStrength": 100,
+  "minimumSizeMultiplier": 0.9,
+  "maximumSizeMultiplier": 1.15,
+  "minimumSpeedMultiplier": 0.9,
+  "maximumSpeedMultiplier": 1.1,
+  "minimumEfficiencyMultiplier": 0.85,
+  "maximumEfficiencyMultiplier": 1.15,
+  "maximumFoodPressureMultiplier": 1.4,
+  "groups": [
+    {"id": "nutrition", "genes": ["gene_nutrition"], "daysAtLowStrength": -2, "daysAtHighStrength": -12},
+    {"id": "autotrophy", "genes": ["gene_photosynthesis", "gene_mineral_autotrophy"], "stateMatches": [{"gene": "gene_nutrition", "states": ["photo", "chemo"]}], "daysAtLowStrength": -13, "daysAtHighStrength": -22},
+    {"id": "locomotion", "genes": ["gene_locomotion", "gene_swimming"], "daysAtLowStrength": 18, "daysAtHighStrength": 58},
+    {"id": "nervous", "genes": ["gene_nervous_system"], "daysAtLowStrength": 4, "daysAtHighStrength": 19},
+    {"id": "social", "genes": ["gene_territory", "gene_population"], "daysAtLowStrength": 6, "daysAtHighStrength": 30},
+    {"id": "sensing", "genes": ["gene_observation"], "daysAtLowStrength": 2, "daysAtHighStrength": 12},
+    {"id": "specialized_reproduction", "genes": ["gene_multiple_birth", "gene_sex_determination"], "daysAtLowStrength": 2, "daysAtHighStrength": 15}
+  ]
+}

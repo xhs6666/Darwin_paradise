@@ -16,11 +16,12 @@ namespace DarwinPark.Genetics
         public const float MinimumActiveStrength=10f;
         public float EnvironmentSuppression,RoleSuppression;public bool GestatingAtEvaluation;
         public bool MissingRequirements;
-        public bool IsActive => EffectiveStrength >= MinimumActiveStrength && (Definition==null||!Definition.ExplicitState||State!=null);
+        public bool IsActive => EffectiveStrength >= MinimumActiveStrength && (Definition==null||Definition.States.Count==0||State!=null);
     }
 
     public class GenomeEvaluation
     {
+        public ReproductiveSex Sex;
         public List<GeneEvaluation> Genes = new List<GeneEvaluation>();
         public Dictionary<string, float> Attributes = new Dictionary<string, float>();
     }
@@ -35,7 +36,9 @@ namespace DarwinPark.Genetics
             float globalSuppression = 0f, string suppressExemptGeneId = null,IReadOnlyDictionary<string,float> additionalSuppression=null)
         {
             // ★ 适配：仅共享纯求值结果，返回值仍绑定调用者自己的基因。
-            return GeneExpressionCache.Resolve(genome,isGestating,globalSuppression,suppressExemptGeneId,additionalSuppression);
+            var result=GeneExpressionCache.Resolve(genome,isGestating,globalSuppression,suppressExemptGeneId,additionalSuppression);
+            SexTraits.Apply(genome,result);
+            return result;
         }
         internal static GenomeEvaluation ResolveUncached(Genome genome,bool isGestating,float globalSuppression,string suppressExemptGeneId,IReadOnlyDictionary<string,float> additionalSuppression)
         {

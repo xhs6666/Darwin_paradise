@@ -36,7 +36,7 @@ namespace DarwinPark.Genetics
                     var def = new GeneDefinition
                     {
                         Id = json.id,
-                        ExplicitState=json.explicitState,DefaultStateId=json.defaultStateId,BodyColorWeight=json.bodyColorWeight,
+                        BodyColorWeight=json.bodyColorWeight,
                         PartBindings=json.partBindings,PartModifiers=json.partModifiers,RequiresGenes=json.requiresGenes,
                         DisplayName = json.displayName,
                         Category = (GeneCategory)Enum.Parse(typeof(GeneCategory), json.category, true),

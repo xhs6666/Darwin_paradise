@@ -29,6 +29,7 @@ using UnityEngine;
         public string entityStateRegistry;
         // ★ 适配：代谢、生产、体型与繁殖周期采用同一世界快照，读档不会混用另一套平衡数值。
         public string ecologyBalanceSettings;
+        public string atmospherePalette;
         // ★ 适配：蚁群世界物件独立于存活实体保存，尸体和黄色能量块不会读档消失。
         public DarwinPark.Entities.Ecology.ColonyWorldState colony;
         // ★ 适配：存档内设置独立于全局偏好，旧档缺字段按版本标记补默认值。
@@ -37,6 +38,14 @@ using UnityEngine;
         public PopulationMaintenanceState maintenance;
         public DarwinPark.Entities.Simulation.MutationRoundSave mutationRounds;
         public DarwinPark.Entities.Simulation.CorpseCleanupSave corpseCleanup;
+
+        // ★ 适配：会话每次捕获生成新的实体、资源与规则记录。复制外壳和仍与编辑器共享的树即可冻结该代数据。
+        internal WorldSaveData FreezeCapturedState()
+        {
+            var snapshot=(WorldSaveData)MemberwiseClone();
+            snapshot.tree=tree==null?null:JsonUtility.FromJson<GeneTreeDocument>(JsonUtility.ToJson(tree));
+            return snapshot;
+        }
     }
     public sealed class WorldSaveEntry {public string path,name,error;public WorldSaveData data;}
     // ★ 新增：同目录临时文件+原子替换，失败保留原档和备份，加载先完整校验再清场。
@@ -112,6 +121,7 @@ using UnityEngine;
             EntityStateSaveValidation.Validate(data);
             // ★ 适配：先校验世界生态快照，禁止清场后才发现坏平衡参数；旧世界使用待迁移的当前配置。
             DarwinPark.Entities.Ecology.EcologyBalanceSettings.Parse(string.IsNullOrWhiteSpace(data.ecologyBalanceSettings)?DarwinPark.Entities.Ecology.EcologyBalanceSettings.ReadConfiguredJson():data.ecologyBalanceSettings);
+            if(!string.IsNullOrWhiteSpace(data.atmospherePalette))DarwinPark.Planet.AtmospherePalette.Parse(data.atmospherePalette);
             foreach(var entity in data.entities)
             {
                 // ★ 适配：兼容新增生态字段之前的存档；有内容但没有有效标识的记录仍作为损坏拒绝。
@@ -146,16 +156,16 @@ using UnityEngine;
             if(overridePath==null)ArchiveLegacy(GamePaths.Saves,data.id);
         }
 
-        // ★ 适配：自动存档在主线程校验并冻结快照，只把文件操作交给后台。
+        // ★ 适配：校验与冻结在主线程。耗时最大的分区文本生成只访问独占数据，与写盘一起移到后台。
         internal static Action PrepareAutomaticWrite(WorldSaveData data)
         {
             PrepareMetadata(data);
             string id=data.id, path=FileFor(id), root=GamePaths.Saves;
-            var prepared=WorldSaveSections.Prepare(data);
+            var snapshot=data.FreezeCapturedState();
             return () =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                WorldSaveSections.Write(prepared,path);
+                WorldSaveSections.Write(snapshot,path);
                 ArchiveLegacy(root,id);
             };
         }
@@ -217,7 +227,7 @@ using UnityEngine;
                 MorphologyRegistry.ValidateGenome(entity.genome,shape);
                 foreach(var instance in entity.genome.Genes)
                 {
-                    if(instance==null||!catalog.TryGetValue(instance.DefinitionId,out var definition)||definition.explicitState&&!definition.states.Exists(s=>s.stateId==instance.StateId)||definition.partBindings.Any(b=>!shape.slots.Exists(s=>s.id==b.slotId)))throw new InvalidDataException("实体模式或部位引用无效");
+                    if(instance==null||!catalog.TryGetValue(instance.DefinitionId,out var definition)||definition.partBindings.Any(b=>!shape.slots.Exists(s=>s.id==b.slotId)))throw new InvalidDataException("实体模式或部位引用无效");
                 }
             }
             foreach(var entity in data.entities)

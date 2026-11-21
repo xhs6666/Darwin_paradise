@@ -44,6 +44,11 @@ namespace DarwinPark.EditorTools
         {for(int i=0;i<count;i++){actor.GetComponent<PlanetGravity>().AdvancePhysicsStep();actor.GetComponent<EntitySurfaceAnchor>().SendMessage("FixedUpdate");Physics.Simulate(Time.fixedDeltaTime);}}
         private static IEnumerator Run()
         {
+            string options=Resources.Load<TextAsset>("simulation_optimization").text;
+            string oldOptions=options.Replace("\"queuedGroundUpdates\": true,","");
+            string disabledOptions=options.Replace("\"queuedGroundUpdates\": true","\"queuedGroundUpdates\": false");
+            Check(SimulationOptimization.Parse(oldOptions).queuedGroundUpdates&&
+                !SimulationOptimization.Parse(disabledOptions).queuedGroundUpdates,"旧配置默认启用地面队列，显式关闭保留");
             var session=Object.FindFirstObjectByType<WorldSessionManager>();session.autoSaveInterval=36000;var planet=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();planet.subdivisions=32;typeof(WorldSessionManager).GetField("_initialTerrain",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(session,JsonUtility.ToJson(planet));PlanetClimateMap.Instance.mapResolution=32;PlanetOreSystem.Instance.mapResolution=16;session.Create("真实三角形接地回归",184331,.5f,20,44);yield return Wait(()=>!session.Busy);
             var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();Object.FindFirstObjectByType<RandomPlanetSpawner>().enabled=false;PopulationMaintenance.Restore(null);GameplayTuning.Current.mutationRoundsEnabled=false;foreach(var entity in EntityRegistry.All.ToArray())Object.DestroyImmediate(entity.gameObject);ColonyResource.ClearWorld();
             UnityEngine.Random.InitState(9361);for(int i=0;i<120;i++)Compare(planet,UnityEngine.Random.onUnitSphere);Check(true,"120个随机方向真实三角形位置和法线与PhysX一致");
@@ -64,6 +69,15 @@ namespace DarwinPark.EditorTools
             gravity.enabled=true;
             yield return new WaitForFixedUpdate();
             Check(Vector3.Dot(body.linearVelocity,up)<0,"重新启用的实体恢复物理批处理");
+            // ★ 新增：真实物理队列只为姿态变化刷新样本，固定姿态仍运行重力入口。
+            var constraints=body.constraints;
+            body.linearVelocity=Vector3.zero;body.constraints=RigidbodyConstraints.FreezeAll;
+            yield return new WaitForFixedUpdate();
+            long unchanged=EntityGroundProbe.UnchangedSamples;
+            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate();
+            Check(EntityGroundProbe.UnchangedSamples>unchanged,"固定姿态跨物理步复用地面样本");
+            body.constraints=constraints;
             _mode=Physics.simulationMode;_changedPhysics=true;Physics.simulationMode=SimulationMode.Script;
             var sampleA=probe.Read(planet.transform);long directBefore=EntityGroundProbe.DirectSamples,reusedBefore=EntityGroundProbe.ReusedSamples;probe.Read(planet.transform);Check(EntityGroundProbe.DirectSamples==directBefore&&EntityGroundProbe.ReusedSamples==reusedBefore+1,"同物理位置的重力/安全网复用一次地面样本");body.position+=up*.2f;probe.Read(planet.transform);Check(EntityGroundProbe.DirectSamples==directBefore+1,"同一步传送立即失效，不沿用旧接触点");
             Step(actor,400);Check(StationaryBodyRest.IsResting(body),"真实模拟后非移动实体落地并进入接触验证休眠");directBefore=EntityGroundProbe.DirectSamples;long rotations=EntityGroundProbe.RotationWrites;Step(actor,60);Check(EntityGroundProbe.DirectSamples==directBefore&&EntityGroundProbe.RotationWrites==rotations,"休眠实体不再采样地面或重复写旋转");
@@ -85,6 +99,26 @@ namespace DarwinPark.EditorTools
             // ★ 新增：小场景检查之外，再用玩家完整320细分网格验证高分辨率下的浮点精度及索引映射。
             Physics.simulationMode=_mode;_changedPhysics=false;session.Open(WorldSaveStore.Read(Path.GetFullPath("Artifacts/GroundPhysicsReview/input/world.json")));yield return Wait(()=>!session.Busy);clock.Pause();
             Check(planet.Data.Subdivisions==320,"完整存档保留320细分真实地形");UnityEngine.Random.InitState(47731);for(int i=0;i<120;i++)Compare(planet,UnityEngine.Random.onUnitSphere);Check(true,"320细分完整网格120方向与PhysX位置/法线一致");
+            VerifyCachedShoreRadius(planet.Data.Navigation);
+        }
+
+        private static void VerifyCachedShoreRadius(LandNavigationGraph graph)
+        {
+            int accepted=0;
+            for(int i=0;i<2048;i++)
+            {
+                var direction=PlanetTerrainSampler.DirectionFromUV(i*.61803398875f%1,(i+.5f)/2048);
+                var center=direction*PlanetCoordinate.SurfaceRadius(graph.Terrain,direction);
+                if(!graph.TryDryMotionRadius(center,out float radius,out float water))continue;
+                var tangent=Vector3.Cross(direction,Vector3.right).normalized*radius*.3f;
+                var start=center-tangent;var end=center+tangent;
+                if(!graph.ContainsDryMotionSweep(start,end,radius*.3f)||
+                    PlanetCoordinate.WaterSurfaceRadius(graph.Terrain,start.normalized)>water||
+                    PlanetCoordinate.WaterSurfaceRadius(graph.Terrain,end.normalized)>water)
+                    throw new InvalidOperationException("岸线复用范围超过原始扫掠或水位上界");
+                accepted++;
+            }
+            Check(accepted>0,"缓存陆地范围与原始扫掠一致，范围内真实水位从未超过上界 "+accepted);
         }
     }
 }

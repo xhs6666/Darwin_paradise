@@ -15,6 +15,7 @@ namespace DarwinPark.Entities
         private PhysicsMaterial _surfaceMaterial;
         // ★ 适配：组件/地形与接地结果由独立缓存管理。
         private EntityGroundProbe _grounding;private EntityGeneController _genes;
+        private EntitySurfaceAnchor _anchor;
         internal EntityManualControl ManualControl;
         internal bool ShoreBlocked;
         internal int BatchIndex = -1;
@@ -59,10 +60,28 @@ namespace DarwinPark.Entities
             AdvancePhysics(paused);
         }
 
-        internal void AdvancePhysics(bool paused, PlanetGroundFrame? frame = null)
+        internal bool TryAdvanceWithGroundSnapshot(in PlanetGroundFrame frame)
+        {
+            if(_genes==null)_genes=OptionalComponent.Read<EntityGeneController>(this);
+            if(StationaryBodyRest.RemainsAsleep(_rb,_genes))return true;
+            bool exact=ManualControl?.IsControlled==true;
+            var position=_rb.position;
+            if(!Grounding.TryReuseUnchanged(frame,position,exact,out var sample)&&
+                (exact||!Grounding.TryUpdateDryPatch(frame,position,out sample)))return false;
+            AdvancePhysics(false,frame,sample,awake:true);
+            return true;
+        }
+
+        internal void AdvancePhysics(bool paused, PlanetGroundFrame? frame = null, EntityGroundSample? prepared = null,bool awake=false)
         {
             if (_genes == null) _genes = OptionalComponent.Read<EntityGeneController>(this);
-            PlanetGroundPhysics.Advance(this, _rb, _col, _surfaceMaterial, _genes, Grounding, paused, frame);
+            var sample=PlanetGroundPhysics.Advance(this, _rb, _col, _surfaceMaterial, _genes, Grounding, paused, frame, prepared,awake);
+            // ★ 适配：普通实体的安全网复用本步样本。手控可能随后改写位置，继续走靠后的精确入口。
+            if(frame.HasValue&&frame.Value.options.queuedGroundUpdates&&ManualControl?.IsControlled!=true&&sample.HasValue)
+            {
+                if(_anchor==null)_anchor=OptionalComponent.Read<EntitySurfaceAnchor>(this);
+                if(_anchor!=null&&_anchor.isActiveAndEnabled)_anchor.AdvanceFromGravity(frame.Value,sample.Value);
+            }
         }
 
         private void OnDestroy(){if(_surfaceMaterial!=null)Destroy(_surfaceMaterial);}

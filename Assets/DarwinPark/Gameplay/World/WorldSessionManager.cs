@@ -42,9 +42,10 @@ namespace DarwinPark.UI
             _initialEnvironment=JsonUtility.ToJson(ServiceLocator.Get<EnvironmentSystem>());
             defaultLand=_builder.continentRatio;var environment=ServiceLocator.Get<EnvironmentSystem>();defaultTemperature=environment.BaseTemperature;defaultHumidity=environment.BaseHumidity;
         }
-        public void Create(string name,int seed,float land,float temperature,float humidity)
+        public void Create(string name,int seed,float land,float temperature,float humidity,string atmosphere=null)
         {
             if(Busy)return;
+            if(!string.IsNullOrWhiteSpace(atmosphere))AtmospherePalette.Parse(atmosphere);
             EnsureInitialized();
             var definitions=GeneTreeStorage.ReadCatalog();var tree=GeneTreeStorage.Load();
             GeneTreeStorage.Validate(tree,definitions);
@@ -59,6 +60,7 @@ namespace DarwinPark.UI
             // ★ 适配：只给新世界启用默认生态；读取旧档继续恢复其原有规则。
             data.maintenance=DarwinPark.Entities.Ecology.EcologyDefaults.CreateRules(data.colony.ecologyDefaults);
             data.gameSettings=WorldGameSettings.Normalize(null);
+            data.atmospherePalette=atmosphere;
             Begin(data,true);
         }
         public void Open(WorldSaveData data){if(!Busy){EnsureInitialized();WorldSaveStore.Validate(data);Begin(data,false);}}
@@ -91,14 +93,16 @@ namespace DarwinPark.UI
             // ★ 适配：注册表先于基因标签加载，存档中自定义状态无需依赖当前 mods。
             MorphologyRegistry.UseSnapshot(data.morphology);
             EntityStateRegistry.UseSnapshot(data.entityStateRegistry);
+            AtmospherePalette.UseWorld(data.atmospherePalette);
             DarwinPark.Entities.Ecology.EcologyBalanceSettings.UseSnapshot(data.ecologyBalanceSettings);
             GeneRuntimeProfile.Catalog=data.definitions.ToDictionary(d=>d.id,d=>d.json);GeneRuntimeProfile.Tree=data.tree;
             // ★ 适配：兼容格式的存档只补游泳定义和分支。不会向旧实体自动添加游泳能力。
             GeneCatalogExpansion.Expand(GeneRuntimeProfile.Catalog,GeneRuntimeProfile.Tree,"gene_swimming");
+            GeneCatalogExpansion.Expand(GeneRuntimeProfile.Catalog,GeneRuntimeProfile.Tree,SexTraits.GeneId);
 
             GeneDatabase.Reload();GeneDatabase.EnsureLoaded();
             // ★ 适配：新旧世界的维持来源与任务分开恢复，不能把上一个世界的自动生成带到当前存档。
-            PopulationMaintenance.Restore(data.maintenance);RandomPlanetSpawner.Ensure(ServiceLocator.Get<SimulationClock>().gameObject).ResetWorld();
+            PopulationMaintenance.Restore(data.maintenance);PopulationMaintenance.UseEcologyModel();RandomPlanetSpawner.Ensure(ServiceLocator.Get<SimulationClock>().gameObject).ResetWorld();
             var material=_builder.TerrainMaterial;JsonUtility.FromJsonOverwrite(data.terrainParameters,_builder);LandformSaveCompatibility.Restore(_builder,data.terrainParameters);_builder.TerrainMaterial=material;
             var environment=ServiceLocator.Get<EnvironmentSystem>();JsonUtility.FromJsonOverwrite(data.environmentParameters,environment);
             ClimateDataHub.BaseTemperature=environment.BaseTemperature;ClimateDataHub.BaseHumidity=environment.BaseHumidity;
@@ -148,7 +152,10 @@ namespace DarwinPark.UI
             Current=data;Progress=.98f;Status="完成画面与界面准备";yield return null;yield return null;
             // ★ 修复（防Bug回归）：首次落盘仍处于加载暂停期，不能把这个临时暂停覆盖新世界的运行意图，导致专服开服后永远停在时间零。
             if(isNew)SaveNow(data.running);Progress=1;Status="加载完成";yield return null;
-            Busy=false;WorldRuntimeGate.Loading=false;WorldRuntimeGate.Ready=true;_autoSave=0;Debug.Log("[世界] 加载完成 id="+data.id+"，实体="+EntityRegistry.All.Count);Loaded?.Invoke();if(isNew)NaturalWorldSeeder.Begin(this);
+            Busy=false;WorldRuntimeGate.Loading=false;WorldRuntimeGate.Ready=true;
+            // ★ 适配：读档实体全部就绪后建立检测基线，先于首轮模拟和自然投放。
+            PopulationMaintenance.PollDetection(data.gameTime);
+            _autoSave=0;Debug.Log("[世界] 加载完成 id="+data.id+"，实体="+EntityRegistry.All.Count);Loaded?.Invoke();if(isNew)NaturalWorldSeeder.Begin(this);
         }
         // ★ 新增：返回主界面先完成保存；失败直接抛回菜单，禁止先清场再丢失玩家进度。
         public void ReturnToMenu(bool running)
@@ -165,6 +172,7 @@ namespace DarwinPark.UI
             // ★ 适配：返回菜单清理资源和范围线，下一世界不能继承旧种群的物件。
             DarwinPark.Entities.Ecology.ColonyWorldState.Clear();
             DarwinPark.Entities.Ecology.EcologyBalanceSettings.Clear();
+            AtmospherePalette.UseWorld(null);
             Debug.Log("[世界] 返回主界面 id="+Current?.id+"，联机副本="+WorldAuthority.IsReplica);
             EntityPopulationLimit.Clear();
             DarwinPark.Entities.Simulation.MutationRoundController.Restore(null);
@@ -204,6 +212,8 @@ namespace DarwinPark.UI
             Current.ecologyBalanceSettings=DarwinPark.Entities.Ecology.EcologyBalanceSettings.CurrentJson;
             Current.colony=DarwinPark.Entities.Ecology.ColonyWorldState.Capture();
             Current.gameSettings=EntityPopulationLimit.Capture();
+            // ★ 适配：显式操作与存档可能在同一帧，检测数据与实体快照对齐。
+            PopulationMaintenance.PollDetection(clock.GameTime);
             Current.maintenance=PopulationMaintenance.Capture();
             Current.mutationRounds=DarwinPark.Entities.Simulation.MutationRoundController.Capture();
             Current.corpseCleanup=DarwinPark.Entities.Simulation.CorpseCleanupController.Capture();

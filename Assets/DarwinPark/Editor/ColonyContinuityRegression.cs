@@ -142,10 +142,12 @@ namespace DarwinPark.EditorTools
             float placementTime=clock.GameTime;yield return Wait(()=>clock.GameTime>placementTime+1,"放置期间比例调节");clock.Pause();
             Check(placement.IsPlacing,"比例调节不取消放置预览");placement.CancelPlacement();
             var control=Object.FindFirstObjectByType<SimulationControlPanel>();typeof(SimulationControlPanel).GetMethod("SwitchPage",Private).Invoke(control,new object[]{1});yield return null;var panel=Object.FindFirstObjectByType<RandomSpawnPanel>();var work=RandomSpawnWorkbench.Ensure();work.Open(panel,true);yield return null;
-            var root=ServiceLocator.Get<UIRoot>().MainCanvas.transform.Find("RandomSpawnWorkbenchBlocker/RandomSpawnWorkbench");Check(work.MaintenanceSources().Any(s=>s.name.Contains("创始王后"))&&work.MaintenanceSources().Any(s=>s.name.Contains("清道夫")),"可繁衍的生产者、移动者、王后和食腐模板自动列出");
+            var root=ServiceLocator.Get<UIRoot>().MainCanvas.transform.Find("RandomSpawnWorkbenchBlocker/RandomSpawnWorkbench");
+            root.GetComponentsInChildren<Button>().Single(b=>b.name=="LegacyEcology").onClick.Invoke();
+            Check(root.GetComponentsInChildren<InputField>().Count(f=>f.name.StartsWith("EcologyRatio",StringComparison.Ordinal))==3,"旧存档入口按三个角色显示默认比例");
             var extra=new PopulationMaintenanceRule{id=Guid.NewGuid().ToString("N"),ratio=.1f,source=new RandomSpawnRecipe{method=RandomSpawnMethod.Genes,name="保留自定义",included=new(){"gene_growth"}}};Check(PopulationMaintenance.Set(extra),"可保留自定义重叠规则");
-            root.GetComponentsInChildren<Button>().Single(b=>b.name=="EcologyDefaults").onClick.Invoke();yield return null;
-            Check(PopulationMaintenance.Rules.Count==3&&PopulationMaintenance.Rules.Any(r=>r.id==extra.id),"实际按钮原子应用默认项且保留自定义规则，不重复添加默认行");yield return Capture("default-maintenance");work.Close();
+            root.GetComponentsInChildren<Button>().Single(b=>b.name=="ResetEcology").onClick.Invoke();root.GetComponentsInChildren<Button>().Single(b=>b.name=="ApplyEcology").onClick.Invoke();yield return null;
+            Check(PopulationMaintenance.Rules.Count==3&&PopulationMaintenance.Rules.Any(r=>r.id==extra.id),"保存生态比例后旧档的来源条目仍可读取");yield return Capture("default-maintenance");work.Close();
             session.SaveNow(false);var disk=WorldSaveStore.Read(WorldSaveStore.FileFor(session.Current.id));Check(disk.maintenance.rules.Single(r=>r.id==EcologyDefaults.ProducerRuleId).minimumCount==Mathf.RoundToInt(config.minimumPopulation*config.producerRatio)&&!string.IsNullOrEmpty(disk.colony.ecologyDefaults),"比例分类、保底和生态配置实际写盘");Check(LanWorldSnapshot.Frame(1).maintenance.rules.Any(r=>r.category==PopulationRuleCategory.Mobile),"联机帧携带生态分类规则");
             var legacy=JsonUtility.FromJson<WorldSaveData>(JsonUtility.ToJson(disk));legacy.entities.Clear();legacy.maintenance=null;legacy.colony.resources.Clear();legacy.colony.ecologyDefaults=null;session.Open(legacy);yield return Wait(()=>!session.Busy,"加载旧世界");clock.Pause();
             Check(PopulationMaintenance.Rules.Count==0&&EntityRegistry.All.Count==0,"旧世界没有规则时不偷偷覆盖或启动默认生成");EcologyDefaults.UseSnapshot(defaults);PopulationMaintenance.Restore(EcologyDefaults.CreateRules());Clear();

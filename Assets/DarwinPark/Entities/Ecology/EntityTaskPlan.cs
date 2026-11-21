@@ -24,14 +24,18 @@ namespace DarwinPark.Entities.Ecology
             // ★ 修复（防Bug回归）：无孵化组件是正常情况，TryGet避免编辑器为高频空GetComponent生成诊断字符串。
             var plan=member.State.plan??(member.State.plan=new EntityTaskPlanSave());
             if(!stats.TryGet("nutrient",out var food))return false;
-            stats.TryGet("storedNutrient",out var reserve);
             var settings=AntColonySettings.Current;var tuning=GameplayTuning.Current;
             bool queen=member.Role==AntRole.Queen;
-            bool hungry=food<(queen?settings.queenFeedThreshold:settings.memberFeedThreshold)||queen&&reserve<settings.queenReserveTarget;
-            bool satisfied=food>=Math.Min(food+stats.CapacityRemaining("nutrient"),Math.Max(tuning.memberFeedResume,queen?settings.queenFeedThreshold:settings.memberFeedThreshold))&&(!queen||reserve>=Math.Min(reserve+stats.CapacityRemaining("storedNutrient"),settings.queenReserveTarget+tuning.queenReserveBuffer));
-            // ★ 修复（防Bug回归）：跨过开始线仍保留补给计划，吃饱后才恢复原货物/巡逻，货物不丢失。
-            if(plan.feeding&&satisfied){plan.feeding=false;plan.supply=null;}
-            else if(!plan.feeding&&hungry)plan.feeding=true;
+            float threshold=queen?settings.queenFeedThreshold:settings.memberFeedThreshold;
+            float reserve=0;if(queen)stats.TryGet("storedNutrient",out reserve);
+            // ★ 适配：分别计算进入与退出边界。普通未补给成员只检查实时口粮，只有王后需要核对存粮。
+            if(plan.feeding)
+            {
+                bool satisfied=food>=Math.Min(food+stats.CapacityRemaining("nutrient"),Math.Max(tuning.memberFeedResume,threshold))&&
+                    (!queen||reserve>=Math.Min(reserve+stats.CapacityRemaining("storedNutrient"),settings.queenReserveTarget+tuning.queenReserveBuffer));
+                if(satisfied){plan.feeding=false;plan.supply=null;}
+            }
+            else if(food<threshold||queen&&reserve<settings.queenReserveTarget)plan.feeding=true;
             // ★ 适配：只在补给开关变化时插队，不能每次查询重排正在执行的计划。
             bool queued=plan.tasks!=null&&plan.tasks.Count>0&&plan.tasks[0].kind==PlannedTaskKind.Feed;
             if(queued!=plan.feeding)WorkerTaskQueue.Feeding(member,plan.feeding);

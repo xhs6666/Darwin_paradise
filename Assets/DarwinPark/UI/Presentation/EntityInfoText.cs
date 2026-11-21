@@ -78,7 +78,8 @@ using DarwinPark.Entities.Ecology;
             string activity=member.Activity switch {ColonyActivity.Patrol=>"巡逻",ColonyActivity.Hunt=>"捕猎",ColonyActivity.Collect=>"收集",ColonyActivity.Transport=>"运输",ColonyActivity.Feed=>"前往补给",ColonyActivity.Reproduce=>entity.Genes.IsGestating?"孕育":"准备繁殖",ColonyActivity.Founding=>"建立新种群",ColonyActivity.Young=>"育幼",ColonyActivity.Mate=>"陪伴王后",_=>"休息"};
             // ★ 适配：活动状态在前、固定分工附在括号中，与普通实体状态保持同一阅读顺序。
             if(member.Activity==ColonyActivity.Rest)activity=DarwinPark.Genetics.EntityStateRegistry.Current.Get(DarwinPark.Genetics.EntityStateRegistry.Current.defaultStateId).displayName;
-            text=activity+"（"+AntColonySettings.Current.Rule(member.Role).label+"）";return true;
+            string role=AntColonySettings.Current.Rule(member.WorkingRole).label;
+            text=activity+"（"+(member.WorkingRole!=member.Role?"临时":"")+role+"）";return true;
         }
         public static string Summary(DarwinEntity entity)
         {
@@ -95,6 +96,8 @@ namespace DarwinPark.UI
 using System.Linq;
 using DarwinPark.Entities;
 using DarwinPark.Entities.Ecology;
+using DarwinPark.Entities.Logic;
+using DarwinPark.Entities.Stats;
 using DarwinPark.Genetics;
 
 
@@ -106,7 +109,18 @@ using DarwinPark.Genetics;
             // ★ 适配：蚁群优先显示实际分工活动，避免工匠运输仍被标为普通巡逻。
             if(ColonyStatusPresentation.TryCurrent(entity,out string colony))return NutritionStatusPresentation.Append(entity,colony);
             var controller=entity.GetComponent<EntityStateController>();
-            return NutritionStatusPresentation.Append(entity,controller!=null?controller.Current.displayName:EntityStateRegistry.Current.Get(EntityStateRegistry.Current.defaultStateId).displayName);
+            var registry=EntityStateRegistry.Current;
+            var state=controller!=null?controller.Current:registry.Get(registry.defaultStateId);
+            // ★ 修复（防Bug回归）：饥饿觅食由中枢执行，可没有状态注册表标签，详情应读本轮实际意图。
+            string activity=CentralGeneLogic.ReadForagingActivity(entity.Genes) switch
+            {
+                CentralGeneLogic.ForagingActivity.Hunting=>"捕猎",
+                CentralGeneLogic.ForagingActivity.SearchingPrey=>"寻找猎物",
+                CentralGeneLogic.ForagingActivity.Grazing=>"觅食",
+                CentralGeneLogic.ForagingActivity.SearchingFood=>"寻找食物",
+                _=>state.id==registry.defaultStateId&&EcologyEnergyBudget.IsStarving(entity.GetComponent<EntityStats>())?"饥饿":state.displayName
+            };
+            return NutritionStatusPresentation.Append(entity,activity);
         }
         public static string GeneTags(GeneDefinition gene)
         {

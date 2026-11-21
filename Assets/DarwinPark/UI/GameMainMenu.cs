@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using DarwinPark.Core;
+using DarwinPark.Planet;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -21,6 +22,7 @@ namespace DarwinPark.UI
         private GraphicRaycaster _raycaster;
         private float _volume = 1, _land = .5f, _temperature = 20, _humidity = 44;
         private string _worldName = "", _seed = "";
+        private string _dayColor="#329AD9",_twilightColor="#FF7138",_nightColor="#02040B";
         private List<WorldSaveEntry> _saves = new List<WorldSaveEntry>();
         private Vector2 _scroll;
         private int _settingsTab;
@@ -145,6 +147,7 @@ namespace DarwinPark.UI
         {
             _seed = UnityEngine.Random.Range(1, int.MaxValue).ToString(); _worldName = "";
             _land = _session.defaultLand; _temperature = _session.defaultTemperature; _humidity = _session.defaultHumidity;
+            ResetAtmosphereColors();
             _message = ""; _page = "create";
         }
         private void TryStart(Action action)
@@ -269,8 +272,35 @@ namespace DarwinPark.UI
             GUILayout.Label("陆地比例 " + Mathf.RoundToInt(_land * 100) + "%"); _land = RuntimeMenuTheme.Slider(_land, _session.landRange.x, _session.landRange.y);
             GUILayout.Label("平均温度 " + _temperature.ToString("F1") + " °C"); _temperature = RuntimeMenuTheme.Slider(_temperature, _session.temperatureRange.x, _session.temperatureRange.y);
             GUILayout.Label("平均湿度 " + _humidity.ToString("F0") + "%"); _humidity = RuntimeMenuTheme.Slider(_humidity, _session.humidityRange.x, _session.humidityRange.y);
-            if (RuntimeMenuTheme.Button("创建并进入","play",true,46)) TryStart(() => _session.Create(_worldName, WorldSaveStore.SeedFromText(_seed), _land, _temperature, _humidity));
+            // ★ 新增：创建前可预览输入配色，提交时校验并写入该世界，不改写设备的默认配色。
+            GUILayout.Space(8);
+            GUILayout.Label("大气颜色（#RRGGBB）",RuntimeMenuTheme.Muted);
+            _dayColor=AtmosphereField("白天",_dayColor);
+            _twilightColor=AtmosphereField("晨昏",_twilightColor);
+            _nightColor=AtmosphereField("夜间",_nightColor);
+            if(RuntimeMenuTheme.Button("恢复默认配色",null,false,32))ResetAtmosphereColors();
+            if (RuntimeMenuTheme.Button("创建并进入","play",true,46))TryStart(CreateWorldFromForm);
             Back("saves");
+        }
+        private void CreateWorldFromForm()=>_session.Create(_worldName,WorldSaveStore.SeedFromText(_seed),_land,_temperature,_humidity,
+            AtmospherePalette.CreateSnapshot(_dayColor,_twilightColor,_nightColor));
+        private void ResetAtmosphereColors()
+        {
+            var palette=AtmospherePalette.Configured;
+            _dayColor=palette.dayColor;_twilightColor=palette.twilightColor;_nightColor=palette.nightColor;
+        }
+        private static string AtmosphereField(string label,string value)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label,GUILayout.Width(40));
+            value=GUILayout.TextField(value,7,GUILayout.ExpandWidth(true));
+            var swatch=GUILayoutUtility.GetRect(24,20,GUILayout.Width(24));
+            if(Event.current.type==EventType.Repaint&&value.Length==7&&ColorUtility.TryParseHtmlString(value,out var color))
+            {
+                var previous=GUI.color;GUI.color=color;GUI.DrawTexture(swatch,Texture2D.whiteTexture);GUI.color=previous;
+            }
+            GUILayout.EndHorizontal();
+            return value;
         }
         private void DrawLoading()
         {

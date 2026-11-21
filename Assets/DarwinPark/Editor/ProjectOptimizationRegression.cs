@@ -70,7 +70,7 @@ namespace DarwinPark.EditorTools
         private static string LegacyName()
         {
             var pool = JsonUtility.FromJson<NamePoolJson>(Resources.Load<TextAsset>("Names/name_pool").text);
-            return pool.familyNames[UnityEngine.Random.Range(0, pool.familyNames.Count)] + "·" + pool.givenNames[UnityEngine.Random.Range(0, pool.givenNames.Count)];
+            return pool.givenNames[UnityEngine.Random.Range(0, pool.givenNames.Count)];
         }
         private static double Measure(Action action, int count)
         {

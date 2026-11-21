@@ -295,7 +295,7 @@
         },
         {
           "id": "gene_nutrition",
-          "value": 80,
+          "value": 50,
           "tier": 0
         },
         {
@@ -314,13 +314,8 @@
           "tier": 0
         },
         {
-          "id": "gene_feeding_preference",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_heterotrophy",
-          "value": 50,
+          "id": "gene_photosynthesis",
+          "value": 75,
           "tier": 1
         }
       ]
@@ -357,8 +352,7 @@
         {
           "id": "gene_locomotion",
           "value": 75,
-          "tier": 0,
-          "stateId": "swimming"
+          "tier": 0
         },
         {
           "id": "gene_heterotrophy",

@@ -29,6 +29,13 @@ namespace DarwinPark.Entities
         }
         internal void Clear() => _ready=false;
         public bool TryRead(Vector3 center, Vector3 up, out Vector3 point, out Vector3 normal)
+            => TryRead(center,up,-.00001f,out point,out normal);
+
+        // ★ 适配：生成网格三角形的径向投影在严格内部唯一，跨步复用时让接缝交给正式采样。
+        internal bool TryReadInterior(Vector3 center,Vector3 up,out Vector3 point,out Vector3 normal)
+            => TryRead(center,up,.0001f,out point,out normal);
+
+        private bool TryRead(Vector3 center,Vector3 up,float margin,out Vector3 point,out Vector3 normal)
         {
             point = default; normal = _normal;
             float alignment = Vector3.Dot(_normal, up);
@@ -36,7 +43,7 @@ namespace DarwinPark.Entities
             point = center + up * (Vector3.Dot(_normal, _a - center) / alignment);
             var offset = point - _a; float u = Vector3.Dot(offset, _ab), v = Vector3.Dot(offset, _ac);
             float x = (_vv * u - _uv * v) * _inverse, y = (_uu * v - _uv * u) * _inverse;
-            return x >= -.00001f && y >= -.00001f && x + y <= 1.00001f;
+            return x >= margin && y >= margin && x + y <= 1-margin;
         }
     }
 }

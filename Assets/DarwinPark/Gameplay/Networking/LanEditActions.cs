@@ -17,8 +17,6 @@ namespace DarwinPark.UI
         {if(!WorldAuthority.CanEdit)return false;var session=LanSession.Instance;return session!=null?session.SubmitEdit(command):LanRuntimeServices.Apply(command,null);}
         public static bool SetGene(DarwinEntity entity,string instance,float value)=>Submit(new LanCommand{kind="gene",entity=EcologyIdentity.Of(entity),gene=instance,value=value});
         public static bool AddGene(DarwinEntity entity,string definition)=>Submit(new LanCommand{kind="addGene",entity=EcologyIdentity.Of(entity),gene=definition});
-        // ★ 新增：离散状态由权威端校验，不能借改强度绕过状态注册表。
-        public static bool SetGeneState(DarwinEntity entity,string instance,string state)=>Submit(new LanCommand{kind="geneState",entity=EcologyIdentity.Of(entity),gene=instance,name=state});
         public static bool Rename(DarwinEntity entity,string name)=>Submit(new LanCommand{kind="rename",entity=EcologyIdentity.Of(entity),name=name});
         public static bool Spawn(Genome genome,Vector3 point)=>Submit(new LanCommand{kind="spawn",genome=genome,point=point});
         public static bool Parameter(string id,float value)=>Submit(new LanCommand{kind="parameter",parameter=id,value=value});

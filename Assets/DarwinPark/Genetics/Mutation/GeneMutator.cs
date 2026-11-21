@@ -48,7 +48,7 @@ namespace DarwinPark.Genetics.Mutation
                 var joint=JointGeneMutation.Try(genome);if(joint!=null)return joint;
                 // ★ 适配：数值出错分支可沿工具配置的侧向出错关系迁移，仍保持90/5/5类型权重。
                 string errorTarget=GeneTreeStorage.Successor(gene.DefinitionId,"error",gene.Value,genome);
-                if(errorTarget!=null&&!IsLastBaseCopy(genome,gene)){gene.DefinitionId=errorTarget;gene.Tier=GeneDatabase.Get(errorTarget).Tier;gene.StateId=GeneDatabase.Get(errorTarget).DefaultStateId;}
+                if(errorTarget!=null&&!IsLastBaseCopy(genome,gene)){gene.DefinitionId=errorTarget;gene.Tier=GeneDatabase.Get(errorTarget).Tier;}
                 float delta = Random.Range(-settings.MaxErrorDelta, settings.MaxErrorDelta);
                 if(preferAdaptation && settings.AdaptationTargetValue>=0 && gene.DefinitionId==settings.AdaptationGeneId)
                     delta=Mathf.Abs(delta)*Mathf.Sign(settings.AdaptationTargetValue-gene.Value);
@@ -60,11 +60,10 @@ namespace DarwinPark.Genetics.Mutation
                 var copy = GeneInstance.Create(gene.DefinitionId, gene.Value, gene.Tier);
                 copy.CopyStrength = Random.Range(settings.DuplicateMinStrength, settings.DuplicateMaxStrength);
 
-                copy.StateId=gene.StateId;
 
                 // ★ 适配：复制的新基因优先使用配置的向下进化关系。
                 string next=GeneTreeStorage.Successor(gene.DefinitionId,"evolution",gene.Value,genome);
-                if(next!=null){copy.DefinitionId=next;copy.Tier=GeneDatabase.Get(next).Tier;copy.StateId=GeneDatabase.Get(next).DefaultStateId;}
+                if(next!=null){copy.DefinitionId=next;copy.Tier=GeneDatabase.Get(next).Tier;}
                 genome.Add(copy);
                 return MutationResult.Ok(MutationType.Duplicate, $"复制出了 {copy.DefinitionId}");
             }

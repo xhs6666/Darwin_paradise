@@ -12,7 +12,11 @@ namespace DarwinPark.Entities
         private static readonly Dictionary<Rigidbody,Contact> Contacts=new Dictionary<Rigidbody,Contact>();
         public static bool IsResting(Rigidbody body)
         {
-            if(!body.IsSleeping()||!Contacts.TryGetValue(body,out var contact))return false;
+            return body.IsSleeping()&&HasValidContact(body);
+        }
+        private static bool HasValidContact(Rigidbody body)
+        {
+            if(!Contacts.TryGetValue(body,out var contact))return false;
             // ★ 修复（防Bug回归）：外部休眠、存档传送和星球移动不能绕过地表救援；只跳过经过接触验证且位置未变的休眠。
             // ★ 修复（防Bug回归）：缩放、替换/禁用碰撞体和表达改变也必须唤醒，不能只核对位置/旋转。
             return contact.planet!=null&&contact.builder!=null&&contact.ground!=null&&contact.ground.enabled&&contact.ground.sharedMesh==contact.mesh&&contact.genes!=null&&contact.genes.LogicRevision==contact.revision&&ReferenceEquals(contact.data,contact.builder.Data)&&contact.radius==contact.builder.radius&&contact.heightScale==contact.builder.heightScale&&body.position==contact.position&&contact.planet.localToWorldMatrix==contact.matrix;
@@ -20,8 +24,9 @@ namespace DarwinPark.Entities
         public static bool RemainsAsleep(Rigidbody body,EntityGeneController genes)
         {
             // ★ 修复（防Bug回归）：零基础速度且表达版本未变时不会被乘法修饰变成可移动，不必每个物理步重查全部角色。
-            if(EcologyPerformanceSettings.Current.stationarySleep&&IsResting(body)&&genes!=null&&(Contacts[body].zeroBaseSpeed||GroundMotionSnapshot.Speed(genes)<=0))return true;
-            Contacts.Remove(body);if(body.IsSleeping())body.WakeUp();return false;
+            bool sleeping=body.IsSleeping();
+            if(sleeping&&EcologyPerformanceSettings.Current.stationarySleep&&HasValidContact(body)&&genes!=null&&(Contacts[body].zeroBaseSpeed||GroundMotionSnapshot.Speed(genes)<=0))return true;
+            Contacts.Remove(body);if(sleeping)body.WakeUp();return false;
         }
         public static void TryRest(Rigidbody body,EntityGeneController genes,Collider collider,RaycastHit hit,Transform planet)
         {RestAt(body,genes,collider,hit.point,hit.normal,hit.collider,planet,genes!=null?genes.GetAttribute("moveSpeed"):0);}

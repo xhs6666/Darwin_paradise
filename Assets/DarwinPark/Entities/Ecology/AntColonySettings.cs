@@ -26,6 +26,7 @@ namespace DarwinPark.Entities.Ecology
         public float queenGestationSeconds,queenCooldownSeconds,queenBirthCost,mateCost,foundingDistanceRatio;
         public float energyBlockSize,glowIntensity,glowRange,overlayWidth;
         public float geneSuppression;
+        public float minimumSoldierAttack=4f;
         public string energyColor;
         private static AntColonySettings _current;private static string _json;
         public static AntColonySettings Current {get{if(_current==null)UseSnapshot(null);return _current;}}

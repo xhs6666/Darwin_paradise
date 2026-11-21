@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "minimumSoldierAttack": 4,
   "patrolRetaliationOnly": true,
   "roles": [
     {"role":"Soldier","label":"士兵","birthWeight":35,"attackMultiplier":1,"moveMultiplier":1,"frozenGenome":true,"suppressedGenes":["gene_reproduction","gene_asexual","gene_sexual","gene_oviparous","gene_viviparous","gene_nutrition"]},

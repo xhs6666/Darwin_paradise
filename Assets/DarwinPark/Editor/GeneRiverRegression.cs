@@ -32,8 +32,6 @@ namespace DarwinPark.EditorTools
         private static void Genes()
         {
             GeneDatabase.EnsureLoaded();var definition=GeneDatabase.Get("gene_locomotion");
-            Check(!definition.ExplicitState,"内置行动基因恢复数值状态");
-            definition.ExplicitState=true;Check(!definition.ExplicitState,"世界内嵌旧定义也无法重新启用行动模式选择");
             var gene=GeneInstance.Create(definition.Id,25,0);gene.StateId="amphibious";var genome=new Genome();genome.Add(gene);
             var low=GeneValueResolver.Resolve(genome).Genes.Single();Check(low.State.StateId=="swimming","值25忽略保存的两栖模式，求值为游泳");
             gene.Value=61;gene.StateId="swimming";var high=GeneValueResolver.Resolve(genome).Genes.Single();Check(high.State.StateId=="amphibious","截图值61由数值求值为两栖");

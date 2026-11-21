@@ -12,9 +12,11 @@ namespace DarwinPark.Entities.Ecology
         public static void ResetCounts()=>_eligible=0;
         public static PopulationRuleCategory Observe(EntityGeneController genes)
         {
-            var category=EcologyEnergyBudget.IsProducer(genes)?PopulationRuleCategory.Producers:EcologyMobility.CanMove(genes)?PopulationRuleCategory.Mobile:PopulationRuleCategory.Source;
+            var category=Classify(genes);
             if(category!=PopulationRuleCategory.Source)_eligible++;return category;
         }
+        internal static PopulationRuleCategory Classify(EntityGeneController genes)
+            =>EcologyEnergyBudget.IsProducer(genes)?PopulationRuleCategory.Producers:EcologyMobility.CanMove(genes)?PopulationRuleCategory.Mobile:PopulationRuleCategory.Source;
         public static bool Matches(PopulationMaintenanceRule rule,EntityGeneController genes,PopulationRuleCategory category)
             =>rule.category==PopulationRuleCategory.Source?rule.source.Matches(genes.Genome):rule.category==category;
         public static bool Matches(PopulationMaintenanceRule rule,EntityGeneController genes)

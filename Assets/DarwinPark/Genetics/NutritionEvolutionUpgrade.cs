@@ -7,6 +7,19 @@ namespace DarwinPark.Genetics
     // ★ 新增：旧存档增量补齐两条营养分支；原寄生ID保留，升级为卵寄生而非把旧实体变成新营养寄生体。
     public static class NutritionEvolutionUpgrade
     {
+        // ★ 修复（防Bug回归）：只修复内嵌快照的单一基础代谢状态，保留其他基因定义字段和正常自定义状态。
+        internal static void RestoreNutritionStates(Dictionary<string,string> catalog)
+        {
+            var settings=NutritionEcologySettings.Current;
+            if(!catalog.TryGetValue(settings.nutritionGene,out var raw))return;
+            var definition=JsonUtility.FromJson<GeneDefinitionJson>(raw);
+            if(definition?.states?.Count!=1||definition.states[0]?.stateId!=settings.legacyMetabolismState)return;
+            var asset=Resources.Load<TextAsset>("Genes/"+settings.nutritionGene);
+            if(asset==null)throw new System.IO.InvalidDataException("缺少营养方式基因定义："+settings.nutritionGene);
+            definition.states=JsonUtility.FromJson<GeneDefinitionJson>(asset.text).states;
+            catalog[settings.nutritionGene]=JsonUtility.ToJson(definition);
+        }
+
         public static void Apply(GeneTreeDocument tree,Dictionary<string,string> catalog)
         {
             if(tree?.nodes==null||tree.edges==null||catalog==null)return;

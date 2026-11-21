@@ -44,7 +44,8 @@ Shader "DarwinPark/SolarDisc"
                 float aa = max(fwidth(radius), .02);
                 float disc = 1 - smoothstep(1 - aa, 1 + aa, radius);
                 float photosphere = sqrt(saturate(1 - radius * radius));
-                float3 core = lerp(_RimColor.rgb * 1.45, float3(3.9, 3.7, 3.32), photosphere);
+                // ★ 修复：扩大视圆后在曝光和色调映射下仍保留暖红，避免高亮三通道同时压成白色。
+                float3 core = lerp(_RimColor.rgb * 1.45, float3(3.05, .94, .24), photosphere);
                 float corona = .52 * exp2(-1.55 * radius) + .11 * exp2(-.48 * radius);
                 corona *= 1 - smoothstep(7, 12, radius);
                 float streak = .11 * exp2(-11 * abs(input.disc.y)) *

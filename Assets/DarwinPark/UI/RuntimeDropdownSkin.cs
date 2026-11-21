@@ -11,6 +11,17 @@ namespace DarwinPark.UI
         {
             // ★ 适配：所有运行时下拉共用初始化保护、Esc优先关闭和模板清理，避免各入口再次漏修。
             if(dropdown.GetComponent<RuntimeDropdownDismissal>()==null)dropdown.gameObject.AddComponent<RuntimeDropdownDismissal>();
+            // ★ 修复（防Bug回归）：无默认箭头精灵的下拉框会把占位 Image 画成白块。
+            if(dropdown.transform.Find("Arrow")?.GetComponent<Image>() is Image arrow&&arrow.sprite==null)
+            {
+                arrow.sprite=UIIconRegistry.Get("ui_icon_next");
+                arrow.enabled=arrow.sprite!=null;
+                arrow.color=UIVisualTheme.Accent;
+                arrow.preserveAspect=true;
+                arrow.raycastTarget=false;
+                arrow.rectTransform.sizeDelta=new Vector2(14,14);
+                arrow.rectTransform.localRotation=Quaternion.Euler(0,0,-90);
+            }
             UIVisualTheme.Paint(dropdown.template.GetComponent<Image>());
             foreach(var toggle in dropdown.template.GetComponentsInChildren<Toggle>(true))
             {

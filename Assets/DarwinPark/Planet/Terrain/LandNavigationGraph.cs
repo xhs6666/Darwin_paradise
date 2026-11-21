@@ -52,6 +52,14 @@ namespace DarwinPark.Planet
             return true;
         }
 
+        public bool TryDryMotionRadius(Vector3 center,out float radius,out float waterUpper)
+        {
+            if(_motionCorridors!=null&&Settings.shoreClearance==_motionClearance&&
+                _motionCorridors.TrySafeRadius(center,out radius,out waterUpper))return true;
+            radius=0;waterUpper=0;
+            return false;
+        }
+
         // ★ 适配：只按精确方向缓存实测地形和水位；格子碰撞覆盖，不拿相邻点的水位替代细河。
         private ref ShoreSample Slot(Vector3 direction)
         {

@@ -34,7 +34,7 @@ namespace DarwinPark.UI
 
         [Serializable] private sealed class Rules
         {
-            public string morphology, entityStateRegistry, ecologyBalanceSettings;
+            public string morphology, entityStateRegistry, ecologyBalanceSettings, atmospherePalette;
             public List<SavedGeneDefinition> definitions;
             public GeneTreeDocument tree;
             public WorldGameSettings gameSettings;
@@ -89,6 +89,7 @@ namespace DarwinPark.UI
                 data.morphology = rules.morphology;
                 data.entityStateRegistry = rules.entityStateRegistry;
                 data.ecologyBalanceSettings = rules.ecologyBalanceSettings;
+                data.atmospherePalette = rules.atmospherePalette;
                 data.definitions = rules.definitions;
                 data.tree = rules.tree;
                 data.gameSettings = rules.gameSettings;
@@ -116,7 +117,7 @@ namespace DarwinPark.UI
             }
         }
 
-        // ★ 适配：主线程生成不可变的分区文本，后台写盘不读取会继续变化的世界或 Unity 对象。
+        // ★ 适配：编码阶段只访问冻结的数据快照，显式保存可在主线程调用，自动保存由后台调用。
         internal sealed class PreparedWrite
         {
             internal readonly string Generation = Guid.NewGuid().ToString("N");
@@ -134,7 +135,7 @@ namespace DarwinPark.UI
             });
             write.Sections[1] = JsonUtility.ToJson(new Rules
             {
-                morphology=data.morphology, entityStateRegistry=data.entityStateRegistry, ecologyBalanceSettings=data.ecologyBalanceSettings,
+                morphology=data.morphology, entityStateRegistry=data.entityStateRegistry, ecologyBalanceSettings=data.ecologyBalanceSettings, atmospherePalette=data.atmospherePalette,
                 definitions=data.definitions,tree=data.tree,gameSettings=data.gameSettings
             });
             write.Sections[2] = JsonUtility.ToJson(new Actors { entities = data.entities });

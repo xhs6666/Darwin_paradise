@@ -2,6 +2,7 @@
   "hungerThreshold": 4,
   "attackReach": 0.5,
   "attackInterval": 1,
+  "contactSenseRadius": 2,
   "grazeDamage": 20,
   "biteNutrition": 0.65,
   "killNutrition": 12,

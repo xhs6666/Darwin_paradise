@@ -20,13 +20,23 @@ namespace DarwinPark.Entities.Ecology
                 var value=JsonUtility.FromJson<Config>(asset.text);if(value==null||new[]{value.spacing,value.margin,value.avoidanceRadius,value.avoidanceStrength,value.birthRadiusRatio}.Any(v=>!float.IsFinite(v)||v<=0)||value.birthRadiusRatio>=1||value.birthAttempts<1)throw new InvalidOperationException("蚁群队形配置无效");return _config=value;
             }
         }
-        private static readonly Dictionary<AntColonyMember,int> Slots=new();private static readonly HashSet<string> Indexed=new();private static long _revision=-1;
         private static readonly List<DarwinEntity> Neighbors=new();
         private static int Slot(AntColonyMember member)
         {
-            if(_revision!=PopulationGroupIndex.Revision){Slots.Clear();Indexed.Clear();_revision=PopulationGroupIndex.Revision;}
-            if(Indexed.Add(member.GroupId)){int i=0;foreach(var peer in member.Group.OrderBy(m=>m.Population.JoinOrder).ThenBy(m=>m.Id))Slots[peer]=i++;}
-            return Slots.TryGetValue(member,out int slot)?slot:0;
+            if(string.IsNullOrEmpty(member.GroupId))return 0;
+            var group=PopulationGroupIndex.FormationGroup(member.Population);
+            var slots=group.formationSlots??=new Dictionary<AntColonyMember,int>();
+            // ★ 修复（防Bug回归）：其他群的出生、死亡或换班不会导致本群重新排序站位。
+            if(group.formationRevision!=group.revision)
+            {
+                long revision=group.revision;
+                slots.Clear();
+                int index=0;
+                foreach(var peer in member.Group.OrderBy(m=>m.Population.JoinOrder).ThenBy(m=>m.Id))
+                    slots[peer]=index++;
+                group.formationRevision=revision;
+            }
+            return slots.TryGetValue(member,out int slot)?slot:0;
         }
         private static Vector3 Offset(Vector3 center,float radius,float angle)
         {
@@ -58,22 +68,34 @@ namespace DarwinPark.Entities.Ecology
             return member.transform.position;
         }
         public static float BodyRadius(DarwinEntity entity)
-        {var col=entity.GetComponent<Collider>();return col!=null?Mathf.Max(col.bounds.extents.x,col.bounds.extents.y,col.bounds.extents.z):Settings.spacing*.25f;}
+        {
+            var collider=DarwinPark.Core.OptionalComponent.Read<Collider>(entity);
+            if(collider==null)return Settings.spacing*.25f;
+            var extents=collider.bounds.extents;
+            return Mathf.Max(extents.x,Mathf.Max(extents.y,extents.z));
+        }
         public static Vector3 Avoid(EntityGeneController genes,Vector3 desired,float speed)
         {
             // ★ 适配：同群避让作为行动子项单独采样，便于优先优化密集种群。
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.Formation);
             var member=Simulation.ActiveSimulationBatch.Read<AntColonyMember>(genes);if(member==null||!member.Active||member.Role==AntRole.Queen||member.Young&&!member.ReliefWorker||speed<=0)return desired;
-            var here=genes.transform.position;var up=EcologyQueries.Up(here);var away=Vector3.zero;float radius=BodyRadius(member.Entity);EntityNeighborhood.Query(here,Settings.avoidanceRadius,Neighbors);
+            string group=member.GroupId,mode=member.Population.Mode;
+            var settings=Settings;
+            var here=genes.transform.position;var up=EcologyQueries.Up(here);var away=Vector3.zero;float radius=BodyRadius(member.Entity);EntityNeighborhood.Query(here,settings.avoidanceRadius,Neighbors);
             foreach(var other in Neighbors)
             {
-                if(other==member.Entity||!EcologyQueries.Alive(other)||!member.Population.SameGroup(other)||IsHidden(other))continue;
-                Vector3 delta=Vector3.ProjectOnPlane(here-other.transform.position,up);float distance=delta.magnitude,clearance=Mathf.Max(Settings.spacing*.5f,radius+BodyRadius(other)+Settings.margin);
-                if(distance>=clearance)continue;
+                // ★ 适配：先排除异群候选；Population.Active 已包含实时生命检查。
+                if(other==null||other==member.Entity||
+                    DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(other) is not { } peer||
+                    peer.GroupId!=group||peer.Mode!=mode||!peer.Active||IsHidden(other))continue;
+                Vector3 delta=Vector3.ProjectOnPlane(here-other.transform.position,up);
+                float squared=delta.sqrMagnitude,clearance=Mathf.Max(settings.spacing*.5f,radius+BodyRadius(other)+settings.margin);
+                if(squared>=clearance*clearance)continue;
+                float distance=Mathf.Sqrt(squared);
                 if(distance<.001f){bool first=string.CompareOrdinal(member.Id,EcologyIdentity.Of(other))<0;delta=Vector3.ProjectOnPlane(Mathf.Abs(up.y)>.9f?Vector3.right:Vector3.up,up).normalized*(first?1:-1);}
                 away+=delta.normalized*(1-distance/clearance);
             }
-            Neighbors.Clear();return Vector3.ClampMagnitude(desired+away*speed*Settings.avoidanceStrength,speed);
+            Neighbors.Clear();return Vector3.ClampMagnitude(desired+away*speed*settings.avoidanceStrength,speed);
         }
         private static bool IsHidden(DarwinEntity entity)=>DarwinPark.Core.OptionalComponent.Read<NutritionParasite>(entity)?.Host!=null||AntColonyWorker.IsCarried(entity);
         public static bool TryBirthPosition(AntColonyMember queen,out Vector3 point)
@@ -88,6 +110,6 @@ namespace DarwinPark.Entities.Ecology
             }
             point=default;return false;
         }
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] private static void Reset(){Slots.Clear();Indexed.Clear();Neighbors.Clear();_revision=-1;_config=null;}
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] private static void Reset(){Neighbors.Clear();_config=null;}
     }
 }

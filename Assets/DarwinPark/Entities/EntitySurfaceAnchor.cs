@@ -30,6 +30,7 @@ namespace DarwinPark.Entities
         private Rigidbody _rb;
         private PlanetTerrainMeshBuilder _builder;
         private float _airTime;private PlanetGravity _gravity;private EntityGroundProbe _grounding;
+        private double _batchStep=double.NaN;
 
         private void Awake()
         {
@@ -47,6 +48,7 @@ namespace DarwinPark.Entities
 
         private void FixedUpdate()
         {
+            if(Physics.simulationMode!=SimulationMode.Script&&_batchStep==Time.fixedTimeAsDouble)return;
             // ★ 适配：只在主动性能采样期间计时，定位完整场景的实际消耗。
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.GroundAnchor);
             if (ServiceLocator.TryGet<SimulationClock>(out var clock) && !clock.IsRunning) return;
@@ -58,6 +60,19 @@ namespace DarwinPark.Entities
 
             // ★ 适配：共享重力已定位的真实地面，不为同一实体再次执行双线性高度采样。
             PlanetGroundPhysics.AdvanceAnchor(this,_rb,_grounding.ReadForAnchor(_builder.transform),ref _airTime);
+        }
+
+        // ★ 新增：已用当前姿态完成普通实体保护，后续独立回调不再读取星球和地面。
+        internal void AdvanceFromGravity(in PlanetGroundFrame frame,EntityGroundSample sample)
+        {
+            if(frame.data==null)return;
+            // ★ 适配：可能写速度或移动刚体的救援仍在原执行顺序中处理，以最后姿态为准。
+            if(sample.hasSurface&&sample.distance>=1&&!sample.underwater&&
+                (sample.altitude< -2||sample.altitude>maxAltitude))return;
+            FindPlanet();
+            if(_builder!=frame.builder)return;
+            _batchStep=Time.fixedTimeAsDouble;
+            if(sample.hasSurface&&sample.distance>=1)_airTime=0;
         }
     }
 }

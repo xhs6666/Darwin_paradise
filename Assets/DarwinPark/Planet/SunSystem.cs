@@ -3,12 +3,12 @@ using DarwinPark.Core; // ★ 确保引入 Core 命名空间
 
 namespace DarwinPark.Planet
 {
-    public class SunSystem : MonoBehaviour
+    [DefaultExecutionOrder(-300)] public class SunSystem : MonoBehaviour
     {
         [Header("公转设置")]
         public Transform planet;
         public float distanceToPlanet = 800f;
-        [Range(.12f,.8f)] public float solarAngularRadius = .34f;
+        [Range(.12f,.8f)] public float solarAngularRadius = .56f;
         public Color solarRimColor = new Color(1f,.68f,.28f);
         public static Vector3 LightDirection {get;private set;}=Vector3.forward;
 
@@ -93,14 +93,16 @@ namespace DarwinPark.Planet
                 if (_angle >= 360f) _angle -= 360f;
             }
 
-            // ★ 修复：改用 _angle
-            Quaternion rot = Quaternion.Euler(23.5f, _angle, 0);
-            transform.position = planet.position + rot * (Vector3.back * distanceToPlanet);
+            // ★ 修复（防Bug回归）：先绕轴推进相位，再倾斜整个轨道。反过来会令太阳永远处在北半球的同一赤纬。
+            transform.position = planet.position + DirectionAt(_angle)*distanceToPlanet;
             transform.LookAt(planet.position);
             LightDirection=-transform.forward;
 
             ApplyLighting();
         }
+
+        public static Vector3 DirectionAt(float angle)=>Quaternion.AngleAxis(23.5f,Vector3.right)*
+            (Quaternion.AngleAxis(angle,Vector3.up)*Vector3.back);
 
         private void ApplyLighting()
         {

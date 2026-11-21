@@ -1,0 +1,9 @@
+{
+  "fatherState": "paternal",
+  "motherState": "maternal",
+  "gestationCapability": "gestation",
+  "maleBonuses": [
+    {"attribute": "attack", "amount": 2, "requireExisting": true},
+    {"attribute": "moveSpeed", "amount": 1, "requireExisting": true}
+  ]
+}

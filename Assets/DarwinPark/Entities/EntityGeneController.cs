@@ -19,6 +19,10 @@ namespace DarwinPark.Entities
         public Genome Genome = new();
         public GenomeEvaluation Evaluation { get; private set; }
         public int LogicRevision {get;private set;}
+        public string EcologySourceId {get;set;}
+        // ★ 适配：孵化组件在 Begin 登记，常见非卵实体在子步中无需反复查找缺失组件。
+        internal Ecology.EggIncubation Incubation {get;set;}
+        internal bool IsIncubating=>Incubation!=null&&Incubation.Incubating;
         // ★ 适配：欠算的模拟时间属于个体，存档后继续补算，不能因拆组/读档丢失。
         [HideInInspector] public float PendingSimulationTime;
         public event Action<GenomeEvaluation> OnEvaluationChanged;
@@ -48,7 +52,7 @@ namespace DarwinPark.Entities
         // ★ 适配：活跃执行计划独立管理过滤和批内组件复用，不改变个体生命周期/营养的时间交付。
         private readonly Simulation.ActiveSimulationPlan _activePlan=new();
         public int LogicSnapshotBuilds {get;private set;}
-        private static NamePoolJson _namePool;private static bool _namePoolLoaded,_nameAssetMissing;
+        private static NamePoolJson _namePool;private static bool _namePoolLoaded;
         private bool _isRecalculating = false;
         private EntityLifeCycle _life;private Ecology.CombatIntent _combat;private Ecology.EntityStateController _state;
         private Logic.CentralGeneLogic _frameCentral;
@@ -82,7 +86,7 @@ namespace DarwinPark.Entities
             // ★ 适配：物理/搬运改变位置后更新已存在的邻居快照，不在每个小步重建索引。
             Ecology.EntityNeighborhood.ObservePosition(this);
             // ★ 适配：卵孵化前不登记出生阶段或执行普通基因行为，孵化后从幼年开始。
-            var egg=DarwinPark.Core.OptionalComponent.Read<Ecology.EggIncubation>(this);if(egg!=null&&egg.Incubating){egg.Advance(dt);return;}
+            if(IsIncubating){Incubation.Advance(dt);return;}
             if (_isRecalculating) return;
             // ★ 修复（防Bug回归）：生命与反击组件在实体生命周期内复用，不能每个模拟子步重复GetComponent。
             if(_life==null){_life=GetComponent<EntityLifeCycle>();if(_life==null&&GetComponent<EntityStats>()!=null)_life=gameObject.AddComponent<EntityLifeCycle>();}
@@ -150,7 +154,7 @@ namespace DarwinPark.Entities
             // ★ 适配：回调内重算会安装/移除组件，不能让本批后续行为继续读取旧的空组件缓存。
             Simulation.ActiveSimulationBatch.Invalidate(this);
             Simulation.EntityWorkScheduler.Wake(this);
-            // ★ 适配：固定分工先还原出生遗传快照，编辑和全局变异不能改写士兵/工匠基因。
+            // ★ 适配：固定分工还原遗传基线；明确授权的人工编辑会先更新基线。
             DarwinPark.Core.OptionalComponent.Read<Ecology.AntColonyMember>(this)?.EnforceGenome();
             _isRecalculating = true;
 
@@ -160,7 +164,11 @@ namespace DarwinPark.Entities
                 _genomeMembership.Clear();_genomeMembership.UnionWith(Genome.Genes);
 
                 // ★ 修复（防Bug回归）：环境不适应时所有基因受抑；突变作用于遗传值，表达受抑仍可变异。
+                var previousEvaluation=Evaluation;
+                if(!WorldAuthority.IsReplica)SexTraits.Initialize(Genome);
                 Evaluation = GeneValueResolver.Resolve(Genome, IsGestating, EnvironmentGeneSuppression,additionalSuppression:Ecology.AntColonyMember.ExpressionSuppression(this));
+                // ★ 适配：只有实际生态角色改变才作废当帧统计，基因数值的普通波动沿用同一份计数。
+                PopulationMaintenance.EcologyExpressionChanged(previousEvaluation,Evaluation);
 
                 // ★ 适配：优化重复计算，建立一次实例ID索引，供重算、行动及界面查询；重复/缺省ID保持原Find的首项语义。
                 _evaluations.Clear();_nullIdEvaluation=null;
@@ -294,26 +302,53 @@ namespace DarwinPark.Entities
             }
         }
 
-        // ★ 适配：优化重复计算，内置词库每个播放会话只解析一次；随机抽样顺序和正常命名结果与原实现一致。
-        public string GetRandomName()
+        // ★ 修复（防Bug回归）：实体只抽取本名，后缀由母系或种群身份决定。
+        private static NamePoolJson NamePool()
         {
             if(!_namePoolLoaded)
             {
-                _namePoolLoaded=true;var asset=Resources.Load<TextAsset>("Names/name_pool");_nameAssetMissing=asset==null;
-                if(asset!=null)try{_namePool=JsonUtility.FromJson<NamePoolJson>(asset.text);}catch(Exception ex){Debug.LogWarning("[命名] 词库解析失败："+ex.Message);}
+                _namePoolLoaded=true;
+                var asset=Resources.Load<TextAsset>("Names/name_pool");
+                if(asset!=null)
+                    try
+                    {
+                        var pool=JsonUtility.FromJson<NamePoolJson>(asset.text);
+                        if(pool?.givenNames==null||pool.givenNames.Count==0||
+                            pool.givenNames.Exists(value=>string.IsNullOrWhiteSpace(value)||value.Trim()!=value||value.Contains('·'))||
+                            new HashSet<string>(pool.givenNames,StringComparer.Ordinal).Count!=pool.givenNames.Count)
+                            throw new ArgumentException("实体本名词条为空、重复或带有分隔符");
+                        _namePool=pool;
+                    }
+                    catch(ArgumentException ex){Debug.LogWarning("[命名] Names/name_pool 无效："+ex.Message);}
                 else Debug.LogWarning("[命名] 缺少 Names/name_pool，使用回退名称");
             }
-            if(_nameAssetMissing)return $"未知生物-{UnityEngine.Random.Range(100,999)}";
-            if(_namePool?.familyNames==null||_namePool.familyNames.Count==0||_namePool.givenNames==null||_namePool.givenNames.Count==0)return "无名生物";
-            return _namePool.familyNames[UnityEngine.Random.Range(0,_namePool.familyNames.Count)]+"·"+_namePool.givenNames[UnityEngine.Random.Range(0,_namePool.givenNames.Count)];
+            return _namePool;
+        }
+
+        public string GetRandomName()
+        {
+            var pool=NamePool();
+            return pool==null?"无名生物":pool.givenNames[UnityEngine.Random.Range(0,pool.givenNames.Count)];
+        }
+
+        // ★ 修复（防Bug回归）：旧档只纠正配置中明确列出的模板名，并用已保存的 ID 稳定取名。
+        internal static string RestoreLegacyName(string name,string entityId)
+        {
+            var pool=NamePool();
+            if(pool==null||string.IsNullOrEmpty(name)||pool.legacyTemplateNames==null||
+                !pool.legacyTemplateNames.Contains(DarwinEntity.FirstName(name)))return name;
+            uint hash=2166136261;
+            foreach(char value in entityId??name)hash=unchecked((hash^value)*16777619);
+            return pool.givenNames[(int)(hash%(uint)pool.givenNames.Count)];
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetNamePool(){_namePool=null;_namePoolLoaded=_nameAssetMissing=false;}
+        private static void ResetNamePool(){_namePool=null;_namePoolLoaded=false;}
 
         public float GetAttribute(string id)
         {
-            if (Evaluation != null && Evaluation.Attributes.TryGetValue(id, out var v)) return Ecology.EcologyMotion.ResolveAttribute(this,id,v);
-            return 0f;
+            if(Evaluation==null)return 0;
+            float value=Evaluation.Attributes.TryGetValue(id,out var v)?Ecology.EcologyMotion.ResolveAttribute(this,id,v):0;
+            return id=="attack"&&value<=0?Ecology.AntColonyCombat.MinimumAttack(this):value;
         }
 
         public void TryStageMutation(AgeState stage)

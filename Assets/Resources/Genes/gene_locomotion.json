@@ -2,8 +2,6 @@
   "id": "gene_locomotion",
   "displayName": "行动基因",
   "schemaVersion": 2,
-  "explicitState": false,
-  "defaultStateId": "amphibious",
   "partBindings": [
     {"slotId":"tail","partId":"tail_basic"},
     {"slotId":"fin_left","partId":"fin_basic","stateId":"swimming"},
@@ -22,11 +20,11 @@
     { "attributeId": "jumpAbility", "minValue": 0.0, "maxValue": 10.0 }
   ],
   "attributeLinkages": [
-    { 
-      "sourceAttributeId": "sys_size", 
-      "targetAttributeId": "moveSpeed", 
-      "mode": "Divide", 
-      "factor": 1.0 
+    {
+      "sourceAttributeId": "sys_size",
+      "targetAttributeId": "moveSpeed",
+      "mode": "Divide",
+      "factor": 1.0
     }
   ],
   "states": [

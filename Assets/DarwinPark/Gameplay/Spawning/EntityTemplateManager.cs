@@ -68,7 +68,7 @@ using UnityEngine;
             {
                 data.genes.Add(new GeneInstanceData
                 {
-                    definitionId = g.DefinitionId,stateId=g.StateId,enabled=g.Enabled,copyStrength=g.CopyStrength,missingStateIds=new List<string>(g.MissingStateIds),
+                    definitionId = g.DefinitionId,enabled=g.Enabled,copyStrength=g.CopyStrength,missingStateIds=new List<string>(g.MissingStateIds),
                     value = g.Value,
                     tier = g.Tier
                 });
@@ -120,7 +120,7 @@ using UnityEngine;
                 // ★ 新增：模板部位参数和世界实体使用相同校验，导入不能绕过形状、位置、旋转边界。
                 MorphologyRegistry.ValidateGenome(new Genome{BodyPlanId=template.bodyPlanId,BodyOverrides=template.bodyOverrides});
                 foreach(var gene in template.genes)
-                    if(gene==null||string.IsNullOrWhiteSpace(gene.definitionId)||float.IsNaN(gene.value)||float.IsInfinity(gene.value)||GeneDatabase.Get(gene.definitionId)==null||GeneDatabase.Get(gene.definitionId).ExplicitState&&!GeneDatabase.Get(gene.definitionId).States.Exists(state=>state.StateId==gene.stateId))throw new InvalidDataException("模板基因无效："+template.templateName);
+                    if(gene==null||string.IsNullOrWhiteSpace(gene.definitionId)||float.IsNaN(gene.value)||float.IsInfinity(gene.value)||GeneDatabase.Get(gene.definitionId)==null)throw new InvalidDataException("模板基因无效："+template.templateName);
             }
         }
         private static List<EntityTemplateData> Read(string path)

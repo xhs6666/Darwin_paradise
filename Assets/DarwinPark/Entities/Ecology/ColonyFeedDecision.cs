@@ -6,13 +6,13 @@ using UnityEngine;
 
 namespace DarwinPark.Entities.Ecology
 {
-    // ★ 新增：同帧同属性版本只评估一次补给插队；扣粮、改上限、角色/基因/卵状态变化立即重算。
+    // ★ 新增：补给插队只在属性、角色、表达、配置或当前计划变化时重新评估，跨帧继续复用有效结果。
     public static class ColonyFeedDecision
     {
         private sealed class Entry
         {
-            public EntityStats stats; public EntityTaskPlanSave plan; public int frame = -1, genes, options;
-            public long values, groups; public string role; public bool feeding, queued, egg, result;
+            public EntityStats stats; public EntityTaskPlanSave plan; public int genes, options;
+            public long values; public string role; public bool prepared, feeding, queued, result;
         }
         private static ConditionalWeakTable<AntColonyMember, Entry> _entries = new();
         public static long Computations { get; private set; }
@@ -21,20 +21,19 @@ namespace DarwinPark.Entities.Ecology
         public static bool Read(AntColonyMember member)
         {
             using var timing=PerformanceTimings.Measure(PerformanceTimings.Area.FeedDecision);
-            if (member == null) return false;
+            if (member == null || member.Entity == null || !member.Entity.isActiveAndEnabled || member.Genes.IsIncubating) return false;
             var entry = _entries.GetOrCreateValue(member);
             if (entry.stats == null) entry.stats = OptionalComponent.Read<EntityStats>(member);
             var stats = entry.stats; if (stats == null) return false;
             var settings = AntColonySettings.Current; var tuning = GameplayTuning.Current;
             int options = HashCode.Combine(settings.memberFeedThreshold, settings.queenFeedThreshold, settings.queenReserveTarget, tuning.memberFeedResume, tuning.queenReserveBuffer);
-            bool egg = OptionalComponent.Read<EggIncubation>(member)?.Incubating == true;
             var plan = member.State.plan;
-            if (entry.frame == Time.frameCount && entry.values == stats.ValueRevision && entry.genes == member.Genes.LogicRevision && entry.groups == PopulationGroupIndex.Revision && entry.role == member.State.role && entry.options == options && entry.egg == egg && ReferenceEquals(entry.plan, plan) && entry.feeding == (plan?.feeding ?? false) && entry.queued == Queued(plan))
+            if (entry.prepared && entry.values == stats.ValueRevision && entry.genes == member.Genes.LogicRevision && entry.role == member.State.role && entry.options == options && ReferenceEquals(entry.plan, plan) && entry.feeding == (plan?.feeding ?? false) && entry.queued == Queued(plan))
             { Hits++; return entry.result; }
             Computations++;
-            bool result = member.Active && !egg && EntityTaskPlan.EvaluateFeeding(member, stats);
-            entry.frame = Time.frameCount; entry.values = stats.ValueRevision; entry.genes = member.Genes.LogicRevision;
-            entry.groups = PopulationGroupIndex.Revision; entry.role = member.State.role; entry.options = options; entry.egg = egg;
+            bool result = member.Active && EntityTaskPlan.EvaluateFeeding(member, stats);
+            entry.prepared = true; entry.values = stats.ValueRevision; entry.genes = member.Genes.LogicRevision;
+            entry.role = member.State.role; entry.options = options;
             entry.plan = member.State.plan; entry.feeding = entry.plan?.feeding ?? false; entry.queued = Queued(entry.plan); entry.result = result;
             return result;
         }

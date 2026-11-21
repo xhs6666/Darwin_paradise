@@ -495,6 +495,17 @@
       },
       "attachment": "socket",
       "displayName": "右呼吸结构"
+    },
+    {
+      "id": "uterus", "displayName": "子宫", "parent": "body", "partId": "uterus_internal",
+      "scale": {"x": 0.2, "y": 0.2, "z": 0.2},
+      "activation": {"trait": "sex", "value": "female", "requireGene": "gene_sex_determination"}
+    }
+  ],
+  "stateModifiers": [
+    {
+      "slotId": "body", "parameter": "colorBrightness", "minimum": 0.72, "maximum": 0.72,
+      "activation": {"trait": "sex", "value": "male", "requireGene": "gene_sex_determination"}
     }
   ]
 }

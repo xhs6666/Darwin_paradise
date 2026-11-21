@@ -16,12 +16,15 @@ namespace DarwinPark.Entities.Ecology
         private static readonly List<PopulationBehavior> Members=new List<PopulationBehavior>();
         private static readonly HashSet<PopulationBehavior> Registered=new();
         private static long _serial;
+        private static long _registrationSerial;
+        internal long RegistrationOrder {get;private set;}
+        internal PopulationGroupIndex.Group IndexedGroup;
         internal static IReadOnlyList<PopulationBehavior> RegisteredMembers=>Members;
         private EntityGeneController _genes;private DarwinEntity _entity;private EcologySettings _settings;
         private EntityStats _stats;
         private AntColonyMember _ant;
         internal AntColonyMember ColonyMember=>_ant!=null?_ant:_ant=OptionalComponent.Read<AntColonyMember>(this);
-        private string _mode;private float _scan,_manualRemaining,_duelRemaining;
+        private string _mode,_namedPopulation;private float _scan,_manualRemaining,_duelRemaining;
         public string GroupId {get;private set;}="";
         public long JoinOrder {get;private set;}
         public bool LeaderFlag {get;private set;}
@@ -45,7 +48,7 @@ namespace DarwinPark.Entities.Ecology
         // ★ 适配：缓存属性组件但实时读取生命值，同帧死亡立即生效，不用每次关系查询都查找相同组件。
         private bool Alive {get{if(_stats==null)_stats=GetComponent<EntityStats>();return _entity!=null&&_entity.isActiveAndEnabled&&_stats!=null&&_stats.TryGet("health",out float hp)&&hp>0;}}
         public bool Active=>PopulationGene!=null&&Alive&&
-            (Simulation.ActiveSimulationBatch.Read<EggIncubation>(_genes)?.Incubating!=true||
+            (!_genes.IsIncubating||
              Mode==_settings.antState&&!string.IsNullOrEmpty(GroupId)&&OptionalComponent.Read<AntColonyMember>(this)?.Role is AntRole role&&role!=AntRole.None);
         // ★ 适配：蚁群领袖由王后分工确定，狼群仍沿用原有决斗与加入顺序。
         public PopulationBehavior Leader=>PopulationGroupIndex.Leader(this);
@@ -79,13 +82,15 @@ namespace DarwinPark.Entities.Ecology
                         (_populationGene==null||gene.EffectiveStrength>_populationGene.EffectiveStrength))
                         _populationGene=gene;
             if((previous==null)!=(_populationGene==null)||previous?.State?.StateId!=_populationGene?.State?.StateId)
-                PopulationGroupIndex.Invalidate();
+                PopulationGroupIndex.UpdateMember(this,Registered.Contains(this),_populationGene?.State?.StateId??"");
         }
         private void OnDestroy(){if(_genes!=null)_genes.OnEvaluationChanged-=OnGenesChanged;}
-        private void OnDisable(){UnregisterMember();PopulationGroupIndex.Invalidate();}
+        private void OnDisable(){UnregisterMember();}
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void Reset(){Members.Clear();Registered.Clear();_serial=0;}
-        private bool UnregisterMember(){if(!Registered.Remove(this))return false;Members.Remove(this);return true;}
+        private static void Reset(){Members.Clear();Registered.Clear();_serial=0;_registrationSerial=0;}
+        // ★ 适配：维持原注册顺序，只在注册、迁群、退出和权威资格变化时更新索引。
+        private void UnregisterMember(){if(!Registered.Remove(this))return;Members.Remove(this);PopulationGroupIndex.UpdateMember(this,false);IndexedGroup=null;}
+        internal void RefreshGroupIndex()=>PopulationGroupIndex.UpdateMember(this,Registered.Contains(this),Mode);
         private void Update(){Advance(ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.GameDeltaTime:Time.deltaTime);}
         public void Advance(float dt)
         {
@@ -93,19 +98,24 @@ namespace DarwinPark.Entities.Ecology
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.Population);
             // ★ 适配：副本保留读档的身份与分工，只由房主计算成员变化。
             if(WorldAuthority.IsReplica)return;
-            if(!Active){OptionalComponent.Read<AntColonyMember>(this)?.Suspend();if(UnregisterMember()||!string.IsNullOrEmpty(GroupId))PopulationGroupIndex.Invalidate();GroupId="";LeaderFlag=false;Command=PopulationCommand.None;return;}
+            if(!Active)
+            {
+                if(!string.IsNullOrEmpty(GroupId)){_entity.ApplyLineageName();_namedPopulation=null;}
+                ColonyMember?.Suspend();UnregisterMember();GroupId="";LeaderFlag=false;Command=PopulationCommand.None;return;
+            }
             if(dt<=0)return;
-            string previousGroup=_mode!=null&&_mode!=Mode?GroupId:null;
-            if(_mode!=null&&_mode!=Mode){OptionalComponent.Read<AntColonyMember>(this)?.Suspend();UnregisterMember();PopulationGroupIndex.Invalidate();GroupId="";LeaderFlag=false;Command=PopulationCommand.None;}
-            _mode=Mode;if(!Registered.Contains(this)||string.IsNullOrEmpty(GroupId))EnsureMembership();
+            string mode=Mode;
+            string previousGroup=_mode!=null&&_mode!=mode?GroupId:null;
+            if(previousGroup!=null){ColonyMember?.Suspend();UnregisterMember();GroupId="";LeaderFlag=false;Command=PopulationCommand.None;}
+            _mode=mode;if(!Registered.Contains(this)||string.IsNullOrEmpty(GroupId))EnsureMembership();
             // ★ 适配：种群状态改变后独立成群也记录真实来源；加入既有种群不会改写其谱系。
-            if(!string.IsNullOrEmpty(previousGroup)&&previousGroup!=GroupId&&LeaderFlag)PopulationArchive.RecordFounding(previousGroup,GroupId,Mode,_entity.DisplayName,"种群状态变化形成新种群");
-            if(OptionalComponent.Read<EggIncubation>(this)?.Incubating==true)return;
+            if(!string.IsNullOrEmpty(previousGroup)&&previousGroup!=GroupId&&LeaderFlag)PopulationArchive.RecordFounding(previousGroup,GroupId,Mode,"种群状态变化形成新种群");
+            if(_genes.IsIncubating)return;
             // ★ 适配：固定分工独立推进，旧全群采集与决斗不能覆盖蚁群角色。
             _duelRemaining=Mathf.Max(0,_duelRemaining-dt);_manualRemaining=Mathf.Max(0,_manualRemaining-dt);
             CommandRemaining=Mathf.Max(0,CommandRemaining-dt);
             if(CommandRemaining<=0||Command==PopulationCommand.Hunt&&(!EcologyQueries.Alive(Target)||SameGroup(Target))){Command=PopulationCommand.None;Target=null;}
-            if(Mode==_settings.antState)
+            if(mode==_settings.antState)
             {
                 var member=ColonyMember??(_ant=AntColonyMember.Ensure(this));
                 if(!member.AdvanceNeeds(dt))return;
@@ -136,13 +146,21 @@ namespace DarwinPark.Entities.Ecology
                     .OrderBy(m=>m.JoinOrder).FirstOrDefault();
                 GroupId=neighbor?.GroupId??Guid.NewGuid().ToString("N");JoinOrder=++_serial;LeaderFlag=neighbor==null;
                 // ★ 新增：新建种群记录真实成立时间；读档期间不把首次观察误写成出生。
-                if(neighbor==null&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading&&!WorldAuthority.IsReplica)PopulationArchive.Register(GroupId,Mode,_entity.DisplayName,true);
+                if(neighbor==null&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading&&!WorldAuthority.IsReplica)PopulationArchive.Register(GroupId,Mode,true);
             }
-            _serial=Math.Max(_serial,JoinOrder);if(Registered.Add(this)){Members.Add(this);PopulationGroupIndex.Invalidate();}
+            _serial=Math.Max(_serial,JoinOrder);if(Registered.Add(this)){RegistrationOrder=++_registrationSerial;Members.Add(this);RefreshGroupIndex();}
+            if(_namedPopulation!=GroupId&&!WorldAuthority.IsReplica)ApplyPopulationName(PopulationArchive.Find(GroupId));
+        }
+        // ★ 适配：出生、迁群和旧档首次建档只在种群身份改变时重写成员名。
+        internal void ApplyPopulationName(PopulationRecord record)
+        {
+            if(record==null||_namedPopulation==record.id||WorldAuthority.IsReplica)return;
+            _entity.ApplyLineageName(record.givenName);
+            _namedPopulation=record.id;
         }
         // ★ 适配：出生继承和新王后建群通过此接口写入持久标识，不重新按距离随机入群。
         public void JoinColony(string group,bool queen)
-        {PopulationGroupIndex.Invalidate();GroupId=group;JoinOrder=++_serial;LeaderFlag=queen;Command=PopulationCommand.None;Target=null;CommandRemaining=0;EnsureMembership();}
+        {GroupId=group;JoinOrder=++_serial;LeaderFlag=queen;Command=PopulationCommand.None;Target=null;CommandRemaining=0;if(Registered.Contains(this))RefreshGroupIndex();EnsureMembership();}
         public bool SameGroup(DarwinEntity other)=>Active&&other!=null&&DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(other) is PopulationBehavior pop&&pop.Active&&pop.Mode==Mode&&!string.IsNullOrEmpty(GroupId)&&pop.GroupId==GroupId;
         private float Score(){_entity.GetComponent<EntityStats>().TryGet("health",out var health);return _genes.GetAttribute("attack")+health*_settings.duelHealthWeight;}
         public bool ChallengeLeadership(out string message)
@@ -155,7 +173,7 @@ namespace DarwinPark.Entities.Ecology
             if(EcologyQueries.Distance(transform.position,leader.transform.position)>_settings.joinRadius){message="请先靠近领袖";return false;}
             _duelRemaining=leader._duelRemaining=_settings.duelCooldown;
             bool won=Score()>leader.Score()*_settings.duelAdvantage;
-            if(won){foreach(var member in GroupMembers)member.LeaderFlag=false;LeaderFlag=true;PopulationGroupIndex.Invalidate();}
+            if(won){foreach(var member in GroupMembers)member.LeaderFlag=false;LeaderFlag=true;RefreshGroupIndex();}
             message=won?"决斗获胜，成为领袖":"决斗失败，原领袖留任";return won;
         }
         public bool Issue(PopulationCommand command,DarwinEntity target,Vector3 point,bool manual,out string message)
@@ -228,7 +246,9 @@ namespace DarwinPark.Entities.Ecology
         }
         public void Restore(EcologySaveState state)
         {
-            UnregisterMember();PopulationGroupIndex.Invalidate();GroupId=state.groupId??"";JoinOrder=state.joinOrder;LeaderFlag=state.leader;_mode=state.mode;
+            // ★ 修复（防Bug回归）：同一组的复用实体也要按已恢复档案重新拼接正确名称。
+            _namedPopulation=null;
+            UnregisterMember();GroupId=state.groupId??"";JoinOrder=state.joinOrder;LeaderFlag=state.leader;_mode=state.mode;
             Command=state.command;CommandRemaining=state.commandRemaining;CommandPointLocal=state.commandPoint;_manualRemaining=state.manualRemaining;_duelRemaining=state.duelRemaining;
             EnsureMembership();
         }

@@ -9,20 +9,16 @@ using UnityEngine;
 
 namespace DarwinPark.Entities.Ecology
 {
-    [Serializable] public sealed class EcologyDefaultGene {public string id,stateId;public float value;public int tier;}
+    [Serializable] public sealed class EcologyDefaultGene {public string id;public float value;public int tier;}
     [Serializable] public sealed class EcologyDefaultTemplate
     {
         public string id,name;public EcologyDefaultGene[] genes;
         public RandomSpawnRecipe Recipe()
         {
             var genome = new Genome();
+            // ★ 适配：模板只设置基因值，状态使用统一数值求值。
             foreach (var gene in genes)
-            {
-                var instance = GeneInstance.Create(gene.id, gene.value, gene.tier);
-                // ★ 适配：模板独立指定演化方向，游泳能力仍由强度表达。
-                if (!string.IsNullOrEmpty(gene.stateId)) instance.StateId = gene.stateId;
-                genome.Add(instance);
-            }
+                genome.Add(GeneInstance.Create(gene.id, gene.value, gene.tier));
             return new RandomSpawnRecipe{method=RandomSpawnMethod.Template,name=name,template=genome};
         }
     }

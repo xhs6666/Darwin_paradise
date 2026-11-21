@@ -26,6 +26,7 @@ namespace DarwinPark.EditorTools
         private static string Folder=>Path.GetFullPath("Artifacts/TaskCoordinateReview");
         static TaskCoordinateOptimizationRegression(){EditorApplication.update+=()=>{if(!_started&&Application.isPlaying&&SessionState.GetBool(Key,false)&&LanSession.Instance!=null){_started=true;LanSession.Instance.StartCoroutine(Guard());}};}
         public static void RunBatch(){Application.runInBackground=true;SessionState.SetBool(Key,true);EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");EditorApplication.EnterPlaymode();}
+        public static void RunReuseBatch(){SessionState.SetBool(Key+".Reuse",true);RunBatch();}
         private static void Check(bool value,string text){if(!value)throw new InvalidOperationException(text);Passed.Add(text);File.WriteAllLines(Path.Combine(Folder,"progress.txt"),Passed);}
         private static IEnumerator Guard()
         {
@@ -62,6 +63,14 @@ namespace DarwinPark.EditorTools
             _optimization=File.ReadAllText(SimulationOptimization.FilePath);
             Check(SimulationOptimization.Parse(_optimization).workerQueueLimit==12,"外部带注释优化配置实际生成并可解析");
             var here=EcologyQueries.Surface(planet.transform.position+Vector3.up*400);string group=Guid.NewGuid().ToString("N");
+            if(SessionState.GetBool(Key+".Reuse",false))
+            {
+                SessionState.SetBool(Key+".Reuse",false);
+                VerifyEnvironmentAndCoordinates(planet,here);
+                Clear();
+                VerifyFormation(here);
+                yield break;
+            }
             yield return CadenceAndSave(session,here);
             Clear();
             var queen=Spawn(here,("gene_population",20),("gene_locomotion",50));queen.GetComponent<AntColonyMember>().Assign(AntRole.Queen,group);Food(queen,10);
@@ -109,6 +118,54 @@ namespace DarwinPark.EditorTools
             var body=observation.GetComponent<Rigidbody>();var probe=new GravityProbeCache();Vector3 dir=(planet.transform.position-body.position).normalized;probe.Probe(planet.transform,body,dir,out _);long rays=probe.Raycasts;probe.Probe(planet.transform,body,dir,out _);Check(probe.Raycasts==rays,"静止同地形接地探测在有效期内复用");body.position+=Vector3.right;probe.Probe(planet.transform,body,dir,out _);Check(probe.Raycasts==rays+1,"位置改变立即恢复接地射线");
             Clear();Check(ResourceCoordinates.Count==0,"清场释放全局资源坐标与旧世界引用");
             File.WriteAllText(SimulationOptimization.FilePath,_optimization.Replace("\"decisionSeconds\": 0.25","\"decisionSeconds\": 0.3"));File.SetLastWriteTimeUtc(SimulationOptimization.FilePath,DateTime.UtcNow.AddSeconds(2));yield return new WaitForSecondsRealtime(2.2f);SimulationOptimization.Poll();Check(Mathf.Abs(SimulationOptimization.Current.decisionSeconds-.3f)<.0001f,"外部优化配置通过单一全局入口自动热加载");
+        }
+
+        private static void VerifyEnvironmentAndCoordinates(PlanetTerrainMeshBuilder planet,Vector3 position)
+        {
+            var entity=Spawn(position,("gene_environment",20));
+            var hazard=entity.GetComponent<DarwinPark.Entities.Vitals.EntityEnvironmentHazard>();
+            hazard.AdvanceShared(.0001f);
+            var factor=hazard.GetType().GetMethod("GetAdaptationStateFactor",BindingFlags.Instance|BindingFlags.NonPublic);
+            float Read(bool cold)=>(float)factor.Invoke(hazard,new object[]{cold});
+            Check(Read(true)==1&&Read(false)<1,"同一份表达分别判断耐寒与耐热");
+            var gene=entity.Genes.Genome.Genes.Single(g=>g.DefinitionId=="gene_environment");
+            gene.Value=80;entity.Genes.Recalculate();
+            Check(Read(false)==1&&Read(true)<1,"数值重算立即刷新适应方向");
+            entity.Genes.EnvironmentGeneSuppression=100;entity.Genes.Recalculate();
+            Check(Read(false)==1,"环境抑制不改变原有适应方向判定");
+            gene.Enabled=false;entity.Genes.Recalculate();
+            Check(Read(true)==0&&Read(false)==0,"禁用基因立即清除适应方向");
+            var original=planet.transform.rotation;
+            Check(EntityCoordinateGrid.TryGet(entity,out var before),"共享坐标取得初始姿态");
+            try
+            {
+                planet.transform.Rotate(Vector3.forward,10);
+                Check(EntityCoordinateGrid.TryGet(entity,out var after)&&
+                    Vector3.Distance(after.localPosition,before.localPosition)>1&&
+                    Vector3.Distance(after.localPosition,planet.transform.InverseTransformPoint(entity.transform.position))<.001f,
+                    "同帧星球旋转立即更新共享逆矩阵和实体局部坐标");
+            }
+            finally{planet.transform.rotation=original;}
+        }
+
+        private static void VerifyFormation(Vector3 position)
+        {
+            string first=Guid.NewGuid().ToString("N"),second=Guid.NewGuid().ToString("N");
+            var entity=Spawn(position,("gene_population",20),("gene_locomotion",50));
+            var other=Spawn(position,("gene_population",20),("gene_locomotion",50));
+            var member=entity.GetComponent<AntColonyMember>();
+            member.Assign(AntRole.Worker,first);
+            var peer=other.GetComponent<AntColonyMember>();
+            peer.Assign(AntRole.Worker,second);
+            var slot=typeof(ColonyFormation).GetMethod("Slot",BindingFlags.Static|BindingFlags.NonPublic);
+            int Index(AntColonyMember ant)=>(int)slot.Invoke(null,new object[]{ant});
+            Check(Index(member)==0&&Index(peer)==0,"不同种群分别缓存站位序列");
+            Check(ColonyFormation.Avoid(entity.Genes,Vector3.zero,2)==Vector3.zero,"重叠异群成员不进入同群避让");
+            peer.Assign(AntRole.Worker,first);
+            Check(Index(member)==0&&Index(peer)==1,"转群立即重排受影响种群的站位");
+            Check(ColonyFormation.Avoid(entity.Genes,Vector3.zero,2).sqrMagnitude>0,"转入同群立即恢复重叠避让");
+            other.gameObject.SetActive(false);
+            Check(ColonyFormation.Avoid(entity.Genes,Vector3.zero,2)==Vector3.zero,"停用成员立即退出避让");
         }
 
         private static IEnumerator CadenceAndSave(WorldSessionManager session,Vector3 here)

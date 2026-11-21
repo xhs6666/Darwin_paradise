@@ -33,7 +33,16 @@ namespace DarwinPark.UI
             // ★ 适配：旧存档的维持规则不再隐式启动补员，手动生成仍走原授权入口。
             if(automatic!=null)return false;
             if(IsBusy||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||(!WorldAuthority.CanEdit||GameInputGate.Blocked&&!WorldAuthority.RemoteCommand))return false;
-            try{if(source==null)return false;source.Validate(GeneDatabase.All.Select(d=>d.Id).ToArray());}catch(Exception ex){Status=ex.Message;return false;}
+            int requested=Mathf.Clamp(count,1,maxCount);
+            EcologySpawnPlan ecology=null;
+            try
+            {
+                if(source==null)return false;
+                var catalog=GeneDatabase.All.Select(d=>d.Id).ToHashSet();source.Validate(catalog);
+                if(source.method==RandomSpawnMethod.Ecology&&LanSession.Instance?.IsClient!=true)
+                    ecology=new EcologySpawnPlan(source.ecology,requested,landOnly,catalog,source.combination);
+            }
+            catch(Exception ex){Status=ex.Message;return false;}
             if(!WorldAuthority.IsReplica&&!EntityPopulationLimit.CanSpawn){Status="已达到存档实体上限";return false;}
             // ★ 适配：作弊成员也由房主生成，客户端不创建无权威来源的实体。
             if(LanSession.Instance?.IsClient==true){Requested=Mathf.Clamp(count,1,maxCount);Spawned=0;IsBusy=true;Status="已请求管理员生成…";LanSession.Instance.SendCommand(new LanCommand{kind="randomRecipe",recipe=source,count=Requested,landOnly=landOnly});return true;}
@@ -41,13 +50,13 @@ namespace DarwinPark.UI
             if(planet==null||planet.Data==null||surface==null){Status="地表尚未就绪";return false;}
             // ★ 适配：只有用户显式投放才切换操控/放置模式；比例规则不经过生成服务。
             GameplayPresentation.SuspendInteraction?.Invoke();
-            Requested=Mathf.Clamp(count,1,maxCount);Spawned=0;PlacementAttempts=GlobalFallbacks=YieldedSlices=0;IsBusy=true;Status="随机生成中…";
+            Requested=requested;Spawned=0;PlacementAttempts=GlobalFallbacks=YieldedSlices=0;IsBusy=true;Status="随机生成中…";
             _automaticRule=automatic?.id;
             // ★ 新增：成批任务只输出开始与结束，避免数量越多日志越慢。
             Debug.Log("[生成] 全星球随机生成，数量="+Requested+"，仅陆地="+landOnly);
-            var snapshot=JsonUtility.FromJson<RandomSpawnRecipe>(JsonUtility.ToJson(source));_job=StartCoroutine(Generate(planet,surface,snapshot,landOnly));return true;
+            var snapshot=JsonUtility.FromJson<RandomSpawnRecipe>(JsonUtility.ToJson(source));_job=StartCoroutine(Generate(planet,surface,snapshot,landOnly,ecology));return true;
         }
-        private IEnumerator Generate(PlanetTerrainMeshBuilder planet,MeshCollider surface,RandomSpawnRecipe source,bool landOnly)
+        private IEnumerator Generate(PlanetTerrainMeshBuilder planet,MeshCollider surface,RandomSpawnRecipe source,bool landOnly,EcologySpawnPlan ecology)
         {
             int attempted=0,budget=Requested*Mathf.Max(1,attemptsPerEntity),slice=0;
             double sliceStart=Time.realtimeSinceStartupAsDouble;
@@ -66,10 +75,25 @@ namespace DarwinPark.UI
                 if(slice==0)sliceStart=Time.realtimeSinceStartupAsDouble;
                 attempted++;slice++;PlacementAttempts++;
                 var direction=Random.onUnitSphere;float outside=surface.bounds.extents.magnitude+spawnHeight;
-                if(surface.Raycast(new Ray(planet.transform.position+direction*outside,-direction),out var hit,outside*2)&&
-                    // ★ 适配：仅陆地投放也排除新水系的河湖水位。
-                    (!landOnly||(hit.point-planet.transform.position).magnitude>planet.LocalWaterRadius(hit.point)+landClearance)&&
-                    Spawn(source.CreateGenome(),hit.point+direction*spawnHeight)){Spawned++;}
+                if(surface.Raycast(new Ray(planet.transform.position+direction*outside,-direction),out var hit,outside*2))
+                {
+                    float clearance=(hit.point-planet.transform.position).magnitude-planet.LocalWaterRadius(hit.point);
+                    bool submerged=clearance<0;
+                    bool dry=clearance>landClearance&&DryLanding(planet,hit.point,direction);
+                    if(dry||!landOnly&&submerged)
+                    {
+                        Vector3 point=hit.point+direction*(submerged?Mathf.Min(spawnHeight,-clearance*.5f):spawnHeight);
+                        // ★ 修复（防Bug回归）：全地表模式也检查真实水下呼吸，避免陆生模板在海底出生。
+                        if(ecology==null)
+                        {
+                            var genome=source.CreateGenome();
+                            if((!submerged||EcologySpawnPlan.CanBreatheWater(genome))&&Spawn(genome,point))Spawned++;
+                        }
+                        // ★ 修复（防Bug回归）：生态卡片的模板名只用于选择来源，实体本名从名库生成。
+                        else if(ecology.TryCreate(Spawned,submerged,out var genome,out _,out var sourceId)&&
+                            Spawn(genome,point,sourceId))Spawned++;
+                    }
+                }
                 Status="已生成 "+Spawned+" / "+Requested;
                 }
                 // ★ 修复（防Bug回归）：失败尝试也消耗CPU；达到真实时间预算就让帧，不改变最终请求数、世界时间或繁殖上限。
@@ -77,15 +101,31 @@ namespace DarwinPark.UI
             }
             Finish(Spawned==Requested?"已随机生成 "+Spawned+" 个实体":"合适地表不足，已生成 "+Spawned+" / "+Requested);
         }
-        private bool Spawn(Genome genome,Vector3 point)
+        private bool DryLanding(PlanetTerrainMeshBuilder planet,Vector3 point,Vector3 radial)
+        {
+            // ★ 修复（防Bug回归）：单点干地可能紧贴水边或横跨河道，按真实地表检查投放范围。
+            var axis=Vector3.Cross(radial,Mathf.Abs(radial.y)<.9f?Vector3.up:Vector3.right).normalized;
+            var side=Vector3.Cross(radial,axis);
+            float radius=Mathf.Max(landClearance,spawnHeight);
+            return Dry(PlanetCoordinate.At(planet,point))&&Dry(PlanetCoordinate.At(planet,point+axis*radius))&&
+                Dry(PlanetCoordinate.At(planet,point-axis*radius))&&Dry(PlanetCoordinate.At(planet,point+side*radius))&&
+                Dry(PlanetCoordinate.At(planet,point-side*radius));
+
+            bool Dry(PlanetCoordinate coordinate)=>coordinate.GroundRadius-coordinate.WaterRadius>landClearance;
+        }
+
+        private bool Spawn(Genome genome,Vector3 point,string sourceId=null)
         {
             // ★ 适配：已由管理员授权的世界规则由房主推进，不借客户端生成接口执行第二份模拟。
             if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||DarwinEntity.Spawner==null||!EntityPopulationLimit.CanSpawn)return false;
             // ★ 适配：所有同步投放共用事件捕获，异常时仍退订，不再重复维护注册回调。
             var created=EntitySpawnCapture.Create(genome,point);
             if(created==null)return false;
-            // ★ 修复（防Bug回归）：这些是按明确来源投放的初始实体，出生当帧不再重抽一次变异破坏“完全模板/必有必无”；后续统一定时轮次仍可变异。
-            created.GetComponent<EntityLifeCycle>().RestoreProgress(0);created.Genes.RestoreStageState(AgeState.Infant,1,1);created.Genes.Recalculate();return true;
+            created.Genes.EcologySourceId=sourceId;
+            // ★ 适配：手动随机投放从成年阈值开始，并标记两个已跨过的阶段，避免投放当帧改变指定基因。
+            created.GetComponent<EntityLifeCycle>().RestoreProgress(LifeCycleSettings.Load().adultProgress);
+            created.Genes.RestoreStageState(AgeState.Adult,(1<<(int)AgeState.Infant)|(1<<(int)AgeState.Adult),2);
+            created.Genes.Recalculate();return true;
         }
         // ★ 修复（防Bug回归）：比例规则不再调用随机生成；仅保留显式手动生成入口。
         private void Finish(string status){Status=status;IsBusy=false;_job=null;_automaticRule=null;Debug.Log("[生成] "+status);}

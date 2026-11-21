@@ -12,6 +12,9 @@ namespace DarwinPark.Entities.Ecology
     // ★ 新增：生产只有一个入口，溢出统一入库；移动开销按实际切向速度与模拟倍率换算。
     public static class EcologyEnergyBudget
     {
+        public static bool IsStarving(EntityStats stats)=>stats!=null&&
+            stats.TryGet(EcologyBalanceSettings.Current.nutrientAttribute,out float food)&&food<=0;
+
         // ★ 修复（防Bug回归）：繁殖预算不足时提前储粮；储备充足后只在饥饿时觅食，避免吃光植物却堆满无用仓储。
         public static bool WantsFood(EntityGeneController genes,EntityStats stats,float hungerThreshold)
         {

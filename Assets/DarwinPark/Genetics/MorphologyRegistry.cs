@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 namespace DarwinPark.Genetics
 {
@@ -29,7 +30,17 @@ namespace DarwinPark.Genetics
             foreach(string id in settings.bodies)
             {
                 if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("形体ID无效");var body=Read<BodyDefinition>("Morphology/Bodies/"+id);if(body.id!=id||body.version!=2||body.slots==null||body.slots.Count>settings.maximumParts)throw new InvalidDataException("实体形体无效："+id);
-                body.SlotsById=new Dictionary<string,BodySlot>();foreach(var slot in body.slots){if(string.IsNullOrEmpty(slot.id)||body.SlotsById.ContainsKey(slot.id)||!parts.ContainsKey(slot.partId)||!Finite(slot.position)||!Finite(slot.rotation)||!Finite(slot.scale)||!float.IsFinite(slot.surfaceOffset)||slot.attachment=="surface"&&slot.position.sqrMagnitude<1e-8f||slot.id!="body"&&string.IsNullOrEmpty(slot.parent)||slot.scale.x<=0||slot.scale.y<=0||slot.scale.z<=0||slot.id==slot.parent||!string.IsNullOrEmpty(slot.parent)&&!body.SlotsById.ContainsKey(slot.parent)||slot.attachment!="socket"&&slot.attachment!="surface")throw new InvalidDataException("部位必须有序、有限且无父子环："+slot.id);body.SlotsById.Add(slot.id,slot);}if(!body.SlotsById.ContainsKey("body"))throw new InvalidDataException("缺少body根部位");bodies.Add(id,body);
+                body.SlotsById=new Dictionary<string,BodySlot>();foreach(var slot in body.slots){if(string.IsNullOrEmpty(slot.id)||body.SlotsById.ContainsKey(slot.id)||!parts.ContainsKey(slot.partId)||!Finite(slot.position)||!Finite(slot.rotation)||!Finite(slot.scale)||!float.IsFinite(slot.surfaceOffset)||slot.attachment=="surface"&&slot.position.sqrMagnitude<1e-8f||slot.id!="body"&&string.IsNullOrEmpty(slot.parent)||slot.scale.x<=0||slot.scale.y<=0||slot.scale.z<=0||slot.id==slot.parent||!string.IsNullOrEmpty(slot.parent)&&!body.SlotsById.ContainsKey(slot.parent)||slot.attachment!="socket"&&slot.attachment!="surface")throw new InvalidDataException("部位必须有序、有限且无父子环："+slot.id);ValidateActivation(slot.activation);body.SlotsById.Add(slot.id,slot);}if(!body.SlotsById.ContainsKey("body"))throw new InvalidDataException("缺少body根部位");
+                body.ConditionalSlots=body.slots.Where(slot=>HasActivation(slot.activation)).ToArray();
+                if(parts[body.SlotsById["body"].partId].hidden||HasActivation(body.SlotsById["body"].activation))
+                    throw new InvalidDataException("根部件必须始终可见："+id);
+                foreach(var rule in body.stateModifiers??Enumerable.Empty<PartModifier>())
+                {
+                    if(rule==null||string.IsNullOrEmpty(rule.slotId)||!body.SlotsById.ContainsKey(rule.slotId)||!HasActivation(rule.activation))
+                        throw new InvalidDataException("形体状态修饰缺少槽位或条件："+id);
+                    ValidateModifier(rule);
+                }
+                bodies.Add(id,body);
             }
             if(!parts.ContainsKey(settings.simplifiedPartId))throw new InvalidDataException("简化部件未注册");settings.EfficiencyAttributes=new string[efficiencies.Count];efficiencies.CopyTo(settings.EfficiencyAttributes);_settings=settings;_parts=parts;_bodies=bodies;
         }
@@ -44,13 +55,86 @@ namespace DarwinPark.Genetics
         public static void UseSnapshot(string raw)
         {
             var next=JsonUtility.FromJson<MorphologySnapshot>(raw);if(next?.version!=2||next.settings==null||next.parts==null||next.bodies==null)throw new InvalidDataException("形体快照版本或列表无效");
+            UpgradeSexSlots(next);
             var source=_snapshot;var parts=_parts;var bodies=_bodies;var settings=_settings;try{_snapshot=next;_parts=null;_bodies=null;_settings=null;Ensure();}catch{_snapshot=source;_parts=parts;_bodies=bodies;_settings=settings;throw;}
+        }
+        // ★ 适配：只扩展旧档的基础身体，不覆盖现有槽位或自定义体型。
+        private static void UpgradeSexSlots(MorphologySnapshot snapshot)
+        {
+            if(snapshot.settings.sexTraitVersion>0)return;
+            var body=snapshot.bodies.Find(item=>item?.id=="organism_basic");
+            if(body?.slots!=null&&snapshot.settings.parts!=null&&body.slots.Count<snapshot.settings.maximumParts)
+            {
+                var source=JsonUtility.FromJson<BodyDefinition>(Resources.Load<TextAsset>("Morphology/Bodies/organism_basic").text);
+                if(!body.slots.Any(slot=>slot?.id=="uterus")&&!snapshot.parts.Any(part=>part?.id=="uterus_internal")&&!snapshot.settings.parts.Contains("uterus_internal"))
+                {
+                    snapshot.parts.Add(JsonUtility.FromJson<PartDefinition>(Resources.Load<TextAsset>("Morphology/Parts/uterus_internal").text));
+                    snapshot.settings.parts.Add("uterus_internal");
+                    body.slots.Add(source.slots.Find(slot=>slot.id=="uterus"));
+                    body.stateModifiers??=new();
+                    body.stateModifiers.AddRange(source.stateModifiers);
+                }
+            }
+            snapshot.settings.sexTraitVersion=1;
+        }
+
+        internal static bool HasActivation(PartActivation activation)=>!string.IsNullOrEmpty(activation?.trait);
+
+        internal static bool IsActive(PartActivation activation,GenomeEvaluation evaluation)
+        {
+            if(!HasActivation(activation))return false;
+            if(activation.trait=="sex"&&evaluation.Sex!=(activation.value=="male"?ReproductiveSex.Male:ReproductiveSex.Female))
+                return false;
+            bool required=string.IsNullOrEmpty(activation.requireGene);
+            foreach(var gene in evaluation.Genes)
+            {
+                if(!gene.IsActive)continue;
+                if(gene.Definition.Id==activation.forbidGene)return false;
+                if(gene.Definition.Id==activation.requireGene&&(activation.trait!="geneState"||gene.State?.StateId==activation.value))
+                    required=true;
+            }
+            return required;
+        }
+
+        public static bool HasCapability(Genome genome,GenomeEvaluation evaluation,string capability)
+        {
+            var body=Body(genome.BodyPlanId);
+            foreach(var slot in body.ConditionalSlots)
+            {
+                if(Part(slot.partId).capability!=capability||!IsActive(slot.activation,evaluation))continue;
+                var current=slot;
+                while(!string.IsNullOrEmpty(current.parent))
+                {
+                    current=body.SlotsById[current.parent];
+                    if(HasActivation(current.activation)&&!IsActive(current.activation,evaluation))break;
+                }
+                if(string.IsNullOrEmpty(current.parent))return true;
+            }
+            return false;
+        }
+
+        private static void ValidateActivation(PartActivation condition)
+        {
+            if(!HasActivation(condition))return;
+            bool valid=condition.trait=="sex"&&(condition.value=="male"||condition.value=="female")||
+                condition.trait=="geneState"&&!string.IsNullOrWhiteSpace(condition.requireGene)&&!string.IsNullOrWhiteSpace(condition.value);
+            if(!valid)
+                throw new InvalidDataException("形体激活状态未注册："+condition.trait+"/"+condition.value);
+        }
+
+        private static void ValidateModifier(PartModifier modifier)
+        {
+            ValidateActivation(modifier.activation);
+            if(modifier.parameter!="scaleX"&&modifier.parameter!="scaleY"&&modifier.parameter!="scaleZ"&&modifier.parameter!="colorBrightness"||
+                !float.IsFinite(modifier.minimum)||!float.IsFinite(modifier.maximum)||modifier.minimum<=0||modifier.maximum<modifier.minimum||
+                !float.IsFinite(modifier.rangeMin)||!float.IsFinite(modifier.rangeMax)||modifier.rangeMax<=modifier.rangeMin)
+                throw new InvalidDataException("形体参数曲线无效："+modifier.slotId);
         }
         public static void ValidateSnapshot(string raw)
         {var source=_snapshot;var parts=_parts;var bodies=_bodies;var settings=_settings;try{UseSnapshot(raw);}finally{_snapshot=source;_parts=parts;_bodies=bodies;_settings=settings;}}
         public static void ValidateGenome(Genome genome,BodyDefinition definition=null)
         {
-            if(genome?.Genes==null||genome.BodyOverrides==null)throw new InvalidDataException("实体形体数据缺失");var body=definition??Body(genome.BodyPlanId);var seen=new HashSet<string>();foreach(var change in genome.BodyOverrides)if(change==null||!seen.Add(change.slotId)||!body.slots.Exists(s=>s.id==change.slotId)||!Finite(change.scale)||!Finite(change.position)||!Finite(change.rotation)||change.position.sqrMagnitude>64||Mathf.Abs(change.rotation.x)>360||Mathf.Abs(change.rotation.y)>360||Mathf.Abs(change.rotation.z)>360||change.scale.x<=0||change.scale.y<=0||change.scale.z<=0||change.scale.x>16||change.scale.y>16||change.scale.z>16)throw new InvalidDataException("实体部位参数无效");
+            if(genome?.Genes==null||genome.BodyOverrides==null||(uint)genome.Sex>2)throw new InvalidDataException("实体形体或性别数据无效");var body=definition??Body(genome.BodyPlanId);var seen=new HashSet<string>();foreach(var change in genome.BodyOverrides)if(change==null||!seen.Add(change.slotId)||!body.slots.Exists(s=>s.id==change.slotId)||!Finite(change.scale)||!Finite(change.position)||!Finite(change.rotation)||change.position.sqrMagnitude>64||Mathf.Abs(change.rotation.x)>360||Mathf.Abs(change.rotation.y)>360||Mathf.Abs(change.rotation.z)>360||change.scale.x<=0||change.scale.y<=0||change.scale.z<=0||change.scale.x>16||change.scale.y>16||change.scale.z>16)throw new InvalidDataException("实体部位参数无效");
         }
         public static void Clear(){_snapshot=null;_parts=null;_bodies=null;_settings=null;}
         public static void ValidateGene(GeneDefinitionJson gene)
@@ -60,8 +144,8 @@ namespace DarwinPark.Genetics
             if(gene.partBindings==null||gene.partModifiers==null||gene.requiresGenes==null)throw new InvalidDataException("部位规则不能为空："+gene.id);
             if(System.Enum.TryParse<GeneCategory>(gene.category,true,out var category)&&category==GeneCategory.Reproduction&&gene.partBindings.Count!=0)throw new InvalidDataException("生殖类基因不生成器官："+gene.id);
             foreach(var binding in gene.partBindings){Part(binding.partId);if(string.IsNullOrEmpty(binding.slotId))throw new InvalidDataException("部位缺少槽位");}
-            foreach(var modifier in gene.partModifiers)if(modifier.parameter!="scaleX"&&modifier.parameter!="scaleY"&&modifier.parameter!="scaleZ"||!float.IsFinite(modifier.minimum)||!float.IsFinite(modifier.maximum)||modifier.minimum<=0||modifier.maximum<modifier.minimum||!float.IsFinite(modifier.rangeMin)||!float.IsFinite(modifier.rangeMax)||modifier.rangeMax<=modifier.rangeMin)throw new InvalidDataException("形体参数曲线无效："+gene.id);
-            if(gene.explicitState&&(string.IsNullOrEmpty(gene.defaultStateId)||!gene.states.Exists(s=>s.stateId==gene.defaultStateId)))throw new InvalidDataException("离散基因缺少默认状态："+gene.id);
+            foreach(var modifier in gene.partModifiers)ValidateModifier(modifier);
+            SexTraits.ValidateDefinition(gene);
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset()=>Clear();
     }
