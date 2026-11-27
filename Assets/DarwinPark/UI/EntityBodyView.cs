@@ -34,7 +34,7 @@ namespace DarwinPark.UI
         private sealed class MeshEntry {public Mesh mesh;public int users;public List<ExpressedPart> parts;public object catalog;}
         private static readonly Dictionary<int,List<MeshEntry>> Meshes=new();private MeshEntry _entry;
         public static long MeshBuilds {get;private set;}public static long MeshReuses {get;private set;}
-        private static readonly Dictionary<string,Mesh> Models=new();private static readonly HashSet<Mesh> OwnedModels=new();private static Material _material;
+        private static readonly Dictionary<string,Mesh> Models=new();private static readonly HashSet<Mesh> OwnedModels=new();private static readonly HashSet<string> MissingModels=new();private static Material _material;
         public int PartCount {get;private set;}public IReadOnlyList<ExpressedPart> Parts {get;private set;}
         public static void Attach(DarwinEntity entity){if(entity.GetComponent<EntityBodyView>()==null)entity.gameObject.AddComponent<EntityBodyView>();}
         private void Awake()
@@ -73,17 +73,76 @@ namespace DarwinPark.UI
         }
         private static Mesh Model(PartDefinition part)
         {
-            string key=string.IsNullOrEmpty(part.modelResource)?part.primitive:part.modelResource;if(Models.TryGetValue(key,out var mesh)&&mesh!=null)return mesh;
-            if(!string.IsNullOrEmpty(part.modelResource)){mesh=Resources.Load<Mesh>(part.modelResource);if(mesh==null)throw new InvalidOperationException("部件模型资源不存在："+part.modelResource);}
-            else
+            if(!string.IsNullOrEmpty(part.modelResource))
             {
-                // 共享低模椭球，形状通过装配矩阵变换；不为每个实体生成新的基础模型。
-                const int sides=8,rings=6;var vertices=new List<Vector3>();var triangles=new List<int>();
-                for(int y=0;y<=rings;y++){float latitude=Mathf.PI*y/rings;for(int x=0;x<=sides;x++){float angle=2*Mathf.PI*x/sides;var p=new Vector3(Mathf.Sin(latitude)*Mathf.Cos(angle),Mathf.Cos(latitude),Mathf.Sin(latitude)*Mathf.Sin(angle))*.5f;if(part.primitive=="capsule")p.y+=Mathf.Sign(p.y)*.2f;else if(part.primitive=="cube")p=p.normalized*.5f/Mathf.Max(Mathf.Abs(p.normalized.x),Mathf.Abs(p.normalized.y),Mathf.Abs(p.normalized.z));vertices.Add(p);}}
-                for(int y=0;y<rings;y++)for(int x=0;x<sides;x++){int a=y*(sides+1)+x,b=a+sides+1;triangles.AddRange(new[]{a,a+1,b,a+1,b+1,b});}
-                mesh=new Mesh{name="BodyPart-"+key};mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();mesh.RecalculateBounds();OwnedModels.Add(mesh);
+                string modelKey="model:"+part.modelResource;
+                if(Models.TryGetValue(modelKey,out var existing)&&existing!=null)return existing;
+                if(!MissingModels.Contains(part.modelResource))
+                {
+                    var model=Resources.Load<Mesh>(part.modelResource);
+                    if(CanCombineModel(model)){Models[modelKey]=model;return model;}
+                    // ★ 修复（防Bug回归）：一个模型资源异常时按基础形状装配，保留其余部件。
+                    MissingModels.Add(part.modelResource);
+                    Debug.LogWarning("[实体部件] 模型无法合并，使用基础形状："+part.modelResource);
+                }
             }
-            Models.Add(key,mesh);return mesh;
+
+            string primitive=part.primitive=="cube"||part.primitive=="capsule"?part.primitive:"sphere";
+            string key="primitive:"+primitive;
+            if(Models.TryGetValue(key,out var mesh)&&mesh!=null)return mesh;
+            // 共享低模椭球，形状通过装配矩阵变换；不为每个实体生成新的基础模型。
+            const int sides=8,rings=6;
+            var vertices=new List<Vector3>();
+            var triangles=new List<int>();
+            for(int y=0;y<=rings;y++)
+            {
+                float latitude=Mathf.PI*y/rings;
+                for(int x=0;x<=sides;x++)
+                {
+                    float angle=2*Mathf.PI*x/sides;
+                    var point=new Vector3(Mathf.Sin(latitude)*Mathf.Cos(angle),Mathf.Cos(latitude),Mathf.Sin(latitude)*Mathf.Sin(angle))*.5f;
+                    if(primitive=="capsule")point.y+=Mathf.Sign(point.y)*.2f;
+                    else if(primitive=="cube")point*=.5f/Mathf.Max(Mathf.Abs(point.x),Mathf.Abs(point.y),Mathf.Abs(point.z));
+                    vertices.Add(point);
+                }
+            }
+            for(int y=0;y<rings;y++)for(int x=0;x<sides;x++)
+            {
+                int a=y*(sides+1)+x,b=a+sides+1;
+                triangles.AddRange(new[]{a,a+1,b,a+1,b+1,b});
+            }
+            mesh=new Mesh{name="BodyPart-"+key};
+            mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);
+            mesh.RecalculateNormals();mesh.RecalculateBounds();
+            OwnedModels.Add(mesh);Models[key]=mesh;
+            return mesh;
+        }
+
+        private static bool CanCombineModel(Mesh mesh)
+        {
+            if(mesh==null||!mesh.isReadable||mesh.vertexCount==0||mesh.subMeshCount==0)return false;
+            bool hasTriangle=false;
+            for(int i=0;i<mesh.subMeshCount;i++)
+            {
+                if(mesh.GetTopology(i)!=MeshTopology.Triangles)return false;
+                hasTriangle|=mesh.GetIndexCount(i)>=3;
+            }
+            return hasTriangle;
+        }
+
+        // ★ 修复（防Bug回归）：没有法线的导入网格仍可完整显示，法线只为该资源生成一次。
+        private static Vector3[] ReadNormals(Mesh mesh,Vector3[] vertices,int[] triangles)
+        {
+            var normals=mesh.normals;
+            if(normals.Length==vertices.Length)return normals;
+            normals=new Vector3[vertices.Length];
+            for(int i=0;i<triangles.Length;i+=3)
+            {
+                int a=triangles[i],b=triangles[i+1],c=triangles[i+2];
+                var normal=Vector3.Cross(vertices[b]-vertices[a],vertices[c]-vertices[a]);
+                normals[a]+=normal;normals[b]+=normal;normals[c]+=normal;
+            }
+            return normals;
         }
         public void Rebuild()
         {
@@ -97,7 +156,9 @@ namespace DarwinPark.UI
             if (_genes?.Evaluation == null) return;
             var parts = Expression.Resolve(_genes.Genome, _genes.Evaluation, _expressionCache, _savedComposition);
             _savedComposition = null;
-            if (ReferenceEquals(parts, Parts))
+            // ★ 适配：重入队时恢复被清空的网格引用，避免在每台相机的常规远景提交中增加组件读取。
+            if(_mesh!=null&&_filter.sharedMesh==null)_appearanceDirty=true;
+            if (_mesh!=null&&ReferenceEquals(parts,Parts))
             {
                 SetDetail(cameraPosition, catalog);
                 return;
@@ -123,7 +184,9 @@ namespace DarwinPark.UI
                 if(definition.hidden)continue;
                 var model=Model(definition);if (!ModelGeometry.TryGetValue(model, out var geometry))
                 {
-                    geometry = (model.vertices, model.normals, model.triangles);
+                    var sourceVertices=model.vertices;
+                    var sourceTriangles=model.triangles;
+                    geometry=(sourceVertices,ReadNormals(model,sourceVertices,sourceTriangles),sourceTriangles);
                     ModelGeometry.Add(model, geometry);
                 }
                 var points=geometry.vertices;var sourceNormals=geometry.normals;int first=vertices.Count;var matrix=Matrix4x4.TRS(part.position,part.rotation,part.scale);var normalMatrix=matrix.inverse.transpose;
@@ -204,7 +267,7 @@ namespace DarwinPark.UI
         }
         private void OnDisable()=>BodyVisualScheduler.Unregister(this);
         private void OnDestroy(){if(_genes!=null)_genes.OnEvaluationChanged-=Dirty;if(_stats!=null)_stats.RenderTintChanged-=TintChanged;ReleaseMesh();}
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset(){foreach(var choices in Meshes.Values)foreach(var entry in choices)if(entry.mesh!=null){if(Application.isPlaying)Destroy(entry.mesh);else DestroyImmediate(entry.mesh);}Meshes.Clear();MeshBuilds=MeshReuses=0;foreach(var mesh in OwnedModels)if(mesh!=null){if(Application.isPlaying)Destroy(mesh);else DestroyImmediate(mesh);}OwnedModels.Clear();Models.Clear();ModelGeometry.Clear();_material=null;_simplifiedCatalog=null;_simplifiedModel=null;}
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset(){foreach(var choices in Meshes.Values)foreach(var entry in choices)if(entry.mesh!=null){if(Application.isPlaying)Destroy(entry.mesh);else DestroyImmediate(entry.mesh);}Meshes.Clear();MeshBuilds=MeshReuses=0;foreach(var mesh in OwnedModels)if(mesh!=null){if(Application.isPlaying)Destroy(mesh);else DestroyImmediate(mesh);}OwnedModels.Clear();Models.Clear();MissingModels.Clear();ModelGeometry.Clear();_material=null;_simplifiedCatalog=null;_simplifiedModel=null;}
     }
     // ★ 新增：全局有预算的外观更新队列，重算事件不直接阻塞模拟，远近切换不重建完整网格。
     public sealed class BodyVisualScheduler : MonoBehaviour

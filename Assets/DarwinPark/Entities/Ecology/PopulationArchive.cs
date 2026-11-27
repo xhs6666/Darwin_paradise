@@ -135,28 +135,49 @@ namespace DarwinPark.Entities.Ecology
             // ★ 新增：全局档案聚合单列采样，避免归入调用它的UI或存档自身开销。
             using var measured=PerformanceTimings.Measure(PerformanceTimings.Area.PopulationArchive);
             if(WorldAuthority.IsReplica||WorldRuntimeGate.Loading)return;
-            var groups=EntityRegistry.All.Where(EcologyQueries.Alive).Select(e=>DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(e)).Where(p=>p!=null&&p.Active&&!string.IsNullOrEmpty(p.GroupId)).GroupBy(p=>p.GroupId).ToArray();var seen=new HashSet<string>();
+            var groups=EntityRegistry.All.Where(EcologyQueries.Alive).Select(e=>DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(e)).Where(p=>p!=null&&p.Active&&!string.IsNullOrEmpty(p.GroupId)).ToLookup(p=>p.GroupId);
+            float now=Now;
+            float interval=PopulationArchiveSettings.Current.sampleGameSeconds;
+            HashSet<string> active=null,carried=null;
             foreach(var group in groups)
             {
-                seen.Add(group.Key);var first=group.First();var entities=group.Select(p=>p.GetComponent<DarwinEntity>()).ToList();
+                var first=group.First();
                 var record=Register(group.Key,first.Mode);
                 foreach(var member in group)member.ApplyPopulationName(record);
-                int count=entities.Count;bool changed=count!=record.current;
+                int count=group.Count();bool changed=count!=record.current;
                 if(changed){int delta=count-record.current;if(record.samples.Count>0){record.increases+=Mathf.Max(0,delta);record.decreases+=Mathf.Max(0,-delta);Event(record,"成员数 "+record.current+" → "+count+"（含出生、死亡及迁移）");}record.current=count;Revision++;}
-                record.lastSeen=Now;record.peak=Mathf.Max(record.peak,count);record.mode=first.Mode;record.hasExtinctionTime=false;
-                if(changed||record.samples.Count==0||Now-record.samples[record.samples.Count-1].time>=PopulationArchiveSettings.Current.sampleGameSeconds)
+                record.lastSeen=now;record.peak=Mathf.Max(record.peak,count);record.mode=first.Mode;record.hasExtinctionTime=false;
+                if(changed||record.samples.Count==0||now-record.samples[record.samples.Count-1].time>=interval)
                 {
-                    record.infants=entities.Count(e=>e.Genes.CurrentAge==AgeState.Infant);record.adults=entities.Count(e=>e.Genes.CurrentAge==AgeState.Adult);record.elders=count-record.infants-record.adults;record.lastLiving=count;
-                    var genes=new Dictionary<string,PopulationGeneCount>();foreach(var entity in entities)
+                    // ★ 适配：用群成员已有引用完成单遍年龄和基因汇总，复用去重集合。
+                    active??=new HashSet<string>();carried??=new HashSet<string>();
+                    record.infants=record.adults=0;record.lastLiving=count;
+                    var counts=new Dictionary<string,PopulationGeneCount>();
+                    foreach(var member in group)
                     {
-                        var active=new HashSet<string>(entity.Genes.Evaluation.Genes.Where(g=>g.IsActive).Select(g=>g.Definition.Id));
-                        foreach(string id in entity.Genes.Genome.Genes.Select(g=>g.DefinitionId).Distinct()){if(!genes.TryGetValue(id,out var value))genes[id]=value=new PopulationGeneCount{id=id};value.carried++;if(active.Contains(id))value.expressed++;}
+                        var genes=member.Genes;
+                        if(genes.CurrentAge==AgeState.Infant)record.infants++;
+                        else if(genes.CurrentAge==AgeState.Adult)record.adults++;
+                        active.Clear();carried.Clear();
+                        foreach(var gene in genes.Evaluation.Genes)if(gene.IsActive)active.Add(gene.Definition.Id);
+                        foreach(var gene in genes.Genome.Genes)
+                        {
+                            string id=gene.DefinitionId;
+                            if(!carried.Add(id))continue;
+                            if(!counts.TryGetValue(id,out var value))counts[id]=value=new PopulationGeneCount{id=id};
+                            value.carried++;if(active.Contains(id))value.expressed++;
+                        }
                     }
-                    record.genes=genes.Values.OrderBy(g=>g.id).ToList();Sample(record,count);Revision++;
+                    record.elders=count-record.infants-record.adults;
+                    record.genes=counts.Values.OrderBy(g=>g.id).ToList();Sample(record,count);Revision++;
                 }
             }
-            foreach(var record in Records.Values.Where(r=>r.current>0&&!seen.Contains(r.id)).ToArray())
-            {record.decreases+=record.current;record.current=0;record.hasExtinctionTime=true;record.extinctionTime=Now;Event(record,"种群灭绝或全部成员离开");Sample(record,0);Revision++;}
+            foreach(var record in Records.Values)
+            {
+                if(record.current<=0||groups.Contains(record.id))continue;
+                record.decreases+=record.current;record.current=0;record.hasExtinctionTime=true;record.extinctionTime=now;
+                Event(record,"种群灭绝或全部成员离开");Sample(record,0);Revision++;
+            }
         }
         private static void Sample(PopulationRecord record,int count)
         {

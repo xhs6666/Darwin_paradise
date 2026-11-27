@@ -29,7 +29,7 @@ namespace DarwinPark.Entities.Simulation
         public CohortCompatibility(EntityScheduleEntry entry,GameplayTuning tuning)
         {
             _signature=entry.signature;_state=entry.stateId;_age=entry.genes.CurrentAge;
-            _flags=(entry.genes.IsGestating?1:0)|(entry.vitals!=null&&entry.vitals.isActiveAndEnabled?2:0)|(entry.environment!=null&&entry.environment.isActiveAndEnabled?4:0);
+            _flags=(entry.genes.IsGestating?1:0)|(entry.vitals!=null&&entry.vitals.isActiveAndEnabled?2:0)|(entry.environment!=null&&entry.environment.isActiveAndEnabled?4:0)|((entry.genes.Plant?.Mode+1??0)<<3);
             _timeBand=Mathf.FloorToInt(entry.pending/tuning.mergeInterval);
             entry.stats.TryGet("nutrient",out var food);entry.stats.TryGet("storedNutrient",out var reserve);
             entry.stats.TryGet("size",out _size);entry.stats.TryGet("health",out _health);

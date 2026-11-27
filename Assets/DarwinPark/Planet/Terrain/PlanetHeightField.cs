@@ -13,6 +13,7 @@ namespace DarwinPark.Planet
         public PlanetHeightField(PlanetTerrainConfig config)
         {
             cfg = config;
+            if(cfg.landforms is {enabled:true,version:>=9})return;
             // 每种地貌使用独立种子，避免山脉、盆地、峡谷全部叠在同一位置。
             continentNoise = new FBMNoise(cfg.baseNoise, cfg.seed);
             detailNoise = new FBMNoise(cfg.detailNoise, cfg.seed + 1337);
@@ -57,6 +58,13 @@ namespace DarwinPark.Planet
                 FaceHeights = new float[6][]
             };
 
+            if(cfg.landforms is {enabled:true,version:>=9})
+            {
+                ConvolvedTerrain.Build(data,cfg,continentRatio);
+                // 保留独立山脊雕刻，三层柏林场负责连续的大陆和起伏基底。
+                new PlanetMountainField(cfg).CarveLandRanges(data);
+                return data;
+            }
             var rawHeights = SampleContinents(sub, vertsPerFace, out var allHeights);
             allHeights.Sort();
             float landFraction = Mathf.Clamp01(continentRatio);
@@ -68,6 +76,7 @@ namespace DarwinPark.Planet
             data.SeaLevel = seaLevelThreshold;
 
             ShapeFaces(data, rawHeights, seaLevelThreshold, landRange);
+            if(cfg.landforms is {enabled:true,version:>=7})mountains.CarveLandRanges(data);
             return data;
         }
 
@@ -154,7 +163,7 @@ namespace DarwinPark.Planet
                             float mountainMask = Mathf.SmoothStep(0f, 1f,
                                 Mathf.InverseLerp(cfg.mountainStart, cfg.mountainFull, land));
                             float headroom = Mathf.Max(0f, PlanetTerrainData.MaxNormalizedHeight - baseHeight);
-                            baseHeight += mountains.Sample(dir) * cfg.mountainHeight * mountainMask * headroom;
+                            if(cfg.landforms is not {enabled:true,version:>=7})baseHeight += mountains.Sample(dir) * cfg.mountainHeight * mountainMask * headroom;
 
                             // 盆地：宽而浅的碗状洼地，避免旧版只有一条窄带。
                             float basinNoiseValue = Noise01(basinNoise, dir);
@@ -166,7 +175,7 @@ namespace DarwinPark.Planet
                             float valleyRaw = valleyNoise.Sample(dir);
                             float valley = Mathf.Pow(Mathf.Clamp01(1f - Mathf.Abs(valleyRaw)), Mathf.Max(0.5f, cfg.valleySharpness));
                             float valleyMask = Mathf.SmoothStep(0.04f, 0.55f, land);
-                            baseHeight -= valley * cfg.valleyDepth * valleyMask;
+                            if(cfg.landforms is not {enabled:true,version:>=7})baseHeight -= valley * cfg.valleyDepth * valleyMask;
 
                             // 陆地最低保持在海平面以上一点点，避免内陆盆地变成整片海洋。
                             // ★ 修复（防Bug回归）：盆地可形成湖泊，禁止将所有低地裁成同高度沙色平台。

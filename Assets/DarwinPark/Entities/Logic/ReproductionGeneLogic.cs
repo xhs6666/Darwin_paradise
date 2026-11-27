@@ -91,6 +91,9 @@ namespace DarwinPark.Entities.Logic
                 return;
             }
 
+            // ★ 适配：休眠延后开启新一轮繁殖，既有孕育和产后冷却仍按原规则交付。
+            if(_controller.Plant?.Dormant==true){_mateWaitTimer=0;return;}
+
             // 检查成年
             // ★ 核心修改：直接判断实体自带状态
             if (_controller.CurrentAge != AgeState.Adult)

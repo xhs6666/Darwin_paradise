@@ -14,6 +14,7 @@
   "manualAimPadding": 0.85,
   "manualHitboxScale": 1.5,
   "manualAttackReachBonus": 0.35,
+  "manualUnarmedDamage": 4,
   // 种群活动半径倍率：初始缩小至旧版35%；同时作用于王后/领袖及真实补给圆。
   "colonyActivityRadiusMultiplier": 0.35,
   // 补给圆相对王后圆的半径倍率。无剩余补给能量时不生成补给圆。

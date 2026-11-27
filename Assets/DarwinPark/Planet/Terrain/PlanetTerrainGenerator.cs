@@ -17,7 +17,8 @@ namespace DarwinPark.Planet
         // 用于把 6 个面接缝处的重复顶点合并，避免侵蚀后出现裂缝。
         private const float SeamQuantizeScale = 100000f;
 
-        public static PlanetTerrainData Generate(PlanetTerrainConfig cfg, float seaLevelRatio, float continentRatio)
+        public static PlanetTerrainData Generate(PlanetTerrainConfig cfg, float seaLevelRatio, float continentRatio,
+            PlanetClimateConfig climate=null,float temperatureOffset=0,float humidityOffset=0)
         {
             if (cfg == null) return null;
 
@@ -26,11 +27,13 @@ namespace DarwinPark.Planet
             int sub = data.Subdivisions;
 
             // 3. 对每个面执行水力/热力侵蚀，再合并接缝顶点。
-            ApplyErosion(cfg, data.FaceHeights, sub);
-            MergeSeamVertices(data.FaceHeights, sub);
-
-            // ★ 适配：跨面采样邻域平滑坡度，再合并边缘消除浮点误差；世界场与碰撞共用修正后的数据。
-            PlanetSeamContinuity.Smooth(data,cfg.erosion);
+            bool convolution=cfg.landforms is {enabled:true,version:>=9};
+            if(!convolution)
+            {
+                ApplyErosion(cfg, data.FaceHeights, sub);
+                MergeSeamVertices(data.FaceHeights, sub);
+                PlanetSeamContinuity.Smooth(data,cfg.erosion);
+            }
             MergeSeamVertices(data.FaceHeights,sub);
 
             // ★ 适配：优先洪泛得到真实下游连通，再下切河床；不在运行帧计算。
@@ -38,7 +41,24 @@ namespace DarwinPark.Planet
             {
                 // ★ 新增：盆地先雕刻后汇流，湖面由真实溢出口决定；旧版本不进入新版生成路径。
                 if(cfg.landforms.version>=3)PlanetDrainageNetwork.CarveBasins(data,cfg.landforms,cfg.seed);
-                data.Hydrology=PlanetHydrology.Build(data,cfg.landforms);data.Hydrology.Carve(data);MergeSeamVertices(data.FaceHeights,sub);
+                if(cfg.landforms.version>=7)
+                {
+                    // ★ 新增：固定地形先建立月气候与径流；河湖补湿只在最终显示场叠加，避免循环放大流量。
+                    climate??=new PlanetClimateConfig();
+                    int resolution=Mathf.Clamp(cfg.landforms.longitudeCells/2,64,256);
+                    var baseline=new PlanetClimateModel(data,climate,cfg.seed).Generate(resolution,temperatureOffset,humidityOffset);
+                    data.MonthlyClimate=new MonthlyPlanetClimate(baseline,cfg.landforms);
+                }
+                data.Hydrology=PlanetHydrology.Build(data,cfg.landforms,cfg.seed);
+                float[][] before=null;
+                if(convolution)
+                {
+                    before=new float[6][];
+                    for(int face=0;face<6;face++)before[face]=(float[])data.FaceHeights[face].Clone();
+                }
+                data.Hydrology.Carve(data);
+                if(convolution)ConvolvedTerrain.SmoothDrainage(data,before);
+                MergeSeamVertices(data.FaceHeights,sub);
             }
             BuildMesh(data);
             // ★ 适配：焊接接缝共享索引，消除裂缝与两套法线。
@@ -83,7 +103,8 @@ namespace DarwinPark.Planet
 
                 // 每个面使用独立随机序列，保证同一种子生成结果可复现。
                 var rng = new DeterministicRandom(cfg.seed + face * 7919 + 17);
-                if (cfg.erosion.enableHydraulic && cfg.erosion.hydraulicIterations > 0)
+                // ★ 适配：新版由全球汇流刻河，避免按面独立生成无下游的水蚀沟。
+                if (cfg.landforms is not {enabled:true,version:>=7} && cfg.erosion.enableHydraulic && cfg.erosion.hydraulicIterations > 0)
                 {
                     HydraulicErosion.Apply(grid, sub, cfg.erosion.hydraulicIterations,
                         cfg.erosion.hydraulicStrength, rng);

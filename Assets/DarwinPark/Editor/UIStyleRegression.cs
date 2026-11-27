@@ -102,7 +102,8 @@ namespace DarwinPark.EditorTools
             UIVisualTheme.Paint(bottom.GetComponent<Image>());
             Check(geometry==(bottom.anchorMin,bottom.anchorMax,bottom.pivot,bottom.anchoredPosition,bottom.sizeDelta),"主题应用不改变 RectTransform");
             var layers=bottom.Find("ContentArea/Page1/LayerSec");
-            Check(layers.Cast<Transform>().Where(t=>t.GetComponent<LayoutElement>()?.ignoreLayout!=true).Select(t=>t.name).SequenceEqual(new[]{"layer_ore","layer_terrain","layer_climate"}),"补图标后原图层按钮保留排列顺序");
+            Check(layers.Cast<Transform>().Select(t=>t.name).SequenceEqual(new[]{"layer_ore","layer_terrain","layer_climate",
+                "layer_koppen","layer_population","layer_currents","layer_winds"}),"原图层顺序保留，洋流和风带各有独立按钮");
             yield return new WaitForSecondsRealtime(2);
             yield return Capture("01-main");
             foreach(var page in new[]{("settings","02-settings"),("create","03-create"),("multiplayer","04-multiplayer")})

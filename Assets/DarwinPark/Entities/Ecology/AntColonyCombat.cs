@@ -10,6 +10,11 @@ namespace DarwinPark.Entities.Ecology
         {
             if(attacker==null||target==null)return true;
             if(DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(attacker)?.SameGroup(target)==true)return false;
+            return AllowsOffense(attacker);
+        }
+
+        internal static bool AllowsOffense(DarwinEntity attacker)
+        {
             var member=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(attacker);
             return member==null||!member.Active||member.Role==AntRole.None||IsSoldier(member);
         }

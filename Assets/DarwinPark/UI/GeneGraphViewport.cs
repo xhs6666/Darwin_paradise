@@ -10,11 +10,18 @@ namespace DarwinPark.UI
         public const float MinZoom=.15f,MaxZoom=2f;
         public float Zoom {get;private set;}=1;
         public Vector2 Scroll;
-        public Vector2 ToGraph(Vector2 local)=>(local+Scroll)/Zoom;
+        public Vector2 Origin;
+        public Vector2 ToGraph(Vector2 local)=>(local+Scroll)/Zoom+Origin;
+        public Vector2 ToView(Vector2 graph)=>(graph-Origin)*Zoom;
+        public void Clamp(Vector2 content,Vector2 viewport)
+        {
+            var limit=Vector2.Max(Vector2.zero,content-viewport);
+            Scroll=new Vector2(Mathf.Clamp(Scroll.x,0,limit.x),Mathf.Clamp(Scroll.y,0,limit.y));
+        }
         public void SetZoom(float value,Vector2 anchor)
         {
             var point=ToGraph(anchor);Zoom=Mathf.Clamp(value,MinZoom,MaxZoom);
-            Scroll=Vector2.Max(Vector2.zero,point*Zoom-anchor);
+            Scroll=Vector2.Max(Vector2.zero,ToView(point)-anchor);
         }
         public void Fit(IEnumerable<GeneTreeNode> nodes,Vector2 nodeSize,Vector2 viewport)
         {
@@ -23,7 +30,7 @@ namespace DarwinPark.UI
             if(!any){Zoom=1;Scroll=Vector2.zero;return;}
             var size=max-min+Vector2.one*40;
             Zoom=Mathf.Clamp(Mathf.Min((viewport.x-20)/size.x,(viewport.y-20)/size.y),MinZoom,MaxZoom);
-            Scroll=Vector2.Max(Vector2.zero,(min-Vector2.one*20)*Zoom);
+            Scroll=Vector2.Max(Vector2.zero,ToView(min-Vector2.one*20));
         }
     }
 }

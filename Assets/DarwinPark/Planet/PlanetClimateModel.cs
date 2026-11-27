@@ -62,7 +62,10 @@ namespace DarwinPark.Planet
                     float u = (x + 0.5f) / res;
                     Vector3 dir = PlanetTerrainSampler.DirectionFromUV(u, v);
                     int i = y * res + x;
-                    float h = PlanetTerrainSampler.SampleHeight(_data, dir);
+                    // ★ 修复：最终气候图的海陆判定与实际三角面共用边界，避免岛屿错误拿到空的海洋色。
+                    float h = RadialTerrainSurface.TrySampleLocal(_data,dir,out var surface)
+                        ? (surface.point.magnitude-_data.Radius)/_data.HeightScale
+                        : PlanetTerrainSampler.SampleHeight(_data,dir);
                     result.Height[i] = h;
                     result.Ocean[i] = h < _data.SeaLevel;
                 }
@@ -143,14 +146,20 @@ namespace DarwinPark.Planet
                         ? 0f
                         : Mathf.Clamp01((result.Height[i] - _data.SeaLevel) / altitudeRange);
 
-                    var type = _cfg.Classify(temperature, humidity, isOcean);
+                    var monthly=_data.MonthlyClimate;
+                    float u=(x+.5f)/res,v=(y+.5f)/res;
+                    var type = !isOcean&&monthly!=null?monthly.Biome(_cfg,temperature,humidity,u,v):_cfg.Classify(temperature, humidity, isOcean);
                     result.Types[i] = type;
-                    result.Pixels[i] = EvaluateBiomeColor(temperature, humidity, altitudeNorm,
-                        result.CoastProximity[i], result.Relief[i], isOcean);
+                    float aridity=-1;
+                    if(!isOcean&&monthly!=null&&monthly.TryInterpolateLandAridity(u,v,out float mixedAridity))
+                        aridity=mixedAridity;
+                    // ★ 修复：海洋格不贡献陆地底色。真实海岸由地形和水面网格决定。
+                    result.Pixels[i] = isOcean ? Color.clear : EvaluateBiomeColor(temperature, humidity,
+                        altitudeNorm,result.CoastProximity[i],result.Relief[i],aridity);
 
                     if (isOcean) continue;
                     result.LandCells++;
-                    if (type == ClimateType.Desert) result.DesertCells++;
+                    if (type == ClimateType.Desert || type==ClimateType.ColdDesert) result.DesertCells++;
                     else if (type == ClimateType.PolarIce || type == ClimateType.Tundra) result.SnowCells++;
                     if (temperature < result.MinTemperature) result.MinTemperature = temperature;
                     if (temperature > result.MaxTemperature) result.MaxTemperature = temperature;
@@ -298,14 +307,9 @@ namespace DarwinPark.Planet
 
         /// <summary>连续混色：所有生态色都按权重叠加，没有离散 if/else。</summary>
         private Color EvaluateBiomeColor(float temperature, float humidity, float altitudeNorm,
-            float coastProximity, float relief, bool isOcean)
+            float coastProximity, float relief,float localAridity)
         {
-            if (isOcean)
-            {
-                float oceanWarmT = Mathf.InverseLerp(-5f, 30f, temperature);
-                return Color.Lerp(_cfg.oceanCold, _cfg.oceanWarm, oceanWarmT);
-            }
-
+            if(localAridity>=0)humidity=Mathf.Max(humidity,_cfg.earth?.steppeHumidity??_cfg.desertHumidity+1);
             float wet = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(18f, 85f, humidity));
             float warm = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(4f, 30f, temperature));
             // 干旱权重直接由湿度决定，和 Classify 的沙漠阈值保持一致，
@@ -323,6 +327,17 @@ namespace DarwinPark.Planet
             color = Color.Lerp(color, _cfg.polarIce, ice);
 
             if(_cfg.earth?.enabled==true)color=EarthClimateRules.Color(temperature,humidity,_cfg);
+            if(localAridity>=0)
+            {
+                var settings=_data.MonthlyClimate.Settings;
+                float transition=Mathf.Max(.01f,(settings.steppeAridity-settings.desertAridity)*.28f);
+                float steppe=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(settings.steppeAridity-transition,settings.steppeAridity+transition,localAridity));
+                float desert=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(settings.desertAridity-transition,settings.desertAridity+transition,localAridity));
+                float desertWarmth=Mathf.SmoothStep(0,1,Mathf.InverseLerp(_cfg.desertTemp-4,_cfg.desertTemp+4,temperature));
+                var desertColor=Color.Lerp(_cfg.earth?.coldDesert??_cfg.desert,_cfg.desert,desertWarmth);
+                color=Color.Lerp(color,_cfg.earth?.steppe??_cfg.grassland,steppe*(1-ice));
+                color=Color.Lerp(color,desertColor,desert*(1-ice));
+            }
             // 高山岩石与雪线：只影响真正的高海拔区域，避免整片大陆变白。
             float rock = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.75f, altitudeNorm))
                 * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.1f, 0.5f, relief));

@@ -25,6 +25,8 @@ namespace DarwinPark.Planet
         public float SeaLevel;
         // ★ 适配：水系与最终地形一起生成，玩法与显示共用。
         public PlanetHydrology Hydrology;
+        public MonthlyPlanetClimate MonthlyClimate;
+        public int IsolatedMountainCount;
         public LandNavigationGraph Navigation;
     }
 }

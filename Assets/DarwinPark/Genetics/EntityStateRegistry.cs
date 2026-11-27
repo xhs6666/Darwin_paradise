@@ -24,12 +24,47 @@ namespace DarwinPark.Genetics
         public List<EntityStateTransition> transitions=new List<EntityStateTransition>();
         public EntityStateBehavior Behavior=> (EntityStateBehavior)Enum.Parse(typeof(EntityStateBehavior),behavior);
     }
+    [Serializable]
+    public sealed class PlantPhenologyRules
+    {
+        public int version;
+        public string sourceGene, sourceState, growingLabel, dormantLabel, defenseLabel;
+        public float dormantBelow, resumeAbove, coldSeconds, warmSeconds;
+        public float dormantProduction, dormantMetabolism, defenseSeconds, defenseRating, defenseMetabolism;
+
+        internal bool IsUnconfigured => version==0&&string.IsNullOrEmpty(sourceGene)&&string.IsNullOrEmpty(sourceState)&&
+            string.IsNullOrEmpty(growingLabel)&&string.IsNullOrEmpty(dormantLabel)&&string.IsNullOrEmpty(defenseLabel)&&
+            dormantBelow==0&&resumeAbove==0&&coldSeconds==0&&warmSeconds==0&&dormantProduction==0&&dormantMetabolism==0&&
+            defenseSeconds==0&&defenseRating==0&&defenseMetabolism==0;
+
+        public void Validate()
+        {
+            if(version!=1||string.IsNullOrWhiteSpace(sourceGene)||string.IsNullOrWhiteSpace(sourceState)||
+                string.IsNullOrWhiteSpace(growingLabel)||string.IsNullOrWhiteSpace(dormantLabel)||string.IsNullOrWhiteSpace(defenseLabel)||
+                !float.IsFinite(dormantBelow)||!float.IsFinite(resumeAbove)||resumeAbove<=dormantBelow||
+                !float.IsFinite(coldSeconds)||coldSeconds<=0||!float.IsFinite(warmSeconds)||warmSeconds<=0||
+                !float.IsFinite(dormantProduction)||dormantProduction<0||dormantProduction>1||
+                !float.IsFinite(dormantMetabolism)||dormantMetabolism<=0||dormantMetabolism>1||
+                !float.IsFinite(defenseSeconds)||defenseSeconds<0||!float.IsFinite(defenseRating)||defenseRating<0||
+                !float.IsFinite(defenseMetabolism)||defenseMetabolism<1)
+                throw new InvalidDataException("固着植物状态规则无效");
+        }
+    }
+
     [Serializable] public sealed class EntityStateDocument
     {
         public int version=1;
         public string defaultStateId;
         public List<EntityStateDefinition> states=new List<EntityStateDefinition>();
-        public EntityStateDefinition Get(string id)=>states.FirstOrDefault(s=>s.id==id);
+        public PlantPhenologyRules plantPhenology;
+        [NonSerialized] internal Dictionary<string,EntityStateDefinition> stateIndex;
+        public EntityStateDefinition Get(string id)
+        {
+            if(id==null)return null;
+            if(stateIndex!=null)return stateIndex.TryGetValue(id,out var match)?match:null;
+            foreach(var state in states)if(state.id==id)return state;
+            return null;
+        }
     }
     public static class EntityStateRegistry
     {
@@ -69,6 +104,11 @@ namespace DarwinPark.Genetics
             }
             if(!ids.Contains(doc.defaultStateId))throw new InvalidDataException("实体默认状态未注册");
             foreach(var state in doc.states)foreach(var transition in state.transitions)if(!ids.Contains(transition.to))throw new InvalidDataException("实体迁移目标未注册："+transition.to);
+            // ★ 适配：加载即验证并索引，实体状态迁移无需每次遍历定义并创建谓词。
+            // ★ 修复（防Bug回归）：发布版 JsonUtility 会把旧档缺省的内联对象构造成全空规则。
+            if(doc.plantPhenology?.IsUnconfigured==true)doc.plantPhenology=null;
+            doc.plantPhenology?.Validate();
+            doc.stateIndex=doc.states.ToDictionary(state=>state.id,StringComparer.Ordinal);
             return doc;
         }
         private static void ValidateRules(List<EntityStateRule> rules)

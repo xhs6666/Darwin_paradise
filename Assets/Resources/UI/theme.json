@@ -28,8 +28,20 @@
       "label": "气候"
     },
     {
+      "id": "layer_koppen",
+      "label": "柯本"
+    },
+    {
       "id": "layer_population",
       "label": "种群"
+    },
+    {
+      "id": "layer_currents",
+      "label": "洋流"
+    },
+    {
+      "id": "layer_winds",
+      "label": "风带"
     }
   ],
   "summaryStats": [

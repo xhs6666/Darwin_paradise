@@ -78,7 +78,19 @@ namespace DarwinPark.UI
         public static WorldSaveData RestoreCopyTo(string root,string backup)
         {
             root=Root(root);WorldSaveManagement.RejectLink(root);string backups=Path.Combine(root,".backups");WorldSaveManagement.RejectLink(backups);backup=CheckedUnder(backups,backup);if(!string.Equals(Path.GetDirectoryName(backup),backups,StringComparison.OrdinalIgnoreCase))throw new IOException("只能恢复当前存档目录的完整备份");Verify(backup);
-            var data=WorldSaveStore.Read(Path.Combine(backup,"world","world.json"));data.id=Guid.NewGuid().ToString("N");data.name+="（备份恢复副本）";data.running=false;
+            var data=ReadVerified(backup);
+            return PublishCopy(root,backup,data,"（备份恢复副本）");
+        }
+        internal static WorldSaveData ReadVerified(string backup)=>WorldSaveStore.Read(Path.Combine(backup,"world","world.json"));
+        internal static WorldSaveData PublishUpgrade(string backup,WorldSaveData data)
+        {
+            Verify(backup);
+            return PublishCopy(Root(GamePaths.Saves),backup,data,"（地貌升级）");
+        }
+        private static WorldSaveData PublishCopy(string root,string backup,WorldSaveData data,string suffix)
+        {
+            string backups=Path.Combine(root,".backups");
+            data.id=Guid.NewGuid().ToString("N");data.name+=suffix;data.running=false;
             string stage=CheckedUnder(backups,Path.Combine(backups,".restore-"+data.id)),destination=CheckedUnder(root,Path.Combine(root,data.id));Directory.CreateDirectory(stage);CopyTree(Path.Combine(backup,"world"),stage);
             WorldSaveStore.Write(data,Path.Combine(stage,"world.json"));
             // ★ 修复（防Bug回归）：发布为新标识目录，永远不覆盖原世界；模板附件随目录一起恢复。

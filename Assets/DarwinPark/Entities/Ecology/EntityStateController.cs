@@ -49,10 +49,16 @@ namespace DarwinPark.Entities.Ecology
             // ★ 修复（防Bug回归）：蚁群已有独占分工决策，普通巡逻/捕猎感知的结果会被覆盖，不能再为每名成员重复扫描世界。
             if(AntColonyMember.IsManaged(_genes)){Set(EntityStateRegistry.Current.defaultStateId,null);return;}
             if(EcologyMotion.Immobilized(_genes)){Set(EntityStateRegistry.Current.defaultStateId,null);return;}
+            var registry=EntityStateRegistry.Current;
             var current=Current;
             foreach(var transition in current.transitions)
-                if(_available.Contains(transition.to)&&PatrolRhythm.Eligible(_genes,EntityStateRegistry.Current.Get(transition.to))&&Matches(transition.any,out var target)&&Matches(EntityStateRegistry.Current.Get(transition.to).entryAny,out var entryTarget))
+            {
+                if(!_available.Contains(transition.to))continue;
+                // ★ 适配：同一迁移目标只解析一次，条件与授权顺序保持一致。
+                var next=registry.Get(transition.to);
+                if(PatrolRhythm.Eligible(_genes,next)&&Matches(transition.any,out var target)&&Matches(next.entryAny,out var entryTarget))
                 {Set(transition.to,target!=null?target:entryTarget);return;}
+            }
             if(current.id!=EntityStateRegistry.Current.defaultStateId&&PatrolRhythm.Eligible(_genes,current)&&Matches(current.entryAny,out var found)){Set(current.id,found);return;}
             // ★ 适配：状态排序随授权版本缓存，不为每个模拟子步创建LINQ排序集合。
             foreach(var state in _priorityCache.Read(_available,EntityStateRegistry.Current))

@@ -21,6 +21,8 @@ namespace DarwinPark.Planet
         public int mapResolution = 1024;
 
         public Texture2D ClimateTexture { get; private set; }
+        private Texture2D _koppenTexture;
+        private bool _showKoppen;
         public bool IsReady { get; private set; }
 
         private PlanetTerrainMeshBuilder _terrainBuilder;
@@ -47,6 +49,8 @@ namespace DarwinPark.Planet
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
+            if(ClimateTexture!=null)Destroy(ClimateTexture);
+            if(_koppenTexture!=null)Destroy(_koppenTexture);
         }
 
         private void Start()
@@ -126,11 +130,13 @@ namespace DarwinPark.Planet
 
             if (ClimateTexture == null || ClimateTexture.width != res)
             {
+                if(ClimateTexture!=null)Destroy(ClimateTexture);
                 // 颜色贴图使用 sRGB，避免把手工调好的气候颜色当成线性数据而洗白。
-                ClimateTexture = new Texture2D(res, res, TextureFormat.RGBA32, false, false)
+                ClimateTexture = new Texture2D(res, res, TextureFormat.RGBA32, true, false)
                 {
                     name = "PlanetClimateMap",
-                    filterMode = FilterMode.Bilinear
+                    filterMode = FilterMode.Trilinear,
+                    anisoLevel = 4
                 };
             }
             // ★ 修复：经度方向必须 Repeat、纬度方向 Clamp。
@@ -139,7 +145,21 @@ namespace DarwinPark.Planet
             ClimateTexture.wrapModeV = TextureWrapMode.Clamp;
 
             ClimateTexture.SetPixels(_pixels);
-            ClimateTexture.Apply(false, false);
+            ClimateTexture.Apply(true, false);
+            // ★ 新增：柯本类别是离散数据，独立纹理用点采样以保存类型边界。
+            var monthly=_terrainBuilder.Data?.MonthlyClimate;
+            if(monthly!=null)
+            {
+                int size=monthly.Resolution;
+                if(_koppenTexture==null||_koppenTexture.width!=size)
+                {
+                    if(_koppenTexture!=null)Destroy(_koppenTexture);
+                    _koppenTexture=new Texture2D(size,size,TextureFormat.RGBA32,false)
+                    {name="KoppenGeiger",filterMode=FilterMode.Point,wrapModeU=TextureWrapMode.Repeat,wrapModeV=TextureWrapMode.Clamp};
+                }
+                _koppenTexture.SetPixels32(monthly.KoppenColors());
+                _koppenTexture.Apply(false,false);
+            }
             IsReady = true;
             BindToPlanet();
 
@@ -157,10 +177,15 @@ namespace DarwinPark.Planet
         }
 
         /// <summary>★ 适配：把气候贴图写入指定 MaterialPropertyBlock，供图层按钮复用。</summary>
-        public void ApplyToBlock(MaterialPropertyBlock block)
+        public void ApplyToBlock(MaterialPropertyBlock block,bool koppen=false)
         {
             if (block == null) return;
-            if (ClimateTexture != null) block.SetTexture("_ClimateMap", ClimateTexture);
+            _showKoppen=koppen;
+            var texture=koppen&&_koppenTexture!=null?_koppenTexture:ClimateTexture;
+            if (texture != null) block.SetTexture("_ClimateMap", texture);
+            block.SetFloat("_KoppenActive",koppen&&_koppenTexture!=null?1:0);
+            // ★ 修复：普通地表始终读取连续色图，柯本的点采样只能用于专题图层。
+            if (ClimateTexture != null) block.SetTexture("_BiomeColorMap",ClimateTexture);
             block.SetFloat("_ClimateReady", IsReady && ClimateTexture != null ? 1f : 0f);
         }
 
@@ -171,15 +196,18 @@ namespace DarwinPark.Planet
 
             var block = new MaterialPropertyBlock();
             mr.GetPropertyBlock(block);
-            block.SetTexture("_ClimateMap", ClimateTexture);
-            block.SetFloat("_ClimateReady", 1f);
+            ApplyToBlock(block,_showKoppen);
             mr.SetPropertyBlock(block);
         }
 
         /// <summary>
         /// 世界坐标采样气候。气候系统和 UI 共用，保证“看到的图层”和“实体感受到的气候”一致。
         /// </summary>
-        public bool SampleClimate(Vector3 worldPos, float tempOffset, float humidityOffset, out ClimateData data)
+        public bool SampleClimate(Vector3 worldPos,float tempOffset,float humidityOffset,out ClimateData data)
+            =>SampleClimate(worldPos,tempOffset,humidityOffset,true,out data);
+
+        // ★ 适配：实体环境伤害只需要温湿度，省去降雨插值与气候分型。
+        internal bool SampleClimate(Vector3 worldPos,float tempOffset,float humidityOffset,bool describe,out ClimateData data)
         {
             data = default;
             if (!IsReady || _temperatureMap == null) return false;
@@ -208,25 +236,30 @@ namespace DarwinPark.Planet
 
             float temp = Bilerp(_temperatureMap[i00], _temperatureMap[i10], _temperatureMap[i01], _temperatureMap[i11], tx, ty);
             float humidity = Bilerp(_humidityMap[i00], _humidityMap[i10], _humidityMap[i01], _humidityMap[i11], tx, ty);
-            float precipitation = Bilerp(_precipitationMap[i00], _precipitationMap[i10], _precipitationMap[i01], _precipitationMap[i11], tx, ty);
             bool isOcean = _oceanMap[i00] && _oceanMap[i10] && _oceanMap[i01] && _oceanMap[i11];
 
-            var cfg = _climateSystem != null && _climateSystem.config != null
-                ? _climateSystem.config
-                : new PlanetClimateConfig();
+            var monthly=_terrainBuilder.Data?.MonthlyClimate;
+            // ★ 修复（防Bug回归）：新版南北半球温度季节反相，旧偏移不会同相叠加全球。
+            if(monthly!=null)tempOffset=ClimateDataHub.NorthernSummer*dir.y*monthly.Settings.seasonalTemperatureSwing;
             temp = Mathf.Clamp(temp + tempOffset, -60f, 70f);
             // ★ 适配：热半球沿海夏季向岸输送水汽，冬季反转；同一结果供实体和降水读数使用。
             float monsoon = isOcean ? 0 : Circulation?.Monsoon(uv.x,uv.y,ClimateDataHub.NorthernSummer) ?? 0;
             humidity = Mathf.Clamp(humidity + humidityOffset + monsoon, 0f, 100f);
-            precipitation = Mathf.Clamp(precipitation + monsoon, 0f, 100f);
 
-            data = new ClimateData
+            data.Temperature=temp;
+            data.Humidity=humidity;
+            if(describe)
             {
-                Temperature = temp,
-                Humidity = humidity,
-                Precipitation = precipitation,
-                Type = cfg.Classify(temp, humidity, isOcean)
-            };
+                float precipitation=Bilerp(_precipitationMap[i00],_precipitationMap[i10],_precipitationMap[i01],_precipitationMap[i11],tx,ty);
+                data.Precipitation=Mathf.Clamp(precipitation+monsoon,0f,100f);
+                var config=_climateSystem!=null&&_climateSystem.config!=null?_climateSystem.config:new PlanetClimateConfig();
+                data.Type=!isOcean&&monthly!=null?monthly.Biome(config,temp,humidity,uv.x,uv.y):config.Classify(temp,humidity,isOcean);
+                if(!isOcean&&monthly!=null)
+                {
+                    data.Koppen=monthly.Koppen(uv.x,uv.y);
+                    data.AnnualRainfall=monthly.AnnualRainfall(uv.x,uv.y);
+                }
+            }
             return true;
         }
 

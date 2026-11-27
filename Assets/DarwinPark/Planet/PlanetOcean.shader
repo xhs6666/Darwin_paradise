@@ -4,8 +4,6 @@ Shader "DarwinPark/PlanetOcean"
   _ShallowColor("Shallow water", Color)=(.12,.62,.82,1)
   _DeepColor("Deep water", Color)=(.015,.13,.32,1)
   _LayerMode("Layer",Float)=0
-  _ClimateReady("Climate ready",Float)=0
-  _ClimateMap("Climate",2D)="gray"{}
   _OreMap("Ore",2D)="black"{}
   [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull",Float)=2
   _FreshWater("Fresh water surface",Float)=0
@@ -18,6 +16,11 @@ Shader "DarwinPark/PlanetOcean"
   _WaveStrength("Wave strength",Range(0,.25))=.065
   _RippleScale("Ripple texture scale",Float)=3
   _RippleDetail("Ripple texture detail",Range(0,1))=.65
+  _OrbitColor("Open water from orbit",Color)=(.075,.39,.64,1)
+  _SandColor("Submerged sand",Color)=(.60,.51,.34,1)
+  _FoamColor("Shore foam",Color)=(.53,.79,.83,1)
+  _ShoreWaveWidth("Shore wave depth",Float)=.62
+  _RainRingSpacing("Rain ring spacing",Float)=1.9
  }
  SubShader {
  Tags {"RenderType"="Opaque" "Queue"="Geometry+1" "RenderPipeline"="UniversalPipeline"}
@@ -33,13 +36,17 @@ Shader "DarwinPark/PlanetOcean"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
  #include "Terrain/PopulationRangeOverlay.hlsl"
  #include "Terrain/PlanetDayNight.hlsl"
+ #include "Terrain/PlanetSurfaceDetail.hlsl"
+ #include "Terrain/WeatherDisasterRegions.hlsl"
  struct A {float4 positionOS:POSITION; float3 normalOS:NORMAL; float4 color:COLOR; float3 current:TEXCOORD1;};
  struct V {float4 positionCS:SV_POSITION; float3 positionOS:TEXCOORD0; float3 normalWS:TEXCOORD1; float2 waterBed:TEXCOORD2; float3 positionWS:TEXCOORD3; float3 current:TEXCOORD4;};
  CBUFFER_START(UnityPerMaterial)
- float4 _ShallowColor,_DeepColor; float _LayerMode,_ClimateReady,_FreshWater;
+ float4 _ShallowColor,_DeepColor; float _LayerMode,_FreshWater;
  float _OceanOptics,_Visibility,_ShelfDepth,_WaveStrength,_SeaRadius,_RippleScale,_RippleDetail;
+ float4 _OrbitColor,_SandColor,_FoamColor;
+ float _ShoreWaveWidth,_RainRingSpacing;
  CBUFFER_END
- TEXTURE2D(_ClimateMap); SAMPLER(sampler_ClimateMap);
+ float _PlanetVisualRain;
  TEXTURE2D(_OreMap); SAMPLER(sampler_OreMap);
  V vert(A i) { V o; o.positionWS=TransformObjectToWorld(i.positionOS.xyz); o.positionCS=TransformWorldToHClip(o.positionWS); o.positionOS=i.positionOS.xyz; o.normalWS=TransformObjectToWorldNormal(i.normalOS);o.waterBed=i.color.rg;o.current=i.current;return o; }
 
@@ -57,10 +64,9 @@ Shader "DarwinPark/PlanetOcean"
   return float3(wave*crossWave,curl,highlight);
  }
 
- float3 FreshRipples(V i)
+ float3 FreshRipples(V i,float footprint)
  {
-  // Cross-fade two advecting phases so the current stays continuous when the animation wraps.
-  float footprint=max(length(ddx(i.positionOS)),length(ddy(i.positionOS)));
+   // ★ 适配：交叉淡入淡出，让沿流向的波纹循环时保持连续。
   float visibility=1-smoothstep(.14,.54,footprint);
   if(visibility<=0)return 0;
   float phase=frac(_Time.y*.28);
@@ -70,9 +76,34 @@ Shader "DarwinPark/PlanetOcean"
   return lerp(a,b,abs(2*phase-1))*visibility;
  }
 
- // ★ 修复（防Bug回归）：河湖和海面共享程序化三维纹理及动画，不为每段河流新增更新脚本或贴图接缝。
- float3 WaterNormal(V i,float3 radial)
+ // ★ 新增：在三维网格中取一个落点，投到水面切平面。雨圈随星球旋转，不跟随相机滑动。
+ float RainRings(float3 position,float footprint,float rain)
  {
+  float spacing=max(.1,_RainRingSpacing);
+  float visibility=1-smoothstep(.025,.11,footprint/spacing);
+  [branch] if(rain<=.002 || visibility<=0) return 0;
+  float3 grid=position/spacing;
+  float3 cell=floor(grid);
+  float seed=SurfaceHash(cell);
+  float3 center=.23+.54*float3(seed,SurfaceHash(cell+11.7),SurfaceHash(cell+39.1));
+  float3 offset=frac(grid)-center;
+  float3 radial=normalize(position);
+  float height=dot(offset,radial);
+  float radius=length(offset-height*radial);
+  float phase=frac(_Time.y*lerp(.66,1.17,seed)+seed*8.31);
+  float edge=abs(radius-lerp(.02,.16,phase));
+  float band=1-smoothstep(.005,.015+footprint/spacing*.35,edge);
+  float slice=1-smoothstep(.07,.21,abs(height));
+  float3 cubeEdge=min(frac(grid),1-frac(grid));
+  float cellFade=smoothstep(0,.10,min(cubeEdge.x,min(cubeEdge.y,cubeEdge.z)));
+  return band*slice*cellFade*(1-phase)*visibility*rain;
+ }
+
+ // ★ 修复（防Bug回归）：河湖和海面共享程序化三维纹理及动画，不为每段河流新增更新脚本或贴图接缝。
+ float3 WaterNormal(V i,float3 radial,float footprint)
+ {
+  // ★ 适配：远景不计算已淡出的波纹，三种水面细节共用像素覆盖范围。
+  [branch] if(footprint>=2)return radial;
   // ★ 新增：局部三维波纹随星球旋转，无贴图接缝，且不会移动物理水位。
   float time = _Time.y;
   float3 p = i.positionOS;
@@ -80,10 +111,13 @@ Shader "DarwinPark/PlanetOcean"
                       sin(dot(p,float3(.18,.47,.59))-time*1.2),
                       sin(dot(p,float3(.38,-.29,.53))+time*.8));
   // ★ 新增：细波纹叠加慢波，导数过滤分别限制细节频率，避免只有大片平滑高光而看不见纹理。
-  float footprint = max(length(ddx(p)),length(ddy(p)));
-  float3 q=p*_RippleScale;
-  float3 detail=float3(sin(dot(q,float3(.81,.31,.22))+time*2.8),sin(dot(q,float3(.24,.73,.46))-time*2.1),sin(dot(q,float3(.39,-.42,.67))+time*2.4));
-  wave+=detail*_RippleDetail*(1-smoothstep(.2,.8,footprint*_RippleScale));
+  float detailStrength=_RippleDetail*(1-smoothstep(.2,.8,footprint*_RippleScale));
+  [branch] if(detailStrength>0)
+  {
+   float3 q=p*_RippleScale;
+   float3 detail=float3(sin(dot(q,float3(.81,.31,.22))+time*2.8),sin(dot(q,float3(.24,.73,.46))-time*2.1),sin(dot(q,float3(.39,-.42,.67))+time*2.4));
+   wave+=detail*detailStrength;
+  }
   wave = TransformObjectToWorldDir(wave,false);
   // ★ 新增：远处波纹逐渐收敛，避免全球视角出现高频闪烁。
   float waveStrength = _WaveStrength * (1-smoothstep(.4,2,footprint));
@@ -93,7 +127,8 @@ Shader "DarwinPark/PlanetOcean"
  half4 FreshWaterSurface(V i)
  {
   float3 radial=normalize(i.normalWS),sun=GetMainLight().direction;
-  float3 normal=WaterNormal(i,radial),view=GetWorldSpaceNormalizeViewDir(i.positionWS);
+  float footprint=max(length(ddx(i.positionOS)),length(ddy(i.positionOS)));
+  float3 normal=WaterNormal(i,radial,footprint),view=GetWorldSpaceNormalizeViewDir(i.positionWS);
   float night=PlanetNightFactor(i.positionOS,sun),light=saturate(dot(radial,sun));
   float shelf=smoothstep(0,max(.01,_ShelfDepth),i.waterBed.x);
   float3 water=lerp(_ShallowColor.rgb,_DeepColor.rgb,shelf);
@@ -105,12 +140,21 @@ Shader "DarwinPark/PlanetOcean"
   return half4(ApplyPopulationRange(color,i.positionOS),1);
  }
 
+ float3 WaterDepthColor(float depth,float orbit)
+ {
+  float shelf=smoothstep(0,max(.01,_ShelfDepth)*lerp(1,1.8,orbit),depth);
+  float bathymetry=lerp(1.17,.73,smoothstep(4,34,depth));
+  float3 deep=lerp(_DeepColor.rgb,_OrbitColor.rgb*bathymetry,orbit);
+  return lerp(_ShallowColor.rgb,deep,shelf);
+ }
+
  half4 OceanSurface(V i, bool frontFace, bool freshWater)
  {
   // ★ 新增：从海底高度取得海岸带，从场景深度取得海面到海床或生物的实际视线距离。
   float3 radial = normalize(i.normalWS);
   if(freshWater)radial=normalize(lerp(TransformObjectToWorldDir(normalize(i.positionOS)),radial,.4));
-  float3 sun = GetMainLight().direction;
+  Light mainLight=GetMainLight();
+  float3 sun=mainLight.direction;
   float3 view = GetWorldSpaceNormalizeViewDir(i.positionWS);
   float3 cameraOS = TransformWorldToObject(GetCameraPositionWS());
   bool underwater = freshWater ? !frontFace : dot(cameraOS,cameraOS) < _SeaRadius*_SeaRadius;
@@ -127,11 +171,20 @@ Shader "DarwinPark/PlanetOcean"
   else if(freshWater) path = min(path,i.waterBed.x/max(.12,abs(dot(radial,view))));
   float opacity = 1-exp2(-2.3 * path / max(.01,_Visibility));
 
-  float3 normal = WaterNormal(i,radial);
+  float viewDistance=distance(GetCameraPositionWS(),i.positionWS);
+  float farWater=smoothstep(70,210,viewDistance);
+  float footprint=max(length(ddx(i.positionOS)),length(ddy(i.positionOS)));
+  float3 normal=WaterNormal(i,radial,footprint);
+  if(!freshWater&&!underwater)
+  {
+   // ★ 修复：远景浅滩保留水色和真实海岸轮廓，海床只在近景透出。
+   opacity=max(opacity,.96*farWater);
+   normal=normalize(lerp(normal,radial,.9*farWater));
+  }
   float3 currentRipples=0;
   if(freshWater)
   {
-   currentRipples=FreshRipples(i)*saturate(length(i.current)*2);
+   currentRipples=FreshRipples(i,footprint)*saturate(length(i.current)*2);
    float3 stream=TransformObjectToWorldDir(i.current,false);
    normal=normalize(normal+.10*(stream*currentRipples.y+cross(radial,stream)*currentRipples.x));
   }
@@ -139,27 +192,59 @@ Shader "DarwinPark/PlanetOcean"
   normal *= underwater ? -1 : 1;
   float fresnel = .025 + .8 * pow(1-saturate(dot(normal,view)),5);
   float light = saturate(dot(radial,sun));
-  float night = PlanetNightFactor(i.positionOS,sun);
-  float shelf = smoothstep(0,max(.01,_ShelfDepth),i.waterBed.x);
-  float3 water = lerp(_ShallowColor.rgb,_DeepColor.rgb,shelf)*lerp(.55,1.12,light)*night;
-  if(freshWater) water*=1+.19*currentRipples.x+.11*currentRipples.y;
-  float3 reflection = lerp(water,float3(.22,.43,.58)*night,.55) * (1+rippleLight*.8);
+  float night = PlanetSurfaceNightFactor(i.positionOS,sun,i.positionWS);
+  float bedDepth=max(0,i.waterBed.x);
+  float orbit=freshWater?0:smoothstep(115,420,viewDistance);
+  float3 baseWater=WaterDepthColor(bedDepth,orbit);
+  if(!freshWater)baseWater=lerp(baseWater,_SandColor.rgb,(1-smoothstep(.025,.36,bedDepth))*(1-farWater));
+  float directLight=dot(mainLight.color,float3(.2126,.7152,.0722))/3;
+  float shade=.55+.57*light*directLight;
+  float3 water=baseWater*shade*night;
+  float3 p=i.positionOS;
+  float pools=sin(dot(p,float3(.126,-.083,.153))+sin(dot(p,float3(.21,.19,-.14))+_Time.y*.16));
+  water*=1+pools*.21*(1-orbit);
+  water*=lerp(float3(1,1,1),float3(.48,.65,1.07),_PlanetVisualRain*(1-orbit));
+  if(freshWater) water*=1+.16*currentRipples.x+.08*currentRipples.y;
+  float3 reflection=lerp(water,float3(.13,.31,.46)*night,.37)*(1+rippleLight*.8);
   float3 halfDir = SafeNormalize(sun+view);
-  float glint = underwater ? 0 : .55*pow(saturate(dot(normal,halfDir)),100)*light*night;
+  float glint = underwater ? 0 : .21*pow(saturate(dot(normal,halfDir)),100)*light*night*directLight;
   float alpha = saturate(opacity+(1-opacity)*fresnel);
   float3 surface=lerp(water,reflection,fresnel);
-  float shoreline=freshWater?smoothstep(0,.42,i.waterBed.y):1;
-  if(freshWater&&!underwater)
+  float3 rainTint=0;
+  float shoreline=freshWater?smoothstep(0,.20,i.waterBed.y):1;
+  if(freshWater)
   {
-   // Fragmented foam is restricted to the shallow banks and moves with the channel.
-   float shore=smoothstep(.015,.09,i.waterBed.x)*(1-smoothstep(.15,.6,i.waterBed.x));
-   float foam=shore*smoothstep(.17,.70,currentRipples.z);
-   surface=lerp(surface,float3(.54,.77,.76)*night*lerp(.40,1,light),foam*.64);
-   surface+=float3(.12,.25,.31)*currentRipples.z*night*lerp(.45,1,light);
-   alpha=saturate(alpha+foam*.26);
+   // ★ 修复：河道随远景保留最低可见度，避免气候图中连续的水系在普通地图里被河床吞没。
+   alpha=max(alpha,farWater*.66*smoothstep(.008,.15,bedDepth));
+  }
+  if(!underwater)
+  {
+   // ★ 新增：水深等值线限制岸浪宽度，三维噪声打断白边；远景保留连续的青色大陆架。
+   float width=max(.01,_ShoreWaveWidth)*(freshWater?.65:1);
+   float nearShore=(1-orbit)*(1-smoothstep(.22,.85,footprint));
+   float foam=0;
+   [branch] if(nearShore>.002 && bedDepth>0 && bedDepth<width*1.5)
+   {
+    float breakup=SurfaceNoise(p*1.17);
+    float rolling=sin(_Time.y*1.7+dot(p,float3(.13,.31,.22)));
+    float distanceToWave=abs(bedDepth/width-(.53+.15*rolling+.28*(breakup-.5)));
+    foam=(1-smoothstep(.085,.29,distanceToWave))*smoothstep(.27,.72,breakup)*nearShore;
+   }
+   float rain=_PlanetVisualRain;
+   [branch] if(_DisasterRegionCount>0&&farWater<1)
+   {
+    float coverage;
+    int eventWeather=RegionWeather(normalize(p),coverage);
+    if(eventWeather>=0)rain=lerp(rain,eventWeather==0?1:0,coverage);
+   }
+   float rings=_PlanetDayNight.w<.5?RainRings(p,footprint,rain):0;
+   float sprayLight=lerp(.046,1,night)*shade;
+   surface=lerp(surface,_FoamColor.rgb*sprayLight,foam*.78);
+   alpha=saturate(alpha+foam*.58);
+   rainTint=_FoamColor.rgb*rings*lerp(.10,.53,night)*shade;
   }
   alpha*=shoreline;
-  return half4(ApplyPopulationRange(surface,i.positionOS)*alpha+glint*shoreline,alpha);
+  return half4(ApplyPopulationRange(surface,i.positionOS)*alpha+(glint+rainTint)*shoreline,alpha);
  }
 
  half4 frag(V i, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC):SV_Target {
@@ -170,8 +255,10 @@ Shader "DarwinPark/PlanetOcean"
   float3 d=normalize(i.positionOS);
   float2 uv=float2(atan2(d.x,d.z)/6.2831853+.5,asin(clamp(d.y,-1,1))/3.14159265+.5);
   float3 color=lerp(_ShallowColor.rgb,_DeepColor.rgb,smoothstep(0,_OceanOptics>.5?_ShelfDepth:1,i.waterBed.x));
+  if(_LayerMode>3.5)return half4(lerp(float3(.10,.19,.23),float3(.025,.080,.13),smoothstep(0,18,i.waterBed.x)),1);
   if(_LayerMode>2.5) return half4(lerp(float3(.02,.02,.02),float3(1,.85,0),SAMPLE_TEXTURE2D(_OreMap,sampler_OreMap,uv).r),1);
-  if(_LayerMode>1.5 && _ClimateReady>.5) color=SAMPLE_TEXTURE2D(_ClimateMap,sampler_ClimateMap,uv).rgb;
+  // ★ 修复：气候模式也按真实海面网格着色，气候栅格不再把陆色色块盖在海上。
+  if(_LayerMode>1.5)color=WaterDepthColor(max(0,i.waterBed.x),smoothstep(115,420,distance(GetCameraPositionWS(),i.positionWS)));
   float3 sun=GetMainLight().direction;float light=saturate(dot(normalize(i.normalWS),sun));
   // ★ 修复（防Bug回归）：普通观察显示真实夜半球，数据图层维持原亮度，避免读图困难。
   float night=_LayerMode<.5?PlanetNightFactor(i.positionOS,sun):1;

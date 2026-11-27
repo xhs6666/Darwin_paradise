@@ -27,6 +27,7 @@ namespace DarwinPark.Entities.Vitals
         private bool _loggedMissingConfig;
 
         public float CurrentTemperature { get; private set; }
+        internal bool HasTemperatureReading {get;private set;}
         public float CurrentHumidity { get; private set; }
         public bool IsDrowning { get; private set; }
         // ★ 修复（防Bug回归）：AI 和手动行动共用实时水位判断，不能用上一帧的溺水伤害状态允许水中奔跑。
@@ -90,6 +91,7 @@ namespace DarwinPark.Entities.Vitals
         }
         public void CopySharedReadings(EntityEnvironmentHazard source)
         {
+            HasTemperatureReading=source.HasTemperatureReading;
             CurrentTemperature=source.CurrentTemperature;CurrentHumidity=source.CurrentHumidity;IsDrowning=source.IsDrowning;StressLevel=source.StressLevel;
             _genes.ApplyEnvironmentPressure(source._genes.EnvironmentGeneSuppression,source._genes.EnvironmentMutationChance,source._genes.EnvironmentGeneId,source._genes.EnvironmentAdaptationTarget);
         }
@@ -136,9 +138,7 @@ namespace DarwinPark.Entities.Vitals
 
             if (PlanetClimateSystem.Instance != null)
             {
-                var climate = PlanetClimateSystem.Instance.GetClimateAt(transform.position);
-                temperature = climate.Temperature;
-                humidity = climate.Humidity;
+                PlanetClimateSystem.Instance.GetTemperatureHumidity(transform.position,out temperature,out humidity);
             }
             else if (ServiceLocator.TryGet<EnvironmentSystem>(out var env))
             {
@@ -148,6 +148,7 @@ namespace DarwinPark.Entities.Vitals
             }
             else
             {
+                HasTemperatureReading=false;
                 _temperatureDamageScale = 0f;
                 _lastTemperatureSeverity = 0f;
                 _adaptationFactor = 0f;
@@ -156,6 +157,7 @@ namespace DarwinPark.Entities.Vitals
                 return;
             }
 
+            HasTemperatureReading=true;
             CurrentTemperature = temperature;
             CurrentHumidity = humidity;
             _isColdHazard = temperature < _config.coldThreshold;

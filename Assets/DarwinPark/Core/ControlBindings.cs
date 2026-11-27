@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace DarwinPark.Core
 {
-    public enum ControlAction { Forward, Back, Left, Right, Jump, Attack, ReleaseCursor, ExitView, ReleaseEnergy, Pause, WorldPause, Rts, CycleLayer, ClearLayer, ToggleBottomBar }
+    public enum ControlAction { Forward, Back, Left, Right, Jump, Attack, ReleaseCursor, ExitView, ReleaseEnergy, Pause, WorldPause, Rts, CycleLayer, ClearLayer, ToggleBottomBar, CameraFill }
     // ★ 新增：所有可改键输入共用同一份绑定；只保存本机偏好，联机指令仍由房主验证权限。
     public static class ControlBindings
     {
@@ -12,7 +12,7 @@ namespace DarwinPark.Core
         [Serializable] public sealed class Data { public Entry[] bindings; }
         private const string Preference="DarwinPark.Controls.v1";
         private static Dictionary<ControlAction,KeyCode> _keys;
-        public static readonly string[] Labels={"前进","后退","向左","向右","跳跃","攻击","按住释放鼠标","退出实体操控","吐出能量块","暂停 / 继续","星球视角暂停","切换 RTS","切换图层","取消图层显示","显示 / 隐藏底部控制栏"};
+        public static readonly string[] Labels={"前进","后退","向左","向右","跳跃","攻击","按住释放鼠标","退出实体操控","吐出能量块","暂停 / 继续","星球视角暂停","切换 RTS","切换图层","取消图层显示","显示 / 隐藏底部控制栏","镜头补光"};
         private static Dictionary<ControlAction,KeyCode> Defaults()
         {
             var asset=Resources.Load<TextAsset>("control_bindings");
@@ -31,12 +31,22 @@ namespace DarwinPark.Core
             {
                 var saved=JsonUtility.FromJson<Data>(PlayerPrefs.GetString(Preference));
                 var proposed=new Dictionary<ControlAction,KeyCode>(_keys);
-                bool includesBottomBar=false;
+                bool includesBottomBar=false,includesCameraFill=false;
                 foreach(var entry in saved.bindings)
                 {
+                    // ★ 适配：移除旧调速动作时保留玩家其余按键。
+                    if(entry.action=="SlowerTime"||entry.action=="FasterTime")continue;
                     if(!Enum.TryParse(entry.action,out ControlAction action)||!Enum.IsDefined(typeof(ControlAction),action)||!Enum.TryParse(entry.key,out KeyCode key)||!Valid(key))throw new FormatException("无效按键");
                     proposed[action]=key;
                     includesBottomBar|=action==ControlAction.ToggleBottomBar;
+                    includesCameraFill|=action==ControlAction.CameraFill;
+                }
+                // ★ 适配：旧版图层默认键 L 让给补光，其余自定义键保留。
+                if(!includesCameraFill)
+                {
+                    if(proposed[ControlAction.CycleLayer]==KeyCode.L)
+                        proposed[ControlAction.CycleLayer]=Unused(proposed,ControlAction.CycleLayer,KeyCode.K,KeyCode.F8,KeyCode.F7);
+                    proposed[ControlAction.CameraFill]=Unused(proposed,ControlAction.CameraFill,KeyCode.L,KeyCode.F8,KeyCode.F7,KeyCode.F6);
                 }
                 if(!includesBottomBar)
                 {
@@ -67,6 +77,9 @@ namespace DarwinPark.Core
             var key=Get(action);return Input.GetKey(key)||key==KeyCode.LeftAlt&&Input.GetKey(KeyCode.RightAlt);
         }
         public static bool Down(ControlAction action)=>Input.GetKeyDown(Get(action));
+        public static bool ShiftHeld=>Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
+        public static bool CtrlHeld=>Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl);
+        public static float WheelAmount(Vector2 wheel)=>Mathf.Abs(wheel.y)>=.001f?wheel.y:wheel.x;
         // 空格可分别承担星球暂停和实体跳跃；其他同时生效的操作不能绑定同一个键。
         private static bool Overlaps(ControlAction a,ControlAction b)=>a!=ControlAction.WorldPause&&b!=ControlAction.WorldPause||a>=ControlAction.Rts||b>=ControlAction.Rts||a==ControlAction.Pause||b==ControlAction.Pause;
         private static bool SameKey(KeyCode a,KeyCode b)=>(a==KeyCode.RightAlt?KeyCode.LeftAlt:a)==(b==KeyCode.RightAlt?KeyCode.LeftAlt:b);
@@ -86,7 +99,7 @@ namespace DarwinPark.Core
         public static void RestoreDefaults(){_keys=Defaults();Save();}
         public static string Display(ControlAction action)
         {
-            var key=Get(action);return key==KeyCode.Mouse0?"鼠标左键":key==KeyCode.Mouse1?"鼠标右键":key==KeyCode.Mouse2?"鼠标中键":key==KeyCode.Space?"空格":key.ToString();
+            var key=Get(action);return key==KeyCode.Mouse0?"鼠标左键":key==KeyCode.Mouse1?"鼠标右键":key==KeyCode.Mouse2?"鼠标中键":key==KeyCode.Space?"空格":key==KeyCode.Minus?"-":key==KeyCode.Equals?"=":key.ToString();
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] public static void ClearCache()=>_keys=null;
     }

@@ -93,7 +93,7 @@ namespace DarwinPark.EditorTools
             Check((int)typeof(SimulationControlPanel).GetField("_currentPage",Private).GetValue(panel)==1,"旧回调丢失后读档仍重建底栏实际点击事件");
             Check(root.MainCanvas.GetComponentsInChildren<RectTransform>().Count(r=>r.name=="BottomPanel")==1,"读档只保留一个活动底栏，不叠加旧遮罩");
             var list=root.MainCanvas.GetComponentsInChildren<Button>().Single(b=>b.name=="AllPopulations");Click(list);yield return null;Check(PopulationWorkbench.Instance?.Visible==true,"存档加载后种群列表实际点击打开");PopulationWorkbench.Instance.Close();yield return null;Dump("population closed");
-            var previous=(Button)typeof(SimulationControlPanel).GetField("_tabPrevBtn",Private).GetValue(panel);Click(previous);yield return null;
+            var previous=((Button[])typeof(SimulationControlPanel).GetField("_pageTabs",Private).GetValue(panel))[0];Click(previous);yield return null;
             yield return null;yield return null;
             // ★ 新增：分别覆盖宽屏与窄屏入口，布局调整只属于测试，最后恢复，不用窗口碰巧足够宽作为隐含前提。
             var filter=root.MainCanvas.GetComponentInChildren<MapEntityGeneFilterUI>();var launch=filter.GetComponentsInChildren<Button>(true).Single(b=>b.name=="OpenEntityFilter");var statistics=filter.GetComponent<MapEntityStatisticsUI>();float originalLeft=statistics.leftOffset,originalMinimum=filter.minimumWidth;

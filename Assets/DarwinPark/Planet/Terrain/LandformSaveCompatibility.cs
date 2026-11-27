@@ -7,6 +7,11 @@ namespace DarwinPark.Planet
     public static class LandformSaveCompatibility
     {
         [Serializable]private sealed class Envelope{public LandformSettings landforms=null;public LandNavigationSettings navigation=null;}
+        public static int ReadVersion(string json)
+        {
+            var landforms=JsonUtility.FromJson<Envelope>(json)?.landforms;
+            return landforms?.enabled==true?landforms.version:0;
+        }
         public static void Validate(string json)
         {
             if(json.Contains("\"navigation\""))
@@ -28,6 +33,35 @@ namespace DarwinPark.Planet
             if(value.version>=3&&(value.riverMaximumWidth<value.riverHalfWidth||value.riverWidthExponent>1||value.channelSmoothing>.5f||value.basinCount<0||value.basinCount>128||value.basinCandidates<value.basinCount||value.basinCandidates>16384||value.basinRadius<=0||value.basinLakeDepth<=value.lakeMinimumDepth||value.basinSeparation<2))throw new InvalidDataException("新版水系或盆地配置无效");
             if(value.version>=3&&(value.riverCurveSegments<1||value.riverCurveSegments>8||value.riverCurveStrength>.4f))throw new InvalidDataException("河道曲线细分或弯曲强度无效");
             if(value.version>=3&&(value.basinAspectRatio<.25f||value.basinAspectRatio>1||value.basinIrregularity>.4f))throw new InvalidDataException("盆地长宽比或岸线扰动无效");
+            // ★ 适配：存档读入和升级副本共用相同的新版生成边界。
+            if(value.version>=7&&(value.annualRainfallScale<=0||value.annualRainfallScale>20000||value.annualRainfallMinimum>1000||
+                value.rainfallCurve<=0||value.rainfallCurve>8||value.annualEvaporation<=0||value.annualEvaporation>10000||
+                value.infiltration>=1||value.riverRunoffReference<=0||value.seasonalRainSwing>2||value.seasonalTemperatureSwing>60||
+                value.desertAridity>=value.steppeAridity||value.steppeAridity>1||value.isolatedMountainCount<0||
+                value.mountainCandidateCount<value.isolatedMountainCount||value.mountainCandidateCount>4096||value.isolatedMountainCount>128||
+                value.mountainMinimumLength<=0||value.mountainMaximumLength<value.mountainMinimumLength||value.mountainMaximumLength>.35f||
+                value.mountainCrossSection<=0||value.mountainCrossSection>.15f||value.mountainRelief<=0||value.mountainRelief>.6f||
+                value.mountainBend>.75f))throw new InvalidDataException("月气候或独立山脉配置无效");
+            if(value.version>=8&&(value.riverHeadwaterFactor<=0||value.riverHeadwaterFactor>1||
+                value.riverWidthFactor<=0||value.riverWidthFactor>1||value.riverChannelDepth<=0||
+                value.riverBankShoulder<=0||value.riverCoastalDepth<=0||value.riverCoastalDepth>value.riverChannelDepth||
+                value.riverSourceExtensionFactor<=0||value.riverSourceExtensionFactor>1||
+                value.minimumRiverNetworkSegments<1||value.minimumRiverNetworkSegments>16))
+                throw new InvalidDataException("新版河网阈值、宽度或河床深度无效");
+            if(value.version>=9&&(value.continentFrequency<=0||value.reliefFrequency<=value.continentFrequency||
+                value.detailFrequency<=value.reliefFrequency||value.detailFrequency>180||
+                value.continentAmplitude<=0||value.continentAmplitude+value.reliefAmplitude+value.detailAmplitude>1||
+                value.reliefAmplitude<=0||value.detailAmplitude<=0||value.baseConvolutionPasses<1||value.baseConvolutionPasses>4||
+                value.baseConvolutionStrength<=0||value.baseConvolutionStrength>1||
+                value.drainageConvolutionStrength<=0||value.drainageConvolutionStrength>1||
+                value.riverNoiseFrequency<=0||value.riverNoiseFrequency>180||value.riverWidthVariation> .5f))
+                throw new InvalidDataException("三层柏林噪声或地形卷积参数无效");
+            // ★ 适配：限制板块遍历量和边界宽度，拒绝导致无效造山参数的存档。
+            if(value.version>=10&&(value.tectonicPlateCount<3||value.tectonicPlateCount>32||
+                value.plateBoundaryDegrees<1||value.plateBoundaryDegrees>18||
+                value.plateUplift>1||value.plateRiftDepth>.5f||value.plateBoundaryBend>1||
+                value.plateBoundaryNoiseFrequency<=0||value.plateBoundaryNoiseFrequency>40))
+                throw new InvalidDataException("板块造山配置无效");
         }
         public static void Restore(PlanetTerrainMeshBuilder builder,string json)
         {if(!json.Contains("\"landforms\""))builder.landforms=new LandformSettings{enabled=false};if(!json.Contains("\"navigation\""))builder.navigation=new LandNavigationSettings();}

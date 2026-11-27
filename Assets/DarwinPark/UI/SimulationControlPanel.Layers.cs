@@ -16,10 +16,10 @@ namespace DarwinPark.UI
             foreach (Transform child in parent.transform) Destroy(child.gameObject);
 
             var grid = parent.AddComponent<GridLayoutGroup>();
-            grid.cellSize = new Vector2(60, 60);
-            grid.spacing = new Vector2(10, 10);
+            grid.cellSize = new Vector2(51, 50);
+            grid.spacing = new Vector2(6, 9);
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            grid.constraintCount = 3;
+            grid.constraintCount = 4;
             grid.childAlignment = TextAnchor.MiddleCenter;
 
             // ★ 修复 2：使用 HashSet 去重，防止扫描到相同名字的图片生成两遍
@@ -45,6 +45,7 @@ namespace DarwinPark.UI
             foreach (var id in orderedIds)
             {
                 string displayName=id.Replace("layer_", "");
+                if(id=="layer_koppen")displayName="柯本";
                 foreach(var layer in UIVisualTheme.Data.layerButtons)if(layer.id==id)displayName=layer.label;
                 CreateLayerIcon(parent.transform, id, displayName);
             }
@@ -62,14 +63,12 @@ namespace DarwinPark.UI
 
             if (sprite != null)
             {
-                UIVisualTheme.AddIcon(btnGO.transform,iconId,new Vector2(30,30),new Vector2(0,6),new Vector2(.5f,.5f)).color=UIVisualTheme.Muted;
+                UIVisualTheme.AddIcon(btnGO.transform,iconId,new Vector2(24,24),new Vector2(0,7),new Vector2(.5f,.5f)).color=UIVisualTheme.Muted;
             }
             var txt = UIFactory.NewText("Txt", btnGO.transform, fallbackText, 12, TextAnchor.LowerCenter);
             UIFactory.Stretch(txt.rectTransform,2,4);
-            // ★ 适配：新按钮使用网格的下方空位，原三个按钮仍由原三列布局定位。
             if(iconId=="layer_population")
-            {var element=btnGO.AddComponent<LayoutElement>();element.ignoreLayout=true;var rt=btnGO.GetComponent<RectTransform>();rt.anchorMin=rt.anchorMax=new Vector2(.5f,.5f);rt.sizeDelta=new Vector2(60,44);rt.anchoredPosition=new Vector2(0,-62);
-             btnGO.AddComponent<RightClickHandler>().OnRightClick+=PopulationRangeLayer.ToggleStyle;}
+                btnGO.AddComponent<RightClickHandler>().OnRightClick+=PopulationRangeLayer.ToggleStyle;
 
             // 绑定点击事件
             btnGO.GetComponent<Button>().onClick.AddListener(() => OnLayerClicked(iconId));
@@ -118,20 +117,25 @@ namespace DarwinPark.UI
             var planet = GameObject.Find("Planet");
             if (planet != null)
             {
+                bool flowLayer=layerId=="layer_winds"||layerId=="layer_currents";
+                var flow=planet.GetComponent<PlanetFlowLayer>();
+                if(flowLayer)(flow??planet.AddComponent<PlanetFlowLayer>()).Show(layerId=="layer_winds");
+                else flow?.Hide();
                 var mr = planet.GetComponent<MeshRenderer>();
                 if (mr != null)
                 {
                     var block = new MaterialPropertyBlock();
                     mr.GetPropertyBlock(block);
 
-                    if (layerId == "layer_ore")
+                    if(flowLayer)block.SetFloat("_LayerMode",4f);
+                    else if (layerId == "layer_ore")
                     {
                         block.SetFloat("_LayerMode", 3f);
                         if (DarwinPark.Planet.PlanetOreSystem.Instance != null)
                             block.SetTexture("_OreMap", DarwinPark.Planet.PlanetOreSystem.Instance.OreMapTexture);
                     }
                     else if (layerId == "layer_terrain") block.SetFloat("_LayerMode", 1f);
-                    else if (layerId == "layer_climate")
+                    else if (layerId == "layer_climate"||layerId=="layer_koppen")
                     {
                         // ★ 修复：切到气候图层时确保气候图已生成并绑定。
                         // 旧版没挂 PlanetClimateMap，Shader 只能采样默认灰图，表现为整颗星球发白。
@@ -146,10 +150,14 @@ namespace DarwinPark.UI
                             block.SetFloat("_LayerMode", 2f);
                             // ★ 修复：统一写回贴图 + _ClimateReady + 温度编码范围，
                             // 避免在生成后新建的 block 覆盖掉温度编码参数。
-                            climateMap.ApplyToBlock(block);
+                            climateMap.ApplyToBlock(block,layerId=="layer_koppen");
                         }
                     }
-                    else block.SetFloat("_LayerMode", 0f);
+                    else
+                    {
+                        block.SetFloat("_LayerMode", 0f);
+                        PlanetClimateMap.Instance?.ApplyToBlock(block);
+                    }
 
                     mr.SetPropertyBlock(block);
                 }

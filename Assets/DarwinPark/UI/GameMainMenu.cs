@@ -24,7 +24,7 @@ namespace DarwinPark.UI
         private string _worldName = "", _seed = "";
         private string _dayColor="#329AD9",_twilightColor="#FF7138",_nightColor="#02040B";
         private List<WorldSaveEntry> _saves = new List<WorldSaveEntry>();
-        private Vector2 _scroll;
+        private Vector2 _scroll,_createScroll;
         private int _settingsTab;
         private readonly ControlSettingsPage _controls=new ControlSettingsPage();
         private Vector2 _settingsScroll;
@@ -99,11 +99,12 @@ namespace DarwinPark.UI
             // ★ 修复（防Bug回归）：Esc先收起下拉，不能同帧打开暂停菜单、关闭HUD后留下独立排序的列表。
             if(PlacementQuantityPopup.Visible){PlacementQuantityPopup.CloseAll();GameInputGate.ConsumeEscape();return;}
             if(RuntimeDropdownDismissal.CloseOpenPopups()){GameInputGate.ConsumeEscape();return;}
+            if(FindFirstObjectByType<WeatherDisasterPanel>()?.DismissActiveControls()==true){GameInputGate.ConsumeEscape();return;}
             if (!_visible && WorldRuntimeGate.Ready) ShowPause();
             else if (_visible && _page == "pause") Resume();
             else if (_visible && _page == "settings") ReturnFromSettings();
             // ★ 新增：Esc先取消删除确认，再从详情返回列表，不穿透到主菜单或游戏。
-            else if (_visible && _page == "savedetails") {if(_saveDetails.Confirming)_saveDetails.CancelConfirmation();else _page="saves";}
+            else if (_visible && _page == "savedetails") {if(_saveDetails.Upgrading)return;if(_saveDetails.Confirming)_saveDetails.CancelConfirmation();else {RefreshSaves();_page="saves";}}
             else if (_visible && _page == "multiplayer" && LanSession.Instance?.Online==true) LanSession.Instance.LeaveToMenu("已取消连接");
             else if (_visible && (_page == "saves" || _page == "create" || _page == "multiplayer")) _page = "main";
             GameInputGate.ConsumeEscape();
@@ -148,6 +149,7 @@ namespace DarwinPark.UI
             _seed = UnityEngine.Random.Range(1, int.MaxValue).ToString(); _worldName = "";
             _land = _session.defaultLand; _temperature = _session.defaultTemperature; _humidity = _session.defaultHumidity;
             ResetAtmosphereColors();
+            _createScroll=Vector2.zero;
             _message = ""; _page = "create";
         }
         private void TryStart(Action action)
@@ -172,12 +174,18 @@ namespace DarwinPark.UI
             if (_page == "tools") { _tools.Draw(new Rect(10, 10, Screen.width - 20, Screen.height - 20), () => { _tools.Close(); _page = "main"; }); return; }
             float width = Mathf.Min(_page == "saves" || _page=="savedetails" ? 650 : _page == "main" ? 320 : 480, Screen.width - 32);
             float height = Mathf.Min(_page == "create" || _page == "saves" || _page=="savedetails" ? 680 : 560, Screen.height - 32);
-            // ★ 适配：主菜单靠左留出星球动画，窄窗口保留居中与滚动，按钮不会裁掉。
-            float left = _page == "main" && Screen.width >= 900 ? Screen.width * .06f : (Screen.width - width) / 2;
-            // ★ 适配：严格沿用旧窗口的矩形；主菜单仅移除底板，不移动任何页面的屏幕位置。
+            // ★ 适配：宽屏主菜单按钮放在右侧，给左边的星球及太阳轨道留出空间。
+            bool rightAligned=_session.Busy||_page=="loading"||_page=="saves"||_page=="savedetails"||_page=="main"&&Screen.width>=900;
+            float left=rightAligned?Mathf.Max(16,Screen.width-width-Mathf.Clamp(Screen.width*.06f,16,96)):(Screen.width-width)*.5f;
             var menuRect=new Rect(left,(Screen.height-height)/2,width,height);
             // ★ 修复（防Bug回归）：滚动后屏幕外卡片仍有布局坐标，右键菜单背景不能误命中被裁掉的卡片。
             GUILayout.BeginArea(menuRect, _page=="main"?GUIStyle.none:GUI.skin.box);
+            if(_page=="create"&&!_session.Busy)
+            {
+                DrawCreateWindow();
+                GUILayout.EndArea();
+                return;
+            }
             _scroll = GUILayout.BeginScrollView(_scroll);
             GUILayout.Space(18);
             DrawPageHeading(); GUILayout.Space(22);
@@ -191,7 +199,6 @@ namespace DarwinPark.UI
                 if (RuntimeMenuTheme.MenuButton("退出游戏","exit")) Quit();
             }
             else if (_page == "saves") DrawSaves();
-            else if (_page == "create") DrawCreate();
             else if (_page == "pause")
             {
                 GUILayout.Label(_session.Current.name, new GUIStyle(RuntimeMenuTheme.Muted) { alignment = TextAnchor.MiddleCenter });
@@ -204,7 +211,8 @@ namespace DarwinPark.UI
                 GUILayout.Label("Esc  返回游戏",new GUIStyle(RuntimeMenuTheme.Muted){alignment=TextAnchor.MiddleCenter});
             }
             else if (_page == "multiplayer") {GetComponent<LanLobbyUI>().DrawJoin();Back("main");}
-            else if (_page == "savedetails") _saveDetails.Draw(_session.Current?.id,()=>{_page="saves";_scroll=Vector2.zero;},()=>{RefreshSaves();_page="saves";_scroll=Vector2.zero;_message="存档已删除，已保留恢复副本";},()=>{RefreshSaves();_page="saves";_scroll=Vector2.zero;_message="已从备份恢复为新存档，原存档保留";});
+            else if (_page == "savedetails") _saveDetails.Draw(_session.Current?.id,()=>{RefreshSaves();_page="saves";_scroll=Vector2.zero;},()=>{RefreshSaves();_page="saves";_scroll=Vector2.zero;_message="存档已删除，已保留恢复副本";},()=>{RefreshSaves();_page="saves";_scroll=Vector2.zero;_message="已从备份恢复为新存档，原存档保留";},
+                world=>TryStart(()=>_session.Open(world)));
             if (!string.IsNullOrEmpty(_message)) GUILayout.Label(_message, new GUIStyle(GUI.skin.label) { wordWrap = true });
             GUILayout.EndScrollView();
             if(_page=="saves"&&Event.current.type==EventType.Repaint)_saveHitViewport=GUIUtility.GUIToScreenRect(GUILayoutUtility.GetLastRect());
@@ -250,7 +258,12 @@ namespace DarwinPark.UI
                     var metadataRect=GUILayoutUtility.GetLastRect();RuntimeMenuTheme.Icon(new Rect(metadataRect.x,metadataRect.y,20,20),"leaf",UIVisualTheme.Accent);
                     float clockX=metadataRect.x+new GUIStyle(RuntimeMenuTheme.Muted).CalcSize(new GUIContent(seedText)).x+32;
                     RuntimeMenuTheme.Icon(new Rect(clockX,metadataRect.y,20,20),"clock",UIVisualTheme.Muted);
-                    if (RuntimeMenuTheme.Button("进入世界","play",true,38)) TryStart(() => _session.Open(WorldSaveStore.Read(entry.path)));
+                    // ★ 适配：旧档从列表进入详情升级，不会触发旧地貌加载。
+                    if (entry.RequiresTerrainUpgrade)
+                    {
+                        if(RuntimeMenuTheme.Button("需要升级 · 查看详情","save",true,38)){_saveDetails.Open(entry);_page="savedetails";_scroll=Vector2.zero;}
+                    }
+                    else if (RuntimeMenuTheme.Button("进入世界","play",true,38)) TryStart(() => _session.Open(WorldSaveStore.Read(entry.path)));
                 }
                 GUILayout.EndVertical();
                 // ★ 修复（防Bug回归）：只缓存 Repaint 完成后的整张卡片，标题、元数据和进入按钮共用同一点击区域。
@@ -262,6 +275,17 @@ namespace DarwinPark.UI
             }
             if (RuntimeMenuTheme.Button("刷新列表","refresh",false,36)) RefreshSaves();
             Back("main");
+        }
+        // ★ 修复（防Bug回归）：创建页独立保存纵向滚动，创建和返回按钮固定在窗底。
+        private void DrawCreateWindow()
+        {
+            DrawPageHeading();
+            _createScroll=GUILayout.BeginScrollView(_createScroll,false,false,GUIStyle.none,GUI.skin.verticalScrollbar,GUILayout.ExpandHeight(true));
+            DrawCreate();
+            if(!string.IsNullOrEmpty(_message))GUILayout.Label(_message,new GUIStyle(GUI.skin.label){wordWrap=true});
+            GUILayout.EndScrollView();
+            if(RuntimeMenuTheme.Button("创建并进入","play",true,46))TryStart(CreateWorldFromForm);
+            Back("saves");
         }
         private void DrawCreate()
         {
@@ -279,8 +303,7 @@ namespace DarwinPark.UI
             _twilightColor=AtmosphereField("晨昏",_twilightColor);
             _nightColor=AtmosphereField("夜间",_nightColor);
             if(RuntimeMenuTheme.Button("恢复默认配色",null,false,32))ResetAtmosphereColors();
-            if (RuntimeMenuTheme.Button("创建并进入","play",true,46))TryStart(CreateWorldFromForm);
-            Back("saves");
+
         }
         private void CreateWorldFromForm()=>_session.Create(_worldName,WorldSaveStore.SeedFromText(_seed),_land,_temperature,_humidity,
             AtmospherePalette.CreateSnapshot(_dayColor,_twilightColor,_nightColor));
@@ -335,7 +358,9 @@ namespace DarwinPark.UI
             GUILayout.BeginHorizontal();for(int i=0;i<names.Length;i++)if(GUILayout.Button(names[i],i==quality?RuntimeMenuTheme.Primary:GUI.skin.button,GUILayout.Height(36)))quality=i;GUILayout.EndHorizontal();
             if (quality != QualitySettings.GetQualityLevel()){QualitySettings.SetQualityLevel(quality,true);FramePacingSettings.Apply();}
             FramePacingSettings.Draw();
-            if (RuntimeMenuTheme.Button("保存设置","save",true,40)) { FramePacingSettings.Save(); PlayerPrefs.SetFloat("MasterVolume", _volume); PlayerPrefs.SetInt("FullScreen", Screen.fullScreen ? 1 : 0); PlayerPrefs.SetInt("QualityLevel", QualitySettings.GetQualityLevel()); PlayerPrefs.Save(); _message = "设置已保存"; }
+            GUILayout.Label($"视角移动速度 {Mathf.RoundToInt(OrbitCamera.MovementSpeed*100)}%");
+            OrbitCamera.MovementSpeed=RuntimeMenuTheme.Slider(OrbitCamera.MovementSpeed,.25f,3f);
+            if (RuntimeMenuTheme.Button("保存设置","save",true,40)) { FramePacingSettings.Save(); OrbitCamera.SaveMovementSpeed(); PlayerPrefs.SetFloat("MasterVolume", _volume); PlayerPrefs.SetInt("FullScreen", Screen.fullScreen ? 1 : 0); PlayerPrefs.SetInt("QualityLevel", QualitySettings.GetQualityLevel()); PlayerPrefs.Save(); _message = "设置已保存"; }
             GUILayout.Label("游戏数值配置："+GameplayTuning.FilePath,new GUIStyle(RuntimeMenuTheme.Muted){wordWrap=true});
             if(RuntimeMenuTheme.Button("重新载入数值配置",null,false,32)){GameplayTuning.Reload();_message="已载入有效配置；外部修改也会自动生效";}
         }

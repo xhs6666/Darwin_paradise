@@ -108,6 +108,8 @@ using DarwinPark.Genetics;
         {
             // ★ 适配：蚁群优先显示实际分工活动，避免工匠运输仍被标为普通巡逻。
             if(ColonyStatusPresentation.TryCurrent(entity,out string colony))return NutritionStatusPresentation.Append(entity,colony);
+            if(entity.Genes.Plant is PlantPhenology plant&&Core.OptionalComponent.Read<EggIncubation>(entity)?.Incubating!=true)
+                return NutritionStatusPresentation.Append(entity,plant.Label);
             var controller=entity.GetComponent<EntityStateController>();
             var registry=EntityStateRegistry.Current;
             var state=controller!=null?controller.Current:registry.Get(registry.defaultStateId);

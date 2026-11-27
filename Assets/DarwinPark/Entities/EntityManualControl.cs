@@ -22,6 +22,7 @@ namespace DarwinPark.Entities
         private DarwinPark.Entities.Vitals.EntityEnvironmentHazard _hazard;
         private Ray? _aimRay;
         private bool _attackQueued;
+        private LocomotionSettings _combatSettings;
         public float aimRayDistance=200f;
         // ★ 适配：判定框扩大由可编辑游戏配置统一控制，避免旧场景组件残留小半径。
         public float aimRadius=>GameplayTuning.Current.manualAimPadding;
@@ -30,6 +31,30 @@ namespace DarwinPark.Entities
         public void ClearAttack(){_attackQueued=false;AttackHeld=false;}
         public void SetAim(Ray ray){_aimRay=ray;}
         public DarwinEntity GetAttackTarget()=>_aimRay.HasValue?EntityAttackAim.Pick(gameObject,_aimRay.Value,aimRayDistance,aimRadius):null;
+
+        // ★ 修复（防Bug回归）：活动中枢可能被抑制，控制者仍可依照有效行动能力进行近战。
+        internal void AdvanceAttack(float dt)
+        {
+            if(!IsControlled||dt<=0||WorldAuthority.IsReplica)return;
+            _genes.AttackCooldown=Mathf.Max(0,_genes.AttackCooldown-dt);
+            if(_genes.AttackCooldown>0||(!_attackQueued&&!AttackHeld))return;
+            if(!ConsumeAttack()&&!AttackHeld)return;
+            if(!CanMove||!_aimRay.HasValue)return;
+
+            var actor=GetComponent<DarwinEntity>();
+            if(actor==null||!Ecology.AntColonyCombat.AllowsOffense(actor))return;
+            var tuning=GameplayTuning.Current;
+            float damage=_genes.GetAttribute("attack");
+            if(damage<=0)damage=tuning.manualUnarmedDamage;
+            else if(GeneCapabilities.Diet(_genes)=="herbivore")damage=Mathf.Min(damage,_combatSettings.grazeDamage);
+            if(damage<=0)return;
+
+            float reach=_combatSettings.attackReach+tuning.manualAttackReachBonus;
+            var target=EntityAttackAim.Pick(gameObject,_aimRay.Value,aimRayDistance,tuning.manualAimPadding,_genes,actor,_collider,reach);
+            if(target==null||Ecology.EntityCombat.Ensure(target.gameObject).Receive(actor,damage)<=0)return;
+            _genes.AttackCooldown=_combatSettings.attackInterval;
+            if(!Ecology.EcologyQueries.Alive(target))Ecology.AntColonyCombat.SettleSoldierAttack(_genes,target,true);
+        }
         public bool CanMove => _genes != null && !Ecology.EcologyMotion.Immobilized(_genes) &&
             GeneCapabilities.Active(_genes, BiologySettings.Current.locomotionGene) is { } action &&
             _genes.GetLogic(action.Gene) is LocomotionGeneLogic &&
@@ -57,6 +82,7 @@ namespace DarwinPark.Entities
         {
             Simulation.ActiveSimulationBatch.Invalidate(_genes);
             _planet=planet;_jump=GetComponent<EntityJumpMotor>();IsControlled=true;
+            _combatSettings=LocomotionSettings.Load();_genes.ManualControl=this;
             if(_gravity!=null)_gravity.ManualControl=this;
             SetInput(Vector3.zero,false);
         }
@@ -67,6 +93,7 @@ namespace DarwinPark.Entities
         public void Release()
         {
             SetInput(Vector3.zero, false);ClearAttack(); IsControlled = false; _aimRay=null;
+            if(_genes!=null&&_genes.ManualControl==this)_genes.ManualControl=null;
             if(_gravity!=null&&_gravity.ManualControl==this)_gravity.ManualControl=null;
             _jump?.Cancel();
             if (_body != null && !_body.isKinematic && _planet != null)

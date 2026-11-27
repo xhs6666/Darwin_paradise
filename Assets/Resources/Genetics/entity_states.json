@@ -1,6 +1,23 @@
 {
   "version": 1,
   "defaultStateId": "idle",
+  "plantPhenology": {
+    "version": 1,
+    "sourceGene": "gene_photosynthesis",
+    "sourceState": "photo",
+    "growingLabel": "营养生长",
+    "dormantLabel": "休眠",
+    "defenseLabel": "植物防御",
+    "dormantBelow": 5,
+    "resumeAbove": 9,
+    "coldSeconds": 30,
+    "warmSeconds": 30,
+    "dormantProduction": 0.5,
+    "dormantMetabolism": 0.6,
+    "defenseSeconds": 8,
+    "defenseRating": 18,
+    "defenseMetabolism": 1.2
+  },
   "states": [
     {
       "id": "idle",

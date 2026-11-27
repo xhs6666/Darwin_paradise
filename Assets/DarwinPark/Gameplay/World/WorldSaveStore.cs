@@ -30,6 +30,7 @@ using UnityEngine;
         // ★ 适配：代谢、生产、体型与繁殖周期采用同一世界快照，读档不会混用另一套平衡数值。
         public string ecologyBalanceSettings;
         public string atmospherePalette;
+        public DarwinPark.Planet.WeatherDisaster[] weatherDisasters;
         // ★ 适配：蚁群世界物件独立于存活实体保存，尸体和黄色能量块不会读档消失。
         public DarwinPark.Entities.Ecology.ColonyWorldState colony;
         // ★ 适配：存档内设置独立于全局偏好，旧档缺字段按版本标记补默认值。
@@ -47,7 +48,19 @@ using UnityEngine;
             return snapshot;
         }
     }
-    public sealed class WorldSaveEntry {public string path,name,error;public WorldSaveData data;}
+    public sealed class WorldSaveEntry
+    {
+        public string path,name,error;
+        public WorldSaveData data;
+        public int LandformVersion { get; private set; }
+        public bool RequiresTerrainUpgrade=>data!=null&&LandformVersion<DarwinPark.Planet.LandformSettings.CurrentVersion;
+        public void ReadSnapshot()
+        {
+            data=WorldSaveStore.Read(path);
+            LandformVersion=DarwinPark.Planet.LandformSaveCompatibility.ReadVersion(data.terrainParameters);
+            name=data.name;error=null;
+        }
+    }
     // ★ 新增：同目录临时文件+原子替换，失败保留原档和备份，加载先完整校验再清场。
     public static class WorldSaveStore
     {
@@ -79,7 +92,7 @@ using UnityEngine;
             foreach(var file in files)
             {
                 var entry=new WorldSaveEntry{path=file,name=Path.GetFileNameWithoutExtension(file)};
-                try{entry.data=Read(file);entry.name=entry.data.name;if(!seen.Add(entry.data.id))continue;}catch(Exception ex){entry.error=ex.Message;Debug.LogWarning("[存档] "+file+"："+ex.Message);}list.Add(entry);
+                try{entry.ReadSnapshot();if(!seen.Add(entry.data.id))continue;}catch(Exception ex){entry.data=null;entry.error=ex.Message;Debug.LogWarning("[存档] "+file+"："+ex.Message);}list.Add(entry);
             }
             return list.OrderByDescending(e=>File.GetLastWriteTimeUtc(e.path)).ToList();
         }
@@ -102,6 +115,7 @@ using UnityEngine;
             DarwinPark.Entities.Simulation.MutationRoundController.Validate(data.mutationRounds);
             // ★ 适配：删除名单与剩余时间必须在清场前校验。
             DarwinPark.Entities.Simulation.CorpseCleanupController.Validate(data.corpseCleanup);
+            DarwinPark.Planet.WeatherDisasters.Validate(data.weatherDisasters);
             // ★ 修复（防Bug回归）：在清理当前世界之前校验参数和基因 JSON，损坏存档不会先破坏现场。
             // ★ 适配：有界验证在清场前执行，旧档缺地貌字段仍可加载。
             DarwinPark.Planet.LandformSaveCompatibility.Validate(data.terrainParameters);
@@ -135,7 +149,7 @@ using UnityEngine;
                 if(entity.genome.Genes.Any(g=>!catalog.ContainsKey(g.DefinitionId)))throw new InvalidDataException("实体引用缺失基因");
                 // ★ 适配：外来卵不能略过后代基因校验；寄生宿主标识独立校验。
                 DarwinPark.Entities.Ecology.NutritionSaveValidation.Validate(entity.ecology,catalog.Keys);
-                if(entity.ecology!=null&&(!Guid.TryParseExact(entity.ecology.id,"N",out _)||!Finite(entity.ecology.evictionRemaining)||!Finite(entity.ecology.commandRemaining)||!Finite(entity.ecology.incubationRemaining)))throw new InvalidDataException("生态状态或实体标识无效");
+                if(entity.ecology!=null&&(!Guid.TryParseExact(entity.ecology.id,"N",out _)||!Finite(entity.ecology.evictionRemaining)||!Finite(entity.ecology.commandRemaining)||!Finite(entity.ecology.incubationRemaining)||!Finite(entity.ecology.plantConditionSeconds)||entity.ecology.plantConditionSeconds<0||!Finite(entity.ecology.plantDefenseRemaining)||entity.ecology.plantDefenseRemaining<0))throw new InvalidDataException("生态状态或实体标识无效");
             }
             var ids=data.entities.Where(e=>e.ecology!=null).Select(e=>e.ecology.id).ToList();
             if(ids.Count!=ids.Distinct().Count())throw new InvalidDataException("实体持久化标识重复");

@@ -9,6 +9,8 @@ namespace DarwinPark.Entities.Ecology
         public string id,groupId,mode,targetId,hostId;public long joinOrder;public bool leader,hasCenter,hostKinematic;
         // ★ 适配：独立实体状态按注册表 ID 持久化，不能用显示名称或基因值代替。
         public string entityStateId;
+        public bool plantDormant;
+        public float plantConditionSeconds,plantDefenseRemaining;
         // ★ 适配：固定分工、运输、孕育、巡逻休息与反击记忆成对保存。
         public AntColonyMemberSave ant;
         public PatrolRhythmSave patrol;
@@ -40,6 +42,7 @@ namespace DarwinPark.Entities.Ecology
             if(parasite!=null&&parasite.Host!=null){state.hostId=EcologyIdentity.Of(parasite.Host);state.hostOffset=parasite.Offset;state.hostKinematic=parasite.OriginalKinematic;state.hostDetected=parasite.DetectedByHost;state.hostDetectionRemaining=parasite.DetectionRemaining;}
             state.nutritionParasite=DarwinPark.Core.OptionalComponent.Read<NutritionParasite>(entity)?.Capture();state.nutritionParasiteCount=NutritionParasite.CountOn(entity);state.foreignEggs=entity.GetComponent<EggHostPregnancy>()?.Capture();
             state.entityStateId=DarwinPark.Core.OptionalComponent.Read<EntityStateController>(entity)?.Current.id;
+            entity.Genes.Plant?.Capture(state);
             state.ant=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(entity)?.Capture();state.patrol=DarwinPark.Core.OptionalComponent.Read<PatrolRhythm>(entity)?.Capture();state.combat=DarwinPark.Core.OptionalComponent.Read<CombatIntent>(entity)?.Capture();
             state.resourcePlan=EntityResourcePlan.Capture(entity.Genes);
             state.activityPlan=DarwinPark.Core.OptionalComponent.Read<EntityActivityPlan>(entity)?.Capture();
@@ -60,7 +63,10 @@ namespace DarwinPark.Entities.Ecology
             if(patrol!=null)PatrolRhythm.Ensure(entity.gameObject).Restore(patrol);
             if(incubationRemaining>0){(DarwinPark.Core.OptionalComponent.Read<EggIncubation>(entity)??entity.gameObject.AddComponent<EggIncubation>()).Begin(incubationRemaining);entity.GetComponent<EntityLifeCycle>()?.WaitForHatch();}
             DarwinPark.Core.OptionalComponent.Read<EntityStateController>(entity)?.Restore(entityStateId);
+            RestorePlant(entity);
         }
+        // ★ 适配：客户端可单独应用权威物候状态，避免每个网络帧重复恢复种群、宿主及任务。
+        public void RestorePlant(DarwinEntity entity)=>entity.Genes.Plant?.Restore(this);
         public void Resolve(DarwinEntity entity,Dictionary<string,DarwinEntity> entities)
         {
             entities.TryGetValue(targetId??"",out var target);DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(entity)?.RestoreTarget(target);

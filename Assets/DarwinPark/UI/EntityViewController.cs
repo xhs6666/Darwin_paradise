@@ -40,7 +40,7 @@ namespace DarwinPark.UI
             if (_active && (Target == null || !Target.isActiveAndEnabled ||
                 (Target.GetComponent<EntityStats>() is EntityStats stats && stats.TryGet("health",out float hp) && hp <= 0)))
             { ExitView(); return; }
-            if (GameInputGate.Blocked) return;
+            if(GameInputGate.Blocked){if(_active)_input.Suspend();return;}
             bool typing = IsTyping();
             // ★ 适配：有暂停菜单时 Esc 专用于暂停，Tab 退出实体操控，防止锁鼠标后无法返回轨道视角。
             // ★ 适配：退出实体视角与设置页绑定一致，Esc继续专用于菜单。

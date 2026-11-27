@@ -48,6 +48,7 @@ namespace DarwinPark.UI
             public PopulationMaintenanceState maintenance;
             public MutationRoundSave mutationRounds;
             public CorpseCleanupSave corpseCleanup;
+            public DarwinPark.Planet.WeatherDisaster[] weatherDisasters;
         }
 
         [Serializable] private sealed class Bodies
@@ -98,6 +99,7 @@ namespace DarwinPark.UI
                 data.maintenance = ecology.maintenance;
                 data.mutationRounds = ecology.mutationRounds;
                 data.corpseCleanup = ecology.corpseCleanup;
+                data.weatherDisasters = ecology.weatherDisasters;
                 var shapes = JsonUtility.FromJson<MorphologySnapshot>(data.morphology);
                 var partIds = new HashSet<string>();
                 if (shapes?.parts != null)
@@ -141,7 +143,8 @@ namespace DarwinPark.UI
             write.Sections[2] = JsonUtility.ToJson(new Actors { entities = data.entities });
             write.Sections[3] = JsonUtility.ToJson(new Ecology
             {
-                colony=data.colony, maintenance=data.maintenance, mutationRounds=data.mutationRounds, corpseCleanup=data.corpseCleanup
+                colony=data.colony, maintenance=data.maintenance, mutationRounds=data.mutationRounds, corpseCleanup=data.corpseCleanup,
+                weatherDisasters=data.weatherDisasters
             });
             var bodies = new Bodies();
             var indices = new Dictionary<long, int>();

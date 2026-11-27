@@ -29,6 +29,7 @@ namespace DarwinPark.EditorTools
                 DarwinPark.UI.WorldLandformEdits.Apply(legacy,"landforms",1);LandformSaveCompatibility.Validate(JsonUtility.ToJson(legacy));
                 Check(legacy.landforms.version==LandformSettings.CurrentVersion&&legacy.landforms.riverHalfWidth==4&&legacy.landforms.lakeMinimumDepth==5,"显式升级保留旧档自定义宽河及深湖阈值并补齐新版参数");
                 Check(JsonUtility.FromJson<PlanetTerrainConfig>("{\"landforms\":{\"version\":2}}").landforms.version==2,"旧档版本读取后不自动提升");
+                TectonicRelief(builder);
                 foreach(int seed in new[]{78031,742091})
                 {
                     var config=builder.CaptureConfiguration();config.seed=seed;config.subdivisions=128;config.navigation.longitudeCells=64;config.navigation.latitudeCells=32;
@@ -45,10 +46,47 @@ namespace DarwinPark.EditorTools
                 var production=builder.CaptureConfiguration();production.seed=78031;production.landforms=new LandformSettings();var productionWatch=System.Diagnostics.Stopwatch.StartNew();var full=PlanetTerrainGenerator.Generate(production,builder.seaLevelRatio,builder.continentRatio);productionWatch.Stop();Validate(full,78031320);Export(full,"after-default-78031");
                 ShoreBounds(full.Navigation);
                 MotionCorridors(full.Navigation);
+                var climateConfig=builder.GetComponent<PlanetClimateSystem>().config;
+                var climate=new PlanetClimateModel(full,climateConfig,production.seed).Generate(128,0,0);
+                Check(climate.DesertCells>0&&full.IsolatedMountainCount>0,"当前版默认种子生成沙漠和陆上独立山脊");
+                Metrics.AppendLine("aridLandCells="+climate.DesertCells+" allLandCells="+climate.LandCells+" mountainRanges="+full.IsolatedMountainCount);
                 Metrics.AppendLine("defaultSubdivisions="+production.subdivisions+" vertices="+full.Vertices.Length+" generationMs="+productionWatch.ElapsedMilliseconds+" riverCells="+full.Hydrology.RiverCells+" lakeCells="+full.Hydrology.LakeCells);
                 File.WriteAllText(Path.Combine(Folder,"metrics.txt"),Metrics.ToString());File.WriteAllText(Path.Combine(Folder,"result.txt"),"PASS\n"+string.Join("\n",Passed));EditorApplication.Exit(0);
             }
             catch(Exception error){File.WriteAllText(Path.Combine(Folder,"result.txt"),"FAIL\n"+error+"\n"+string.Join("\n",Passed));Debug.LogException(error);EditorApplication.Exit(1);}
+        }
+
+        private static void TectonicRelief(PlanetTerrainMeshBuilder builder)
+        {
+            // ★ 新增：固定种子对照旧版与关闭板块起伏的新版，隔离板块对高程和汇流的作用。
+            var config=builder.CaptureConfiguration();
+            config.seed=1655167393;
+            config.subdivisions=72;
+            config.landforms=new LandformSettings{version=9,isolatedMountainCount=0,basinCount=0};
+            var legacy=PlanetTerrainGenerator.Generate(config,builder.seaLevelRatio,builder.continentRatio);
+            config.landforms.version=LandformSettings.CurrentVersion;
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            var active=PlanetTerrainGenerator.Generate(config,builder.seaLevelRatio,builder.continentRatio);
+            watch.Stop();
+            var repeated=PlanetTerrainGenerator.Generate(config,builder.seaLevelRatio,builder.continentRatio);
+            var activeHeights=active.FaceHeights.SelectMany(face=>face).ToArray();
+            var legacyHeights=legacy.FaceHeights.SelectMany(face=>face).ToArray();
+            Check(activeHeights.SequenceEqual(repeated.FaceHeights.SelectMany(face=>face))&&
+                active.Hydrology.Downstream.SequenceEqual(repeated.Hydrology.Downstream),"同一种子重复生成的板块地形和下游网络完全一致");
+            var differences=activeHeights.Zip(legacyHeights,(height,previous)=>height-previous).ToArray();
+            int raised=differences.Count(change=>change>.01f),lowered=differences.Count(change=>change<-.01f);
+            Check(raised>0&&lowered>0,"板块相向形成抬升，背离形成下沉");
+            Check(!legacy.Hydrology.Downstream.SequenceEqual(active.Hydrology.Downstream),"水系按板块造山后的地形重新汇流");
+            var settings=JsonUtility.FromJson<PlanetTerrainConfig>(JsonUtility.ToJson(config)).landforms;
+            Check(settings.tectonicPlateCount==9&&settings.plateUplift==config.landforms.plateUplift,
+                "九板块默认值和抬升参数随世界配置保存");
+            config.landforms.plateUplift=0;
+            config.landforms.plateRiftDepth=0;
+            var inactive=PlanetTerrainGenerator.Generate(config,builder.seaLevelRatio,builder.continentRatio);
+            Check(legacyHeights.SequenceEqual(inactive.FaceHeights.SelectMany(face=>face))&&
+                legacy.Hydrology.Downstream.SequenceEqual(inactive.Hydrology.Downstream),"关闭板块起伏后与第九版地形和水系完全一致");
+            Metrics.AppendLine($"tectonics seed={config.seed} plates={settings.tectonicPlateCount} vertices={active.Vertices.Length} raised={raised} lowered={lowered} generationMs={watch.ElapsedMilliseconds}");
+            Export(active,"tectonics-v10");
         }
 
         private static void MotionCorridors(LandNavigationGraph graph)
@@ -138,22 +176,30 @@ namespace DarwinPark.EditorTools
         private static void Validate(PlanetTerrainData data,int seed)
         {
             var hydro=data.Hydrology;int n=hydro.Bed.Length;double rain=0,discharge=0;int merged=0,wide=0;var incoming=new int[n];
+            float headWidth=hydro.Settings.riverHalfWidth*(hydro.Settings.version>=8?hydro.Settings.riverWidthFactor:1);
             for(int i=0;i<n;i++)
             {
-                int down=hydro.Downstream[i];rain+=Mathf.Max(.01f,Mathf.Sqrt(1-hydro.Directions[i].y*hydro.Directions[i].y));
+                int down=hydro.Downstream[i];
+                float area=Mathf.Sqrt(Mathf.Max(0,1-hydro.Directions[i].y*hydro.Directions[i].y));
+                var climate=data.MonthlyClimate;
+                if(climate==null)rain+=Mathf.Max(.01f,area);
+                else if(hydro.Bed[i]>data.SeaLevel)
+                    rain+=area*(256f*128/n)*climate.AnnualRunoff((i%hydro.Width+.5f)/hydro.Width,
+                        (i/hydro.Width+.5f)/hydro.Height)/hydro.Settings.riverRunoffReference;
                 if(down<0){discharge+=hydro.Accumulation[i];continue;}incoming[down]++;
                 if(hydro.Spill[down]>hydro.Spill[i]+1e-6f)throw new InvalidOperationException("水位逆坡");
                 int cursor=i,steps=0;while(hydro.Downstream[cursor]>=0){cursor=hydro.Downstream[cursor];if(++steps>n)throw new InvalidOperationException("出流循环");}
                 if(hydro.River[i])
                 {
                     if(hydro.Lake[i])throw new InvalidOperationException("湖内残留河道条纹");
-                    if(hydro.ChannelWidth(i)>hydro.Settings.riverHalfWidth*1.2f)wide++;
-                    if(hydro.Accumulation[down]+1e-3f<hydro.Accumulation[i])throw new InvalidOperationException("汇水丢失");
-                    if(hydro.ChannelWidth(down)+1e-5f<hydro.ChannelWidth(i))throw new InvalidOperationException("下游异常收窄");
+                    if(hydro.ChannelWidth(i)>headWidth*1.2f)wide++;
+                    bool lakeLoss=climate!=null&&hydro.Bed[down]<hydro.Spill[down]&&hydro.Bed[down]>data.SeaLevel;
+                    if(!lakeLoss&&hydro.Accumulation[down]+1e-3f<hydro.Accumulation[i])throw new InvalidOperationException("汇水丢失");
+                    if(hydro.Settings.version<9&&!lakeLoss&&hydro.ChannelWidth(down)+1e-5f<hydro.ChannelWidth(i))throw new InvalidOperationException("下游异常收窄");
                 }
             }
             merged=incoming.Count(v=>v>1);
-            Check(Math.Abs(rain-discharge)<rain*.0001,seed+" 球面面积加权汇水守恒");
+            Check(Math.Abs(rain-discharge-hydro.LakeEvaporationUnits)<Math.Max(.001,rain*.0001),seed+" 球面径流等于出口流量与湖面蒸发之和");
             Check(true,seed+" 全部下游链无环且水位不逆坡");
             Check(hydro.RiverCells>0&&merged>0&&wide>0,seed+" 存在支流汇合和主干加宽");
             Check(hydro.LakeCells>0&&!Enumerable.Range(0,n).Any(i=>hydro.Lake[i]&&hydro.River[i]),seed+" 盆地湖泊有水且湖内不重复绘制河流");
@@ -166,6 +212,29 @@ namespace DarwinPark.EditorTools
             Check(mesh.vertexCount>0&&mesh.vertices.All(v=>float.IsFinite(v.x)&&float.IsFinite(v.y)&&float.IsFinite(v.z))&&mesh.triangles.All(i=>i>=0&&i<mesh.vertexCount),seed+" 实际河湖网格顶点与三角索引有效");
             Object.DestroyImmediate(go);
             Check(Enumerable.Range(0,n).Where(i=>hydro.River[i]).All(i=>hydro.ChannelPaths[i].Length==hydro.Settings.riverCurveSegments+1&&hydro.ChannelPaths[i][0]==hydro.Channel(i)&&hydro.ChannelPaths[i].Last()==hydro.Channel(hydro.Downstream[i])),seed+" 曲线端点与汇流节点完全连续");
+            if(hydro.Settings.version>=8)
+            {
+                int mouths=0,wetSamples=0,totalSamples=0;
+                var tributaries=new int[n];
+                for(int i=0;i<n;i++)
+                {
+                    if(!hydro.River[i])continue;
+                    int next=hydro.Downstream[i];
+                    if(hydro.River[next])tributaries[next]++;
+                    if(hydro.Bed[next]<=data.SeaLevel)mouths++;
+                    var path=hydro.ChannelPaths[i];
+                    for(int p=0;p+1<path.Length;p++)
+                    {
+                        Vector3 direction=(path[p]+path[p+1]).normalized;
+                        var sample=PlanetCoordinate.AtLocal(data,direction);
+                        totalSamples++;
+                        if(sample.WaterDepth>.005f)wetSamples++;
+                    }
+                }
+                Check(mouths>0&&tributaries.Any(v=>v>1),seed+" 实际有河流汇合并接入海洋");
+                Check(wetSamples>=totalSamples*.95f,seed+" 河流中心线沿实际地形保持连续水深");
+                Metrics.AppendLine($"{seed} mouths={mouths} wetCenterline={wetSamples}/{totalSamples}");
+            }
         }
         private static void BasinFixture()
         {

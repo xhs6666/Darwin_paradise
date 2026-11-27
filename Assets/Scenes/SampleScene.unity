@@ -420,7 +420,7 @@ MonoBehaviour:
   planet: {fileID: 1607441747}
   rotationSpeed: 15
   distanceToPlanet: 1500
-  sunLightIntensity: 2.88
+  sunLightIntensity: 4
   ambientLightIntensity: 0.49
   ambientSkyColor: {r: 0.25222486, g: 0.44276252, b: 0.735849, a: 1}
   ambientEquatorColor: {r: 0.3, g: 0.3, b: 0.3, a: 1}
@@ -779,7 +779,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier: DarwinPark.Planet::DarwinPark.Planet.PlanetVisuals
   starRadius: 1500
-  starCount: 3000
+  starCount: 6500
 --- !u!64 &1607441749
 MeshCollider:
   m_ObjectHideFlags: 0
@@ -921,17 +921,17 @@ MonoBehaviour:
   oceanShader: {fileID: 4800000, guid: cb1f9486b4ed43dbab215818f52fb173, type: 3}
   cloudShader: {fileID: 4800000, guid: 4b23ee2e2cc749559261d95b3b94664d, type: 3}
   atmosphereShader: {fileID: 4800000, guid: df1a4e923b8e470dab72821001873bd7, type: 3}
-  shallowWater: {r: 0.12, g: 0.62, b: 0.82, a: 1}
-  deepWater: {r: 0.015, g: 0.13, b: 0.32, a: 1}
-  shelfDepth: 3
+  shallowWater: {r: 0.15, g: 0.64, b: 0.72, a: 1}
+  deepWater: {r: 0.026, g: 0.2, b: 0.39, a: 1}
+  shelfDepth: 5
   showClouds: 1
   cloudClearance: 6
   cloudThickness: 4
-  cloudCoverage: 0.48
+  cloudCoverage: 0.36
   cloudFrequency: 9
   cloudDetail: 80
   cloudSpeed: 0.3
-  cloudDensity: 3.5
+  cloudDensity: 1.35
   cloudSteps: 8
   atmosphereThickness: 12
   atmosphereDensity: 0.08
@@ -1077,5 +1077,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: DarwinPark.UI::DarwinPark.UI.MainMenuBackground
   videoFile: Menu/earth-orbit.webm
   posterFile: Menu/earth-orbit.jpg
-  videoWidth: 1280
-  videoHeight: 720
+  videoWidth: 1920
+  videoHeight: 1080

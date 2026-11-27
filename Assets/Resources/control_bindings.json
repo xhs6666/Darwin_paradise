@@ -12,8 +12,9 @@
     {"action":"Pause","key":"P"},
     {"action":"WorldPause","key":"Space"},
     {"action":"Rts","key":"R"},
-    {"action":"CycleLayer","key":"L"},
+    {"action":"CycleLayer","key":"K"},
     {"action":"ClearLayer","key":"Backspace"},
-    {"action":"ToggleBottomBar","key":"BackQuote"}
+    {"action":"ToggleBottomBar","key":"BackQuote"},
+    {"action":"CameraFill","key":"L"}
   ]
 }

@@ -10,7 +10,7 @@ namespace DarwinPark.Core
         public int version=1;
         public float baseMetabolismMultiplier=.5f, movementMetabolismMultiplier=.5f;
         public float repairFoodPerHealth=.5f, starvationDamagePerSecond=1;
-        public float manualAimPadding=.85f, manualHitboxScale=1.5f, manualAttackReachBonus=.35f;
+        public float manualAimPadding=.85f, manualHitboxScale=1.5f, manualAttackReachBonus=.35f, manualUnarmedDamage=4f;
         public float supplyActivityRadiusRatio=1;
         public float colonyActivityRadiusMultiplier=.35f, populationFillOpacity=.22f;
         // ★ 新增：成年且无合适配偶的连续等待天数，外部配置可热更新。
@@ -46,8 +46,10 @@ namespace DarwinPark.Core
         public static GameplayTuning Current {get{if(_current==null)Reload();return _current;}}
         public static GameplayTuning Parse(string json)
         {
-            var value=JsonUtility.FromJson<GameplayTuning>(CommentedJson.Strip(json));
-            if(value==null||value.version!=1)throw new InvalidDataException("游戏数值配置版本无效");
+            // ★ 修复（防Bug回归）：老配置缺少手动基础攻击字段时沿用默认值，显式 0 仍可关闭。
+            var value=new GameplayTuning{version=0};
+            JsonUtility.FromJsonOverwrite(CommentedJson.Strip(json),value);
+            if(value.version!=1)throw new InvalidDataException("游戏数值配置版本无效");
             if(value.mutationMode<0||value.mutationMode>1||value.stageMutationProbability>1||value.stageEnvironmentBoost>1||value.corpseCleanupSeconds<1||value.corpseCleanupSeconds>86400||value.corpseCleanupPerFrame<1||value.corpseCleanupPerFrame>4096)throw new InvalidDataException("变异模式、阶段概率或尸体清理周期/预算无效");
             if(value.mergePhaseBuckets<1||value.mergePhaseBuckets>256)throw new InvalidDataException("合并错峰批次数必须为1到256");
             if(value.colonyEmergencyFeedThreshold>10)throw new InvalidDataException("紧急补给饱食线必须为0到10");

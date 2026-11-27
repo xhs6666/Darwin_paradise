@@ -20,6 +20,8 @@ namespace DarwinPark.Planet
         public float Temperature;   // 温度 (-50 ~ 50)
         public float Humidity;      // 湿度 (0 ~ 100)
         public float Precipitation; // 降雨量 (0 ~ 100)
+        public float AnnualRainfall;
+        public string Koppen;
         public ClimateType Type;    // 气候类型
     }
 
@@ -67,7 +69,17 @@ namespace DarwinPark.Planet
         /// <summary>
         /// 获取世界坐标处的气候数据。
         /// </summary>
-        public ClimateData GetClimateAt(Vector3 worldPos)
+        public ClimateData GetClimateAt(Vector3 worldPos,bool includeDisasters=true)=>ReadClimate(worldPos,true,includeDisasters);
+
+        // ★ 适配：取样点、地形和季节规则与完整气候一致，实体只消费所需的温湿度。
+        public void GetTemperatureHumidity(Vector3 worldPos,out float temperature,out float humidity)
+        {
+            var climate=ReadClimate(worldPos,false);
+            temperature=climate.Temperature;
+            humidity=climate.Humidity;
+        }
+
+        private ClimateData ReadClimate(Vector3 worldPos,bool describe,bool includeDisasters=true)
         {
             // ★ 修复：通过 Core 的 ClimateDataHub 读取季节偏移，
             // 避免 Planet 引用 Environment 而 Environment 又引用 Planet 的循环依赖。
@@ -76,15 +88,25 @@ namespace DarwinPark.Planet
 
             // ★ 修复：优先使用气候图预计算值，实体感知与图层显示保持一致。
             if (PlanetClimateMap.Instance != null &&
-                PlanetClimateMap.Instance.SampleClimate(worldPos, seasonalTempOffset, seasonalHumidityOffset, out var mapped))
+                PlanetClimateMap.Instance.SampleClimate(worldPos, seasonalTempOffset, seasonalHumidityOffset, describe, out var mapped))
             {
+                if(includeDisasters)ApplyDisaster(worldPos,ref mapped);
                 return mapped;
             }
 
-            return ComputeFallback(worldPos, seasonalTempOffset, seasonalHumidityOffset);
+            var fallback=ComputeFallback(worldPos, seasonalTempOffset, seasonalHumidityOffset, describe);
+            if(includeDisasters)ApplyDisaster(worldPos,ref fallback);
+            return fallback;
         }
 
-        private ClimateData ComputeFallback(Vector3 worldPos, float tempOffset, float humidityOffset)
+        private void ApplyDisaster(Vector3 position,ref ClimateData data)
+        {
+            if(WeatherDisasters.Current.Count==0)return;
+            var direction=transform.InverseTransformPoint(position).normalized;
+            WeatherDisasters.Apply(direction,ref data);
+        }
+
+        private ClimateData ComputeFallback(Vector3 worldPos, float tempOffset, float humidityOffset, bool describe)
         {
             if (_builder == null) _builder = GetComponent<PlanetTerrainMeshBuilder>();
             if (_builder == null) _builder = FindFirstObjectByType<PlanetTerrainMeshBuilder>();
@@ -132,14 +154,14 @@ namespace DarwinPark.Planet
 
             temp = Mathf.Clamp(temp + tempOffset, -60f, 70f);
             humidity = Mathf.Clamp(humidity + humidityOffset, 0f, 100f);
-            float precipitation = Mathf.Clamp(humidity - altitudeNorm * cfg.altitudePrecipitationPenalty, 0f, 100f);
+            float precipitation = describe?Mathf.Clamp(humidity - altitudeNorm * cfg.altitudePrecipitationPenalty, 0f, 100f):0;
 
             return new ClimateData
             {
                 Temperature = temp,
                 Humidity = humidity,
                 Precipitation = precipitation,
-                Type = cfg.Classify(temp, humidity, isOcean)
+                Type = describe?cfg.Classify(temp, humidity, isOcean):default
             };
         }
     }

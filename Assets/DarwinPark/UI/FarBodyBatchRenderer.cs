@@ -57,7 +57,7 @@ namespace DarwinPark.UI
             var forward = cameraTransform.forward;
             var catalog = MorphologyRegistry.Settings;
             var material = EntityBodyView.BodyMaterial;
-            bool canSubmit = material != null && material.enableInstancing;
+            bool canSubmit = material != null && material.enableInstancing && material.shader!=null && material.shader.isSupported;
             Mesh mesh = canSubmit ? EntityBodyView.SimplifiedModel(catalog) : null;
             GeometryUtility.CalculateFrustumPlanes(camera,_planes);
             int layer=-1;

@@ -47,7 +47,7 @@ namespace DarwinPark.UI
                     var surfacePoint=EcologyQueries.Surface(command.point);float altitude=Vector3.Dot(command.point-surfacePoint,EcologyQueries.Up(surfacePoint));
                     if(!LanSession.Finite(altitude))return false;DarwinEntity.Spawner(Genome.Copy(command.genome),surfacePoint+EcologyQueries.Up(surfacePoint)*Mathf.Clamp(altitude,0,EcologyQueries.Planet.heightScale),"");return true;
                 case "batch":
-                    if(!LanSession.Finite(command.point)||!LanSession.Finite(command.value)||!LanSession.Finite(command.scale)||!ValidGenome(command.genome))return false;
+                    if(!LanSession.Finite(command.point)||!LanSession.Finite(command.value)||!LanSession.Finite(command.scale))return false;
                     var planet=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();if(planet==null)return false;var point=EcologyQueries.Surface(command.point);
                     return WorldEntityActions.SpawnBatch(command.genome,point,EcologyQueries.Up(point),Mathf.Clamp(command.value,0,planet.heightScale),Mathf.Clamp(command.count,1,RandomPlanetSpawner.Ensure(ServiceLocator.Get<SimulationClock>().gameObject).maxCount),Mathf.Clamp(command.scale,0,LanSettings.Current.rtsPickRadius))>0;
                 case "random":

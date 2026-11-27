@@ -41,6 +41,7 @@ namespace DarwinPark.UI
             var environment=ServiceLocator.Get<EnvironmentSystem>();
             var range=kind=="temp"?temperatureRange:kind=="hum"?humidityRange:landPercentRange;
             if(kind=="landforms"&&value!=0&&value!=1){message="地貌开关只接受0或1";return false;}
+            if(kind=="landforms"&&builder.landforms.version>=7){message="当前地貌与全球水系共同生成";return false;}
             if(kind!="seed"&&kind!="landforms"&&(value<range.x||value>range.y)){message="数值超出允许范围";return false;}
             bool unchanged=kind=="landforms"?builder.landforms.enabled==(value>0)&&(value<=0||builder.landforms.version==LandformSettings.CurrentVersion):kind=="seed"?seed==builder.seed:kind=="terrain"?Mathf.Approximately(value/100,builder.continentRatio):kind=="temp"?Mathf.Approximately(value,environment.BaseTemperature):Mathf.Approximately(value,environment.BaseHumidity);
             if(unchanged){message="参数未变化";LastStatus=message;return true;}
@@ -81,6 +82,8 @@ namespace DarwinPark.UI
             WorldLandformEdits.Apply(config,kind,value);TerrainResourceRelocation resources=terrain?new TerrainResourceRelocation(builder,minimumSurfaceOffset,maximumPreservedAltitude):null;
             config.seed=kind=="seed"?seed:builder.seed;float land=kind=="terrain"?value/100:builder.continentRatio;
             float temp=kind=="temp"?value:environment.BaseTemperature,humidity=kind=="hum"?value:environment.BaseHumidity;
+            var climate=PlanetClimateMap.Instance;var climateConfig=JsonUtility.FromJson<PlanetClimateConfig>(JsonUtility.ToJson(PlanetClimateSystem.Instance.config));
+            if((kind=="temp"||kind=="hum")&&config.landforms is {enabled:true,version:>=7})terrain=true;
             var data=oldData;
             if(terrain)
             {
@@ -93,10 +96,10 @@ namespace DarwinPark.UI
                     body.relocate=!AntColonyWorker.IsCarried(body.entity)&&body.entity.GetComponent<ParasiteBehavior>()?.Host==null&&body.entity.GetComponent<NutritionParasite>()?.Host==null;
                 }
                 Progress=.12f;Status="生成地形与山脉";float sea=builder.seaLevelRatio;
-                var task=Task.Run(()=>PlanetTerrainGenerator.Generate(config,sea,land));while(!task.IsCompleted)yield return null;if(task.IsFaulted)throw task.Exception;data=task.Result;
+                var task=Task.Run(()=>PlanetTerrainGenerator.Generate(config,sea,land,climateConfig,temp-climateConfig.baseTemperatureReference,
+                    humidity-climateConfig.baseHumidityReference));while(!task.IsCompleted)yield return null;if(task.IsFaulted)throw task.Exception;data=task.Result;
             }
             Progress=terrain ? .58f : .2f;Status="计算温度、湿度与气候";
-            var climate=PlanetClimateMap.Instance;var climateConfig=JsonUtility.FromJson<PlanetClimateConfig>(JsonUtility.ToJson(PlanetClimateSystem.Instance.config));
             int resolution=climate.mapResolution,climateSeed=config.seed;var climateData=data;
             var climateTask=Task.Run(()=>new PlanetClimateModel(climateData,climateConfig,climateSeed).Generate(resolution,temp-climateConfig.baseTemperatureReference,humidity-climateConfig.baseHumidityReference));
             while(!climateTask.IsCompleted)yield return null;if(climateTask.IsFaulted)throw climateTask.Exception;

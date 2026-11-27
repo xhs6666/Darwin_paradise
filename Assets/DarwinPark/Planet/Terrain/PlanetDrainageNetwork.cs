@@ -12,6 +12,8 @@ namespace DarwinPark.Planet
             for(int i=0;i<hydro.Bed.Length;i++)
             {
                 if(hydro.Bed[i]<=data.SeaLevel)continue;
+                // ★ 适配：新版同一洼地沿洪泛树汇入统一出口，便于统一结算湖面蒸发。
+                if(data.MonthlyClimate!=null&&hydro.Bed[i]<hydro.Spill[i])continue;
                 int x=i%hydro.Width,y=i/hydro.Width,best=hydro.Downstream[i];float steepest=0;
                 for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)
                 {

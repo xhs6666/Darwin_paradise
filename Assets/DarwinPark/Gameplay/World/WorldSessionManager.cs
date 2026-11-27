@@ -51,6 +51,8 @@ namespace DarwinPark.UI
             GeneTreeStorage.Validate(tree,definitions);
             var material=_builder.TerrainMaterial;JsonUtility.FromJsonOverwrite(_initialTerrain,_builder);_builder.TerrainMaterial=material;
             _builder.seed=seed;_builder.continentRatio=land;
+            _builder.landforms??=new LandformSettings();
+            _builder.landforms.enabled=true;_builder.landforms.version=LandformSettings.CurrentVersion;
             var environment=ServiceLocator.Get<EnvironmentSystem>();JsonUtility.FromJsonOverwrite(_initialEnvironment,environment);environment.BaseTemperature=temperature;environment.BaseHumidity=humidity;
             var data=new WorldSaveData{contentEpoch=LanRelease.Current.contentEpoch,morphology=MorphologyRegistry.CaptureDefaults(),id=Guid.NewGuid().ToString("N"),name=string.IsNullOrWhiteSpace(name)?WorldSaveStore.DefaultName(seed):name.Trim(),seed=seed,createdUtc=DateTime.UtcNow.ToString("O"),
                 terrainParameters=JsonUtility.ToJson(_builder),environmentParameters=JsonUtility.ToJson(environment),planetRotation=Quaternion.identity,sunAngle=45,
@@ -63,12 +65,21 @@ namespace DarwinPark.UI
             data.atmospherePalette=atmosphere;
             Begin(data,true);
         }
-        public void Open(WorldSaveData data){if(!Busy){EnsureInitialized();WorldSaveStore.Validate(data);Begin(data,false);}}
+        public void Open(WorldSaveData data)
+        {
+            if(Busy)return;
+            EnsureInitialized();WorldSaveStore.Validate(data);
+            // ★ 适配：旧地貌只允许从详情页离线迁移，开世界前完成版本检查。
+            if(LandformSaveCompatibility.ReadVersion(data.terrainParameters)<LandformSettings.CurrentVersion)
+                throw new InvalidOperationException("请先在存档详情页升级地貌");
+            Begin(data,false);
+        }
         private void Begin(WorldSaveData data,bool isNew)
         {
             FinishAutomaticWrite(true);
             WorldSaveStore.Validate(data);
             Busy=true;WorldRuntimeGate.Ready=false;WorldRuntimeGate.Loading=true;Progress=0;Status="准备世界";ServiceLocator.Get<SimulationClock>().Pause();
+            WeatherDisasters.Restore(null,0);
             // ★ 新增：只记录世界边界与保存结果，不逐帧打印地形进度或实体数值。
             Debug.Log("[世界] 开始加载 id="+data.id+"，seed="+data.seed+"，新建="+isNew+"，联机副本="+WorldAuthority.IsReplica+"，实体="+data.entities.Count);
             StartCoroutine(SafeLoad(Load(data,isNew)));
@@ -107,13 +118,13 @@ namespace DarwinPark.UI
             var environment=ServiceLocator.Get<EnvironmentSystem>();JsonUtility.FromJsonOverwrite(data.environmentParameters,environment);
             ClimateDataHub.BaseTemperature=environment.BaseTemperature;ClimateDataHub.BaseHumidity=environment.BaseHumidity;
             var config=_builder.CaptureConfiguration();float sea=_builder.seaLevelRatio,land=_builder.continentRatio;
-            Progress=.12f;Status="生成地形与山脉";var terrainTask=Task.Run(()=>PlanetTerrainGenerator.Generate(config,sea,land));
+            var climate=PlanetClimateMap.Instance;var climateConfig=JsonUtility.FromJson<PlanetClimateConfig>(JsonUtility.ToJson(PlanetClimateSystem.Instance.config));
+            float temp=environment.BaseTemperature-climateConfig.baseTemperatureReference,hum=environment.BaseHumidity-climateConfig.baseHumidityReference;
+            Progress=.12f;Status="生成山脉、月降水与全球水系";var terrainTask=Task.Run(()=>PlanetTerrainGenerator.Generate(config,sea,land,climateConfig,temp,hum));
             while(!terrainTask.IsCompleted)yield return null;if(terrainTask.IsFaulted)throw terrainTask.Exception;
             Progress=.52f;Status="装配地表、碰撞与天气";yield return null;
             _builder.ApplyGeneratedData(terrainTask.Result);_builder.transform.rotation=data.planetRotation;yield return null;
-            var climate=PlanetClimateMap.Instance;var climateConfig=JsonUtility.FromJson<PlanetClimateConfig>(JsonUtility.ToJson(PlanetClimateSystem.Instance.config));
             var terrain=_builder.Data;int resolution=climate.mapResolution;int seed=_builder.seed;
-            float temp=environment.BaseTemperature-climateConfig.baseTemperatureReference,hum=environment.BaseHumidity-climateConfig.baseHumidityReference;
             Progress=.66f;Status="计算温度、湿度与全球气候";var climateTask=Task.Run(()=>new PlanetClimateModel(terrain,climateConfig,seed).Generate(resolution,temp,hum));
             while(!climateTask.IsCompleted)yield return null;if(climateTask.IsFaulted)throw climateTask.Exception;
             Progress=.85f;Status="上传气候与恢复资源";yield return null;climate.ApplyGeneratedClimate(climateTask.Result);
@@ -141,6 +152,7 @@ namespace DarwinPark.UI
             // ★ 适配：恢复资源后再恢复清理名单，不重抽或丢失计时。
             DarwinPark.Entities.Simulation.CorpseCleanupController.Ensure(ServiceLocator.Get<SimulationClock>().gameObject);
             DarwinPark.Entities.Simulation.CorpseCleanupController.Restore(data.corpseCleanup);
+            WeatherDisasters.Restore(data.weatherDisasters,data.gameTime);
             // ★ 适配：旧长孕育必须与新的生长表达同时迁移，否则读档后可能在生产前衰老死亡。
 
             GameplayPresentation.RestoreCamera?.Invoke(data,isNew,_builder);
@@ -167,6 +179,7 @@ namespace DarwinPark.UI
             ServiceLocator.Get<SimulationClock>().Pause();
             WorldRuntimeGate.Ready=false;WorldRuntimeGate.Loading=false;GameInputGate.Blocked=true;
             GameplayPresentation.ClearWorld?.Invoke();_favoriteIds.Clear();
+            WeatherDisasters.Restore(null,0);
             foreach(var entity in EntityRegistry.All.ToArray()){entity.gameObject.SetActive(false);Destroy(entity.gameObject);}
             GeneRuntimeProfile.Clear();GeneDatabase.Reload();
             // ★ 适配：返回菜单清理资源和范围线，下一世界不能继承旧种群的物件。
@@ -217,6 +230,7 @@ namespace DarwinPark.UI
             Current.maintenance=PopulationMaintenance.Capture();
             Current.mutationRounds=DarwinPark.Entities.Simulation.MutationRoundController.Capture();
             Current.corpseCleanup=DarwinPark.Entities.Simulation.CorpseCleanupController.Capture();
+            Current.weatherDisasters=WeatherDisasters.Capture();
         }
 
         private string SaveDetails()

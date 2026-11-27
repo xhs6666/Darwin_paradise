@@ -13,8 +13,10 @@ namespace DarwinPark.UI
         private string _genome,_role;private bool _initialized;private Vector3 _point;private Quaternion _rotation;
         public static void Freeze(DarwinEntity entity)
         {
+            // ★ 修复（防Bug回归）：副本冻结模拟组件，模型装配与外观更新仍由本地调度器完成。
+            if(OptionalComponent.Read<EntityBodyView>(entity) is { enabled:false } bodyView)bodyView.enabled=true;
             foreach(var component in entity.GetComponents<MonoBehaviour>())
-                if(!(component is DarwinEntity||component is EntityStats||component is EntityGeneController||component is PopulationBehavior||component is AntColonyMember||component is ColonyMemberMarker||component is EcologyIdentity||component is EntityStateController||component is EntityManualControl||component is RtsOrderController||component is LanReplicaActor))component.enabled=false;
+                if(!(component is DarwinEntity||component is EntityBodyView||component is EntityStats||component is EntityGeneController||component is PopulationBehavior||component is AntColonyMember||component is ColonyMemberMarker||component is EcologyIdentity||component is EntityStateController||component is EntityManualControl||component is RtsOrderController||component is LanReplicaActor))component.enabled=false;
             var body=entity.GetComponent<Rigidbody>();if(body!=null){body.isKinematic=true;body.useGravity=false;}
         }
         public void Apply(LanActor incoming)
@@ -25,6 +27,7 @@ namespace DarwinPark.UI
             GetComponent<EntityStats>().RestoreValues(saved.stats);entity.DisplayName=saved.name;transform.localScale=saved.scale;
             string role=(saved.ecology?.groupId??"")+"|"+(saved.ecology?.ant?.role??"");
             if(!_initialized||role!=_role){saved.ecology?.Restore(entity);_role=role;}
+            else saved.ecology?.RestorePlant(entity);
             if(saved.ecology?.rts!=null)RtsOrderController.Ensure(entity).Restore(saved.ecology.rts);
             // ★ 新增：任务列表与空队列完成状态也需要同步，客户端只能展示房主的执行进度。
             if(saved.ecology?.activityPlan!=null)EntityActivityPlan.Ensure(entity).Restore(saved.ecology.activityPlan);

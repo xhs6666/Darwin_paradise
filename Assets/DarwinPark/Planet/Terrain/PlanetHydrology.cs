@@ -13,18 +13,23 @@ namespace DarwinPark.Planet
         private int[] _nextRiverColumn;
         private bool[] _possibleLake;
         private float[] _waterUpperBound;
+        private float[] _lakeLevels;
+        private readonly bool _continuousChannels;
         public int RiverCells{get;private set;}public int LakeCells{get;private set;}
+        public double LakeEvaporationUnits{get;private set;}
         internal float MaximumWaterLevel { get; private set; }
         public Vector3[] ChannelDirections {get;private set;}
         public float[] ChannelWidths {get;private set;}
         public Vector3[][] ChannelPaths {get;private set;}
         private PlanetHydrology(PlanetTerrainData data,LandformSettings settings)
         {
-            Settings=settings;Width=Mathf.Clamp(settings.longitudeCells,32,512);Height=Mathf.Clamp(settings.latitudeCells,16,256);int n=Width*Height;_sea=data.SeaLevel;_radius=data.Radius+_sea*data.HeightScale;_scale=Mathf.Max(.001f,data.HeightScale);_bankWidth=Mathf.Max(settings.bankWidth,_radius*1.5f/data.Subdivisions);
+            Settings=settings;Width=Mathf.Clamp(settings.longitudeCells,32,512);Height=Mathf.Clamp(settings.latitudeCells,16,256);int n=Width*Height;_sea=data.SeaLevel;_radius=data.Radius+_sea*data.HeightScale;_scale=Mathf.Max(.001f,data.HeightScale);
+            _continuousChannels=settings.version>=8;
+            _bankWidth=_continuousChannels?_radius*1.55f/data.Subdivisions:Mathf.Max(settings.bankWidth,_radius*1.5f/data.Subdivisions);
             Bed=new float[n];Spill=new float[n];Accumulation=new float[n];Downstream=new int[n];River=new bool[n];Lake=new bool[n];Directions=new Vector3[n];
             for(int i=0;i<n;i++){Directions[i]=PlanetTerrainSampler.DirectionFromUV((i%Width+.5f)/Width,(i/Width+.5f)/Height);Bed[i]=PlanetTerrainSampler.SampleHeight(data,Directions[i]);Downstream[i]=-1;}
         }
-        public static PlanetHydrology Build(PlanetTerrainData data,LandformSettings settings)
+        public static PlanetHydrology Build(PlanetTerrainData data,LandformSettings settings,int seed=0)
         {
             var result=new PlanetHydrology(data,settings);var heap=new SurfaceMinHeap();var seen=new bool[result.Bed.Length];var order=new List<int>(seen.Length);
             int lowest=0;for(int i=0;i<seen.Length;i++){if(result.Bed[i]<result.Bed[lowest])lowest=i;if(result.Bed[i]<=data.SeaLevel){seen[i]=true;result.Spill[i]=data.SeaLevel;heap.Push(i,data.SeaLevel);}}
@@ -33,24 +38,160 @@ namespace DarwinPark.Planet
                 for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){if(dx==0&&dy==0||y+dy<0||y+dy>=result.Height)continue;int next=(y+dy)*result.Width+(x+dx+result.Width)%result.Width;if(seen[next])continue;seen[next]=true;result.Downstream[next]=cell;result.Spill[next]=Mathf.Max(result.Bed[next],result.Spill[cell]);heap.Push(next,result.Spill[next]);}}
             // ★ 修复（防Bug回归）：洪泛父节点只保证可排水，不代表最陡下坡；平坦区保留洪泛拓扑打破环路。
             if(settings.version>=3)PlanetDrainageNetwork.Route(result,order,data);
-            for(int i=0;i<seen.Length;i++)result.Accumulation[i]=Mathf.Max(.01f,Mathf.Sqrt(1-result.Directions[i].y*result.Directions[i].y));
-            for(int i=order.Count-1;i>=0;i--){int cell=order[i],down=result.Downstream[cell];if(down>=0)result.Accumulation[down]+=result.Accumulation[cell];}
-            for(int i=0;i<seen.Length;i++){result.Lake[i]=result.Bed[i]>data.SeaLevel&&result.Spill[i]-result.Bed[i]>=settings.lakeMinimumDepth/result._scale;
-                result.River[i]=result.Bed[i]>data.SeaLevel&&result.Downstream[i]>=0&&result.Accumulation[i]>=settings.riverCatchment;
+            for(int i=0;i<seen.Length;i++)
+            {
+                float area=Mathf.Sqrt(Mathf.Max(0,1-result.Directions[i].y*result.Directions[i].y));
+                if(data.MonthlyClimate==null){result.Accumulation[i]=Mathf.Max(.01f,area);continue;}
+                // ★ 新增：以默认水文格面积和参考径流统一河道阈值，不让分辨率改变河网密度。
+                float runoff=data.MonthlyClimate.AnnualRunoff((i%result.Width+.5f)/result.Width,(i/result.Width+.5f)/result.Height);
+                result.Accumulation[i]=result.Bed[i]<=data.SeaLevel?0:area*(256f*128/(result.Width*result.Height))*runoff/settings.riverRunoffReference;
+            }
+            if(data.MonthlyClimate!=null)result.AccumulateWithLakes(order,data.MonthlyClimate);
+            else for(int i=order.Count-1;i>=0;i--){int cell=order[i],down=result.Downstream[cell];if(down>=0)result.Accumulation[down]+=result.Accumulation[cell];}
+            float threshold=settings.riverCatchment*(result._continuousChannels?settings.riverHeadwaterFactor:1);
+            for(int i=0;i<seen.Length;i++){if(result._lakeLevels==null)result.Lake[i]=result.Bed[i]>data.SeaLevel&&result.Spill[i]-result.Bed[i]>=settings.lakeMinimumDepth/result._scale;
+                result.River[i]=result.Bed[i]>data.SeaLevel&&result.Downstream[i]>=0&&result.Accumulation[i]>=threshold;
                 if(result.Lake[i])result.LakeCells++;if(result.River[i])result.RiverCells++;}
             // ★ 新增：新版将有深水核心的同水位洼地扩展到浅岸，不把湖泊最浅一圈裁成水文网格方块。
-            if(settings.version>=2){var fringe=new Queue<int>();for(int i=0;i<seen.Length;i++)if(result.Lake[i])fringe.Enqueue(i);while(fringe.Count>0){int cell=fringe.Dequeue(),x=cell%result.Width,y=cell/result.Width;for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){if(y+dy<0||y+dy>=result.Height)continue;int next=(y+dy)*result.Width+(x+dx+result.Width)%result.Width;if(result.Lake[next]||result.Bed[next]<=data.SeaLevel||result.Spill[next]<=result.Bed[next]||Mathf.Abs(result.Spill[cell]-result.Spill[next])>1e-5f)continue;result.Lake[next]=true;result.LakeCells++;fringe.Enqueue(next);}}}
+            if(settings.version>=2&&result._lakeLevels==null){var fringe=new Queue<int>();for(int i=0;i<seen.Length;i++)if(result.Lake[i])fringe.Enqueue(i);while(fringe.Count>0){int cell=fringe.Dequeue(),x=cell%result.Width,y=cell/result.Width;for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){if(y+dy<0||y+dy>=result.Height)continue;int next=(y+dy)*result.Width+(x+dx+result.Width)%result.Width;if(result.Lake[next]||result.Bed[next]<=data.SeaLevel||result.Spill[next]<=result.Bed[next]||Mathf.Abs(result.Spill[cell]-result.Spill[next])>1e-5f)continue;result.Lake[next]=true;result.LakeCells++;fringe.Enqueue(next);}}}
             if(settings.version>=3)
             {
+                if(result._continuousChannels)result.ConnectRiverNetworks(order,threshold);
                 result.RiverCells=0;
                 for(int i=0;i<seen.Length;i++){result.River[i]&=!result.Lake[i];if(result.River[i])result.RiverCells++;}
                 result.ChannelDirections=PlanetDrainageNetwork.Smooth(result,data);
                 result.ChannelPaths=PlanetDrainageNetwork.Curves(result,data);
                 result.ChannelWidths=new float[seen.Length];
-                for(int i=0;i<seen.Length;i++)result.ChannelWidths[i]=Mathf.Min(settings.riverMaximumWidth,settings.riverHalfWidth*Mathf.Pow(Mathf.Max(1,result.Accumulation[i]/settings.riverCatchment),settings.riverWidthExponent));
+                for(int i=0;i<seen.Length;i++)
+                {
+                    float flow=Mathf.Min(settings.riverMaximumWidth,settings.riverHalfWidth*Mathf.Pow(Mathf.Max(1,result.Accumulation[i]/settings.riverCatchment),settings.riverWidthExponent));
+                    result.ChannelWidths[i]=result._continuousChannels?flow*settings.riverWidthFactor:flow;
+                }
+                if(settings.version>=9)result.ShapeChannelWidths(seed);
             }
             result.IndexPotentialRivers();
             return result;
+        }
+
+        private void ShapeChannelWidths(int seed)
+        {
+            // ★ 新增：在整条出流图上叠加三维柏林噪声，并用流量加权的卷积平滑汇合点两端。
+            var noise=new ImprovedNoise(unchecked(seed+6719));
+            var variation=new float[Bed.Length];
+            var upstream=new float[Bed.Length];
+            var weights=new float[Bed.Length];
+            for(int i=0;i<variation.Length;i++)variation[i]=noise.Noise(Channel(i)*Settings.riverNoiseFrequency);
+            for(int i=0;i<variation.Length;i++)
+            {
+                if(!River[i])continue;
+                int down=Downstream[i];
+                upstream[down]+=variation[i]*Accumulation[i];
+                weights[down]+=Accumulation[i];
+            }
+            for(int i=0;i<variation.Length;i++)
+            {
+                int down=Downstream[i];
+                if(!River[i]&&weights[i]<=0)continue;
+                float before=weights[i]>0?upstream[i]/weights[i]:variation[i];
+                float after=River[i]?variation[down]:variation[i];
+                float filtered=(before+2*variation[i]+after)*.25f;
+                ChannelWidths[i]*=1+filtered*Settings.riverWidthVariation;
+            }
+        }
+
+        private void ConnectRiverNetworks(List<int> order,float threshold)
+        {
+            // ★ 新增：主干沿实际来水最多的上游延伸到源头，不靠平行的短入海沟增加河流数量。
+            var primaryInflow=new int[Bed.Length];
+            Array.Fill(primaryInflow,-1);
+            float minimumSourceFlow=threshold*Settings.riverSourceExtensionFactor;
+            foreach(int cell in order)
+            {
+                int down=Downstream[cell];
+                if(down<0||Bed[cell]<=_sea||Lake[cell]||Lake[down]||Accumulation[cell]<minimumSourceFlow)continue;
+                int current=primaryInflow[down];
+                if(current<0||Accumulation[cell]>Accumulation[current])primaryInflow[down]=cell;
+            }
+            var mainStem=new bool[Bed.Length];
+            foreach(int cell in order)
+            {
+                if(Lake[cell]||(!mainStem[cell]&&(!River[cell]||Accumulation[cell]<Settings.riverCatchment)))continue;
+                int upstream=primaryInflow[cell];
+                if(upstream<0)continue;
+                River[upstream]=mainStem[upstream]=true;
+            }
+            // ★ 新增：按共同出口统计整条网络。只移除孤立的短入海沟，保留接入主干和湖泊的支流。
+            var outlet=new int[Bed.Length];
+            var reach=new int[Bed.Length];
+            var componentLength=new int[Bed.Length];
+            foreach(int cell in order)
+            {
+                if(!River[cell]||Lake[cell])continue;
+                int down=Downstream[cell];
+                bool continues=River[down]&&!Lake[down];
+                int mouth=outlet[cell]=continues?outlet[down]:cell;
+                reach[cell]=continues?reach[down]+1:1;
+                componentLength[mouth]=Mathf.Max(componentLength[mouth],reach[cell]);
+            }
+            foreach(int cell in order)
+                if(River[cell]&&!Lake[cell]&&Bed[Downstream[outlet[cell]]]<=_sea&&
+                    componentLength[outlet[cell]]<Settings.minimumRiverNetworkSegments)River[cell]=false;
+        }
+
+        private float LakeLevel(int cell)=>_lakeLevels==null?Spill[cell]:_lakeLevels[cell];
+        private float ChannelLevel(int cell)
+        {
+            float inset=Settings.riverSurfaceInset/_scale;
+            if(_lakeLevels!=null&&Lake[cell])return _lakeLevels[cell]+inset;
+            if(!_continuousChannels)return Spill[cell];
+            // ★ 修复：河口以海平面接合；内陆河保留真实净空和连续水位。
+            if(Bed[cell]<=_sea)return _sea+inset;
+            return Mathf.Max(Spill[cell],_sea+inset+Settings.riverCoastalDepth/_scale);
+        }
+
+        // ★ 新增：逐个洼地结算来水和湖面净蒸发，只有剩余水量流过溢出口。
+        private void AccumulateWithLakes(List<int> order,MonthlyPlanetClimate climate)
+        {
+            _lakeLevels=new float[Bed.Length];
+            var basin=new int[Bed.Length];
+            Array.Fill(basin,-1);
+            var pools=new Dictionary<int,List<int>>();
+            foreach(int cell in order)
+            {
+                if(Bed[cell]<=_sea||Bed[cell]>=Spill[cell])continue;
+                int down=Downstream[cell];
+                int outlet=down>=0&&Spill[cell]==Spill[down]&&basin[down]>=0?basin[down]:cell;
+                basin[cell]=outlet;
+                if(!pools.TryGetValue(outlet,out var pool))pools.Add(outlet,pool=new List<int>());
+                pool.Add(cell);
+            }
+            for(int i=order.Count-1;i>=0;i--)
+            {
+                int cell=order[i],down=Downstream[cell];
+                float flow=Accumulation[cell];
+                if(flow>0&&pools.TryGetValue(cell,out var pool))
+                {
+                    pool.Sort((a,b)=>Bed[a].CompareTo(Bed[b]));
+                    float level=Spill[cell],surfaceLoss=0;
+                    foreach(int sample in pool)
+                    {
+                        float area=Mathf.Sqrt(Mathf.Max(0,1-Directions[sample].y*Directions[sample].y));
+                        surfaceLoss+=area*(256f*128/(Width*Height))*climate.LakeLoss((sample%Width+.5f)/Width,
+                            (sample/Width+.5f)/Height)/Settings.riverRunoffReference;
+                        if(surfaceLoss<=flow)continue;
+                        level=Bed[sample];break;
+                    }
+                    foreach(int sample in pool)
+                    {
+                        if(level<=Bed[sample])break;
+                        _lakeLevels[sample]=level;
+                        Lake[sample]=true;
+                    }
+                    LakeEvaporationUnits+=Mathf.Min(flow,surfaceLoss);
+                    Accumulation[cell]=flow=Mathf.Max(0,flow-surfaceLoss);
+                }
+                if(down>=0)Accumulation[down]+=flow;
+            }
         }
 
         // ★ 适配：按纬度行建立保守上界。只有整个查询范围不可能含河段时，水位才走无河快速路径。
@@ -74,18 +215,18 @@ namespace DarwinPark.Planet
                     if (River[cell])
                     {
                         next = column;
-                        float highestSpill=Mathf.Max(Spill[cell],Spill[Downstream[cell]]);
+                        float highestSpill=Mathf.Max(ChannelLevel(cell),ChannelLevel(Downstream[cell]));
                         MaximumWaterLevel=Mathf.Max(MaximumWaterLevel,highestSpill-Settings.riverSurfaceInset/_scale);
                     }
                     _nextRiverColumn[rowStart + column] = next;
                     if (!Lake[cell]) continue;
-                    MaximumWaterLevel=Mathf.Max(MaximumWaterLevel,Spill[cell]);
+                    MaximumWaterLevel=Mathf.Max(MaximumWaterLevel,LakeLevel(cell));
                     for (int y = Mathf.Max(0, row - 1); y <= Mathf.Min(Height - 1, row + 1); y++)
                         for (int x = -1; x <= 1; x++)
                         {
                             int sample=y*Width+(column+x+Width)%Width;
                             _possibleLake[sample]=true;
-                            _waterUpperBound[sample]=Mathf.Max(_waterUpperBound[sample],Spill[cell]);
+                            _waterUpperBound[sample]=Mathf.Max(_waterUpperBound[sample],LakeLevel(cell));
                         }
                 }
             }
@@ -103,7 +244,7 @@ namespace DarwinPark.Planet
             {
                 if(!River[cell])continue;
                 int column=cell%Width,row=cell/Width;
-                float highest=Mathf.Max(Spill[cell],Spill[Downstream[cell]])-Settings.riverSurfaceInset/_scale;
+                float highest=Mathf.Max(ChannelLevel(cell),ChannelLevel(Downstream[cell]))-Settings.riverSurfaceInset/_scale;
                 for(int y=Mathf.Max(0,row-latitudeReach);y<=Mathf.Min(Height-1,row+latitudeReach);y++)
                 for(int x=-longitudeReach[y];x<=longitudeReach[y];x++)
                 {
@@ -197,8 +338,8 @@ namespace DarwinPark.Planet
                         int i=row*Width+column;
                         float distance=SegmentDistance(dir,i,out float t),width=Mathf.Lerp(ChannelWidth(i),ChannelWidth(Downstream[i]),t);
                         // 与真实下切的岸坡共用范围；水面只在低于水位的实际地形处出现，不以名义半宽截断岸边。
-                        if(Settings.version>=3)width=Mathf.Max(_bankWidth,width+Settings.bankWidth-Settings.riverHalfWidth);
-                        float mask=width-distance,level=Mathf.Lerp(Spill[i],Spill[Downstream[i]],t)-Settings.riverSurfaceInset/_scale;
+                        if(Settings.version>=3&&!_continuousChannels)width=Mathf.Max(_bankWidth,width+Settings.bankWidth-Settings.riverHalfWidth);
+                        float mask=width-distance,level=Mathf.Lerp(ChannelLevel(i),ChannelLevel(Downstream[i]),t)-Settings.riverSurfaceInset/_scale;
                         if(mask>=0&&level>water){water=level;coverage=mask;river=i;along=t;}
                         else if(mask<0&&mask>extendedCoverage&&level>_sea){extended=level;extendedCoverage=mask;extendedRiver=i;extendedAlong=t;}
                     }
@@ -239,7 +380,7 @@ namespace DarwinPark.Planet
             if(Settings.version<2)return Lake[cell]?Spill[cell]:_sea;
             if (_possibleLake != null && !_possibleLake[cell]) return _sea;
             float x=uv.x*Width-.5f,y=uv.y*Height-.5f;int ix=Mathf.FloorToInt(x),iy=Mathf.FloorToInt(y);float best=float.PositiveInfinity,water=_sea;
-            for(int dy=0;dy<=1;dy++)for(int dx=0;dx<=1;dx++){int row=Mathf.Clamp(iy+dy,0,Height-1),column=(ix+dx+Width)%Width,i=row*Width+column;if(!Lake[i])continue;float distance=(ix+dx-x)*(ix+dx-x)+(iy+dy-y)*(iy+dy-y);if(distance>=best)continue;best=distance;water=Spill[i];}return water;
+            for(int dy=0;dy<=1;dy++)for(int dx=0;dx<=1;dx++){int row=Mathf.Clamp(iy+dy,0,Height-1),column=(ix+dx+Width)%Width,i=row*Width+column;if(!Lake[i])continue;float distance=(ix+dx-x)*(ix+dx-x)+(iy+dy-y)*(iy+dy-y);if(distance>=best)continue;best=distance;water=LakeLevel(i);}return water;
         }
         public float SegmentDistance(Vector3 direction,int river,out float t)
         {
@@ -267,8 +408,19 @@ namespace DarwinPark.Planet
             }
             SearchRange(dir,out int rx,out int ry);for(int dy=-ry;dy<=ry;dy++)for(int dx=-rx;dx<=rx;dx++)
             {if(y+dy<0||y+dy>=Height)continue;int i=(y+dy)*Width+(x+dx+Width)%Width;if(!River[i])continue;float t;float d=SegmentDistance(dir,i,out t);float bank=Mathf.Max(Settings.riverHalfWidth,_bankWidth);if(Settings.version<3&&d>bank)continue;
-                float bottom=Mathf.Lerp(Spill[i],Spill[Downstream[i]],t)-(Settings.riverSurfaceInset+Settings.riverBedDepth*(Settings.version>=4?Settings.riverDepthMultiplier:1))/_scale;
-                float width=Mathf.Lerp(ChannelWidth(i),ChannelWidth(Downstream[i]),t);bank=Mathf.Max(bank,width+Settings.bankWidth-Settings.riverHalfWidth);if(d>bank)continue;
+                float bottom=Mathf.Lerp(ChannelLevel(i),ChannelLevel(Downstream[i]),t)-(Settings.riverSurfaceInset+Settings.riverBedDepth*(Settings.version>=4?Settings.riverDepthMultiplier:1))/_scale;
+                float width=Mathf.Lerp(ChannelWidth(i),ChannelWidth(Downstream[i]),t);
+                if(_continuousChannels)
+                {
+                    // ★ 修复：狭河水面按实际宽度裁切；河床仍跨足够的碰撞顶点，避免窄水道被三角网格掐断。
+                    float surface=Mathf.Lerp(ChannelLevel(i),ChannelLevel(Downstream[i]),t)-Settings.riverSurfaceInset/_scale;
+                    bottom=surface-Settings.riverChannelDepth/_scale;
+                    if(original>_sea)bottom=Mathf.Max(_sea+.002f/_scale,bottom);
+                    width=Mathf.Max(width,_bankWidth);
+                    bank=width+Settings.riverBankShoulder;
+                }
+                else bank=Mathf.Max(bank,width+Settings.bankWidth-Settings.riverHalfWidth);
+                if(d>bank)continue;
                 float weight=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(width,bank,d));height=Mathf.Min(height,Mathf.Lerp(original,bottom,weight));}
             return Mathf.Max(0,height);
         }
@@ -278,7 +430,10 @@ namespace DarwinPark.Planet
         {
             rx=ry=1;if(Settings.version<3)return;
             // ★ 修复（防Bug回归）：河宽、平滑位移和极区经线收敛都进入查询范围，视觉水面与扣血/导航共用同一河床。
-            float reach=moisture?Settings.moistureDistance:Mathf.Max(_bankWidth,Settings.riverMaximumWidth+Settings.bankWidth);
+            float reach=moisture?Settings.moistureDistance:_continuousChannels
+                ?Mathf.Max(_bankWidth,Settings.riverMaximumWidth*Settings.riverWidthFactor*
+                    (Settings.version>=9?1+Settings.riverWidthVariation:1))+Settings.riverBankShoulder
+                :Mathf.Max(_bankWidth,Settings.riverMaximumWidth+Settings.bankWidth);
             ry=Mathf.Min(Height-1,1+Mathf.CeilToInt(reach/(_radius*Mathf.PI/Height)));
             float cosine=Mathf.Sqrt(Mathf.Max(0,1-dir.y*dir.y));
             rx=Mathf.Min(Width/2,1+Mathf.CeilToInt(reach/Mathf.Max(.001f,_radius*2*Mathf.PI/Width*cosine)));

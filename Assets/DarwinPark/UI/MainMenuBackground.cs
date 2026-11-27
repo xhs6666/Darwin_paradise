@@ -9,7 +9,7 @@ namespace DarwinPark.UI
     {
         // ★ 修复（防Bug回归）：VP8软件解码避开Windows Media Foundation硬件解码的Flush/Unreadable Track故障。
         public string videoFile="Menu/earth-orbit.webm",posterFile="Menu/earth-orbit.jpg";
-        public int videoWidth=1280,videoHeight=720;
+        public int videoWidth=1920,videoHeight=1080;
         private VideoPlayer _player;
         private RenderTexture _target;
         private Texture2D _poster;

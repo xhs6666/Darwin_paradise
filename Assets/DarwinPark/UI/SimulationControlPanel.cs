@@ -22,9 +22,9 @@ namespace DarwinPark.UI
         private int _currentPage = 0;
         private GameObject _page1Container;
         private GameObject _page2Container;
+        private GameObject _page3Container;
         private PlanetGlobeMinimap _minimap;
-        private Button _tabPrevBtn;
-        private Button _tabNextBtn;
+        private readonly Button[] _pageTabs=new Button[3];
 
         private GameObject _activeSpeedMenu;
         private GameObject _activeParamMenu;
@@ -101,7 +101,7 @@ namespace DarwinPark.UI
             root.MainCanvas.sortingOrder = Mathf.Max(root.MainCanvas.sortingOrder, 200);
 
             BuildUI(root.MainCanvas.transform);
-            _authorityView=new SimulationAuthorityView(_bottomPanel.transform,_page2Container.transform,_tabNextBtn);
+            _authorityView=new SimulationAuthorityView(_bottomPanel.transform,_page2Container.transform);
             // ★ 修复（防Bug回归）：不再安装免费补给UI；能量块仅由实际生态转换或营养利用基因消耗营养吐出。
             // ★ 修复（防Bug回归）：只在构建完成后标记成功，避免异常后留下半成品。
             _uiBuilt = true;
@@ -109,6 +109,7 @@ namespace DarwinPark.UI
             // ★ 修复：强制刷新 Canvas，防止在某些 Game View 尺寸下底部栏使用旧布局。
             Canvas.ForceUpdateCanvases();
             KeepBottomPanelVisible();
+            RefreshTimeSpeedBadge();
             var br = _bottomPanel != null ? _bottomPanel.GetComponent<RectTransform>() : null;
             Log.Info(Log.Tag.UI,
                 $"底部控制栏构建完成：screen={Screen.width}x{Screen.height}, panel={(_bottomPanel != null ? "ok" : "missing")}, " +
@@ -170,21 +171,23 @@ namespace DarwinPark.UI
             tbrt.pivot = new Vector2(0.5f, 1);
             tbrt.sizeDelta = new Vector2(0, 35);
 
-            _tabPrevBtn = CreateIconButton("ui_icon_prev", tabBar.transform, () => SwitchPage(0));
-            var prevRt = _tabPrevBtn.GetComponent<RectTransform>();
-            prevRt.anchorMin = new Vector2(0, 0.5f);
-            prevRt.anchorMax = new Vector2(0, 0.5f);
-            prevRt.pivot = new Vector2(0, 0.5f);
-            prevRt.anchoredPosition = new Vector2(20, 0);
-
-            _tabNextBtn = CreateIconButton("ui_icon_next", tabBar.transform, () => SwitchPage(1));
-            var nextRt = _tabNextBtn.GetComponent<RectTransform>();
-            nextRt.anchorMin = new Vector2(0, 0.5f);
-            nextRt.anchorMax = new Vector2(0, 0.5f);
-            nextRt.pivot = new Vector2(0, 0.5f);
-            nextRt.anchoredPosition = new Vector2(90, 0);
-
-            // ★ 修复（防Bug回归）：按键控制属于设置页左侧分页，底栏仅保留原翻页按钮。
+            // ★ 新增：三个独立扁平页签直达对应内容，不经过上一页或下一页。
+            var icons=new[]{"hud_world","hud_entities","hud_disasters"};
+            var captions=new[]{"世界","实体","灾害"};
+            for(int i=0;i<_pageTabs.Length;i++)
+            {
+                int page=i;
+                var button=_pageTabs[i]=UIFactory.NewButton(icons[i],tabBar.transform,"",()=>SwitchPage(page),new Vector2(83,30));
+                var rt=(RectTransform)button.transform;
+                rt.anchorMin=rt.anchorMax=new Vector2(0,.5f);
+                rt.pivot=new Vector2(0,.5f);
+                rt.anchoredPosition=new Vector2(18+i*89,0);
+                button.transition=Selectable.Transition.None;
+                UIVisualTheme.AddIcon(rt,icons[i],new Vector2(20,20),new Vector2(18,0),new Vector2(0,.5f));
+                var label=UIFactory.NewText("Label",rt,captions[i],14);
+                UIFactory.Stretch(label.rectTransform);
+                label.rectTransform.offsetMin=new Vector2(35,0);
+            }
 
             var contentArea = UIFactory.NewRect("ContentArea", bottomPanel.transform);
             var cart = contentArea.GetComponent<RectTransform>();
@@ -204,6 +207,11 @@ namespace DarwinPark.UI
             BuildPage2(_page2Container.transform);
             _page2Container.SetActive(false);
 
+            _page3Container=UIFactory.NewRect("Page3",contentArea.transform);
+            UIFactory.Stretch((RectTransform)_page3Container.transform);
+            _page3Container.AddComponent<WeatherDisasterPanel>().Build();
+            _page3Container.SetActive(false);
+
             // ★ 新增：全地图统计是只读公共信息，独立于两页创造/管理权限，成员也可筛选查看。
             var statistics=UIFactory.NewRect("MapEntityStatistics",_page1Container.transform,typeof(Image));
             statistics.AddComponent<MapEntityStatisticsUI>();
@@ -216,50 +224,23 @@ namespace DarwinPark.UI
             SwitchPage(0);
         }
 
-        private Button CreateIconButton(string iconId, Transform parent, System.Action onClick)
-        {
-            var btnGO = UIFactory.NewRect(iconId, parent, typeof(Image), typeof(Button));
-            var btn = btnGO.GetComponent<Button>();
-            var bg = btnGO.GetComponent<Image>();
-            UIVisualTheme.StyleButton(btn);
-            var rt = btnGO.GetComponent<RectTransform>();
-            rt.sizeDelta = new Vector2(60, 30);
-
-            var sprite = UIIconRegistry.Get(iconId);
-            if (sprite != null)
-            {
-                var iconGO = UIFactory.NewRect("Icon", btnGO.transform, typeof(Image));
-                UIFactory.Stretch(iconGO.GetComponent<RectTransform>(), 5, 5);
-                var iconImg = iconGO.GetComponent<Image>();
-                iconImg.sprite = sprite;
-                iconImg.color = Color.white;
-                iconImg.preserveAspect = true;
-                iconImg.raycastTarget = false;
-            }
-            else
-            {
-                // ★ 修复：资源目录没有图标时，旧版按钮是一个无字深色块（看起来像消失）。
-                string fallback = iconId.Contains("prev") ? "◀" : iconId.Contains("next") ? "▶" : "•";
-                var txt = UIFactory.NewText("Fallback", btnGO.transform, fallback, 18, TextAnchor.MiddleCenter);
-                UIFactory.Stretch(txt.rectTransform);
-                txt.raycastTarget = false;
-            }
-            btn.onClick.AddListener(() => onClick());
-            return btn;
-        }
-
         private void SwitchPage(int targetPage)
         {
             // ★ 修复（防Bug回归）：分页必须同时结束根 Canvas 上的弹窗和投放模式。
             PlacementQuantityPopup.CloseAll();EntityPlacementTool.Instance?.CancelPlacement();DestroyMenus();
             // ★ 适配：页面切换与创造权限分离，创造控件单独屏蔽。
-            _currentPage = Mathf.Clamp(targetPage, 0, 1);
+            _currentPage = Mathf.Clamp(targetPage, 0, 2);
             _page1Container.SetActive(_currentPage == 0);
             _page2Container.SetActive(_currentPage == 1);
+            _page3Container.SetActive(_currentPage == 2);
             if(_minimap!=null)_minimap.gameObject.SetActive(_currentPage==0);
 
-            UIVisualTheme.Paint(_tabPrevBtn.image,_currentPage==0?"selected":"button");
-            UIVisualTheme.Paint(_tabNextBtn.image,_currentPage==1?"selected":"button");
+            for(int i=0;i<_pageTabs.Length;i++)
+            {
+                var image=_pageTabs[i].image;
+                image.sprite=null;
+                image.color=i==_currentPage?UIVisualTheme.Border:Color.clear;
+            }
         }
 
         // ==========================================
@@ -342,6 +323,7 @@ namespace DarwinPark.UI
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.BottomUI);
             if(WorldRuntimeGate.Ready&&!GameInputGate.Blocked)
             {
+                HandleTimeSpeedWheel();
                 if(ControlBindings.Down(ControlAction.ToggleBottomBar))
                 {
                     HandleVisibilityKey(ControlBindings.Get(ControlAction.ToggleBottomBar),TypingInField());
@@ -351,6 +333,8 @@ namespace DarwinPark.UI
                     if(!TypingInField())HandleLayerKey(ControlBindings.Get(ControlAction.ClearLayer));
                 }
                 else if(ControlBindings.Down(ControlAction.CycleLayer))HandleLayerKey(ControlBindings.Get(ControlAction.CycleLayer));
+                else if(ControlBindings.Down(ControlAction.CameraFill)&&!TypingInField())
+                    FindFirstObjectByType<PlanetWeatherVisuals>()?.ToggleCameraFill();
             }
             if(_currentSelectedLayer=="layer_population"&&!PopulationRangeLayer.Visible)SetLayer("default");
             // ★ 适配：普通成员看不到创造页，作弊权限撤回后立即关闭修改弹窗。

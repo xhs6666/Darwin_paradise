@@ -95,12 +95,19 @@ namespace DarwinPark.Entities.Ecology
         public static void ObservePosition(EntityGeneController genes)
         {
             if(genes==null)return;Synchronize();
-            if(Entries.TryGetValue(genes,out var entry)&&(entry.position!=entry.transform.position||entry.stats==null||!entry.alive))Refresh(entry);
+            if(Entries.TryGetValue(genes,out var entry))RefreshPosition(entry);
         }
+        // ★ 适配：竞争与光合已持有索引条目，不再重复同步世界、查询自身与刷新位置。
+        private static void RefreshPosition(Entry entry)
+        {if(entry.position!=entry.transform.position||entry.stats==null||!entry.alive)Refresh(entry);}
         public static float Competition(EntityGeneController genes)
         {
-            Synchronize();ObservePosition(genes);
-            if(genes==null||!Entries.TryGetValue(genes,out var self))return 1;
+            Synchronize();
+            return genes!=null&&Entries.TryGetValue(genes,out var self)?ReadCompetition(self):1;
+        }
+        private static float ReadCompetition(Entry self)
+        {
+            RefreshPosition(self);
             var settings=EcologyBalanceSettings.Current;
             long version=DarwinPark.Core.SimulationOptimization.Current.localCompetition?EntityCoordinateGrid.QueryRevision(self.position,settings.competitionRadius):_version;
             if(self.competitionVersion==version)return self.competition;
@@ -111,7 +118,7 @@ namespace DarwinPark.Entities.Ecology
             return self.competition;
         }
         public static float ProductionCompetition(EntityGeneController genes)
-        {Synchronize();return genes!=null&&Entries.TryGetValue(genes,out var entry)&&entry.producer?Competition(genes):1;}
+        {Synchronize();return genes!=null&&Entries.TryGetValue(genes,out var entry)&&entry.producer?ReadCompetition(entry):1;}
         public static bool TryPosition(DarwinEntity entity,out Vector3 point)
         {bool found=EntityCoordinateGrid.TryGet(entity,out var coordinate);point=coordinate.position;return found;}
         public static void CopyPositions(List<EntityCoordinate> result)=>EntityCoordinateGrid.CopyPositions(result);

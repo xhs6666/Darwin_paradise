@@ -56,6 +56,9 @@ namespace DarwinPark.Entities
         private bool _isRecalculating = false;
         private EntityLifeCycle _life;private Ecology.CombatIntent _combat;private Ecology.EntityStateController _state;
         private Logic.CentralGeneLogic _frameCentral;
+        public Ecology.PlantPhenology Plant {get;private set;}
+        internal EntityManualControl ManualControl;
+        internal float AttackCooldown;
         private int _mutatedStages;
         public int StageMutationChecks {get;private set;}
         // ★ 适配：恢复已登记的阶段，读档不重复触发生命阶段事件。
@@ -77,7 +80,8 @@ namespace DarwinPark.Entities
             Simulation.EntityWorkScheduler.AdvanceUnscheduled(this,dt);
         }
 
-        public void AdvanceSimulation(float dt)
+        public void AdvanceSimulation(float dt)=>AdvanceSimulation(dt,true);
+        internal void AdvanceSimulation(float dt,bool advancePlant)
         {
             // ★ 适配：只在主动性能采样期间计时，定位完整场景的实际消耗。
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.Genes);
@@ -88,6 +92,7 @@ namespace DarwinPark.Entities
             // ★ 适配：卵孵化前不登记出生阶段或执行普通基因行为，孵化后从幼年开始。
             if(IsIncubating){Incubation.Advance(dt);return;}
             if (_isRecalculating) return;
+            if(advancePlant)Plant?.Advance(dt);
             // ★ 修复（防Bug回归）：生命与反击组件在实体生命周期内复用，不能每个模拟子步重复GetComponent。
             if(_life==null){_life=GetComponent<EntityLifeCycle>();if(_life==null&&GetComponent<EntityStats>()!=null)_life=gameObject.AddComponent<EntityLifeCycle>();}
             if(_combat==null)_combat=DarwinPark.Core.OptionalComponent.Read<Ecology.CombatIntent>(this)??gameObject.AddComponent<Ecology.CombatIntent>();
@@ -139,6 +144,8 @@ namespace DarwinPark.Entities
             }
             // ★ 适配：位置与刚体只在这批最后写一次；代谢、寿命、显式任务保留实际模拟步长。
             var central=_snapshotRevision==LogicRevision?_frameCentral:Logic.GeneBehaviorAuthority.Primary<Logic.CentralGeneLogic>(this);
+            // ★ 修复（防Bug回归）：玩家攻击由控制入口消费，失去中枢或中枢受抑不会吞掉输入。
+            if(ManualControl!=null)ManualControl.AdvanceAttack(dt);
             if(central?.GetType()==typeof(Logic.CentralGeneLogic))central.OnUpdate(dt);
             }
             finally{if(reuse)Simulation.ActiveSimulationBatch.End(this);Simulation.ActionMotionBatch.End(this);}
@@ -238,6 +245,7 @@ namespace DarwinPark.Entities
             // ★ 适配：标签新增/移除、出错换基因或受抑后同步更新实体状态授权。
             Simulation.ActiveSimulationBatch.Invalidate(this);Ecology.EntityStateController.Rebind(this);
             _state=DarwinPark.Core.OptionalComponent.Read<Ecology.EntityStateController>(this);LogicRevision++;
+            Plant=Ecology.PlantPhenology.Rebind(this,Plant);
             // ★ 适配：必须在新逻辑挂载和状态授权完成后刷新生产者分类，避免使用旧表达。
             Ecology.EntityNeighborhood.Changed(this);
         }

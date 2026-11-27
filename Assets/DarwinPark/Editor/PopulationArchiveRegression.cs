@@ -30,6 +30,7 @@ namespace DarwinPark.EditorTools
         public static void RunBatch(){Application.runInBackground=true;SessionState.SetBool(Key,true);EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");EditorApplication.EnterPlaymode();}
         public static void RunNamingBatch(){SessionState.SetBool(Key+".Naming",true);RunBatch();}
         public static void RunSexTraitsBatch(){SessionState.SetBool(Key+".SexTraits",true);RunBatch();}
+        public static void RunTrendBatch(){SessionState.SetBool(Key+".Trend",true);RunBatch();}
         private static void Check(bool value,string text){if(!value)throw new InvalidOperationException(text);Passed.Add(text);File.WriteAllText(Path.Combine(Folder,"progress.txt"),string.Join("\n",Passed));}
         private static IEnumerator Guard()
         {
@@ -45,13 +46,28 @@ namespace DarwinPark.EditorTools
             entity.GetComponent<Rigidbody>().isKinematic=true;entity.DisplayName=role==AntRole.Queen?"山谷蚁群":"成员 "+role;
             AntColonyMember.Ensure(entity.GetComponent<PopulationBehavior>()).Assign(role,group);return entity;
         }
-        private static IEnumerator Capture(string file){yield return null;yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(Folder,file+".png"));yield return null;yield return null;}
+        private static IEnumerator Capture(string file)
+        {
+            yield return null;
+            // ★ 适配：批处理编辑器不会派发帧末事件，继续执行功能回归。
+            if(Application.isBatchMode)yield break;
+            yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(Path.Combine(Folder,file+".png"));
+            yield return null;
+            yield return null;
+        }
         // ★ 新增：检查实际身体材质槽的颜色，避免只验证配置字段却漏掉渲染或共享材质污染。
         private static Renderer Body(DarwinEntity entity)=>entity.GetComponentsInChildren<Renderer>(true).First(r=>r is MeshRenderer||r is SkinnedMeshRenderer);
         private static Color BodyColor(Renderer renderer)
         {var block=new MaterialPropertyBlock();renderer.GetPropertyBlock(block,0);if(block.isEmpty)renderer.GetPropertyBlock(block);return block.HasColor("_BaseColor")?block.GetColor("_BaseColor"):block.HasColor("_Color")?block.GetColor("_Color"):renderer.sharedMaterial.color;}
         private static IEnumerator Run()
         {
+            if(SessionState.GetBool(Key+".Trend",false))
+            {
+                SessionState.SetBool(Key+".Trend",false);
+                yield return VerifyTrend();
+                yield break;
+            }
             if(SessionState.GetBool(Key+".SexTraits",false))
             {
                 SessionState.SetBool(Key+".SexTraits",false);
@@ -125,6 +141,55 @@ namespace DarwinPark.EditorTools
             var legacy=JsonUtility.FromJson<WorldSaveData>(JsonUtility.ToJson(data));legacy.colony.population=null;session.Open(legacy);while(session.Busy)yield return null;clock.Pause();PopulationArchive.Observe();Check(PopulationArchive.All.All(g=>!g.originKnown&&string.IsNullOrEmpty(g.parentId)),"旧存档缺档案时兼容且不伪造历史和谱系");
             yield return ParthenogenesisRegression.Verify(session,builder,clock,Check);
             var menu=Object.FindFirstObjectByType<GameMainMenu>();menu.ShowPause();menu.ReturnToMainMenu();yield return null;Check(!PopulationArchive.All.Any()&&!workbench.Visible,"卸载世界清理档案及独立窗口");
+        }
+
+        private static IEnumerator VerifyTrend()
+        {
+            var session=Object.FindFirstObjectByType<WorldSessionManager>();
+            var planet=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();
+            planet.subdivisions=24;
+            typeof(WorldSessionManager).GetField("_initialTerrain",Private).SetValue(session,JsonUtility.ToJson(planet));
+            PlanetClimateMap.Instance.mapResolution=64;PlanetOreSystem.Instance.mapResolution=32;
+            session.Create("种群发展趋势验证",20261121,.5f,20,44);
+            double deadline=EditorApplication.timeSinceStartup+100;
+            while(session.Busy){if(EditorApplication.timeSinceStartup>deadline)throw new TimeoutException("趋势世界加载超时");yield return null;}
+            session.GetComponent<NaturalWorldSeeder>()?.StopAllCoroutines();
+            var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();
+            foreach(var entity in EntityRegistry.All.ToArray())Object.DestroyImmediate(entity.gameObject);
+            PopulationArchive.Clear();
+            var home=EcologyQueries.Surface(planet.transform.position+Vector3.up*(planet.radius+planet.heightScale));
+            string id=Guid.NewGuid().ToString("N");
+            var queen=Spawn(home,id,AntRole.Queen);
+            PopulationArchive.Observe();
+            var record=PopulationArchive.Find(id);
+            Check(record.samples.Count==1&&record.samples[0].adults==1,"真实档案保留首条成年样本");
+            clock.RestoreState(13,1);
+            var worker=Spawn(home,id,AntRole.Worker,AgeState.Infant);
+            PopulationArchive.Observe();
+            Check(record.samples.Count==2&&record.samples[1].members==2&&record.samples[1].infants==1,"趋势样本沿用真实年龄分布");
+            Check(PopulationWorkbench.TrendDelta(record.samples[0],record.samples[1]).StartsWith("+1 (")&&
+                PopulationWorkbench.TrendDelta(new PopulationSample(),record.samples[1])=="+2","净变化使用相邻样本，零基数显示人数");
+
+            var workbench=PopulationWorkbench.Ensure();workbench.Open(id,3);
+            Check(workbench.Visible&&workbench.SelectedTab==3,"进入独立发展趋势页");
+            var charts=(PopulationCharts)typeof(PopulationWorkbench).GetField("_charts",Private).GetValue(workbench);
+            var prepare=typeof(PopulationCharts).GetMethod("PrepareTrend",Private);
+            prepare.Invoke(charts,new object[]{record.samples,0});
+            var texture=(Texture2D)typeof(PopulationCharts).GetField("_trend",Private).GetValue(charts);
+            uint version=texture.updateCount;
+            prepare.Invoke(charts,new object[]{record.samples,0});
+            Check(texture.updateCount==version,"数据未变时不重传趋势贴图");
+            clock.RestoreState(51,1);
+            Object.DestroyImmediate(queen.gameObject);Object.DestroyImmediate(worker.gameObject);
+            PopulationArchive.Observe();
+            prepare.Invoke(charts,new object[]{record.samples,0});
+            Check(texture.updateCount>version&&record.samples.Last().members==0,"灭绝零点刷新同一趋势贴图");
+            workbench.RefreshNow();
+            Check(((List<DarwinEntity>)typeof(PopulationWorkbench).GetField("_members",Private).GetValue(workbench)).Count==0,"趋势页不构建活体成员列表");
+            workbench.Close();
+            session.SaveNow(false);
+            var saved=WorldSaveStore.Read(WorldSaveStore.FileFor(session.Current.id)).colony.population.groups.Single(g=>g.id==id);
+            Check(saved.samples.Select(s=>s.members).SequenceEqual(new[]{1,2,0})&&saved.samples.Last().time==51,"真实存档保留增长、年龄与灭绝样本");
         }
 
         private static IEnumerator VerifySexTraits()

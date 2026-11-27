@@ -10,11 +10,21 @@ namespace DarwinPark.Planet
     {
         public Shader oceanShader, cloudShader, atmosphereShader;
         [Header("海洋")]
-        public Color shallowWater = new Color(0.12f, 0.62f, 0.82f);
-        public Color deepWater = new Color(0.015f, 0.13f, 0.32f);
-        public float shelfDepth = 3f;
-        [Min(.1f)] public float underwaterVisibility = 14f;
+        public Color shallowWater = new Color(.15f, .64f, .72f);
+        public Color deepWater = new Color(.026f, .20f, .39f);
+        public float shelfDepth = 5f;
+        [Min(.1f)] public float underwaterVisibility = 11f;
         [Range(0f,.25f)] public float oceanWaveStrength = .065f;
+        [Header("降雨视觉")]
+        public bool showRain = true;
+        [Tooltip("相机距当地地表的淡出高度（起点、终点，世界单位）")]
+        public Vector2 rainAltitude = new Vector2(55, 145);
+        [Tooltip("当地气候降水指数的雨效强度范围（0～100）")]
+        public Vector2 rainPrecipitation = new Vector2(12, 55);
+        [Min(1f)] public float rainCycleSeconds = 85f;
+        [Range(0,1)] public float cameraFillIntensity = .38f;
+        [Tooltip("聚光束的半角（内圈、外圈，度）")]
+        public Vector2 cameraFillAngles = new Vector2(4f,10f);
         [Header("云层（海平面以上高度，山峰可穿出云层）")]
         public bool showClouds = true;
         [Tooltip("相机距海平面低于此高度时隐藏体积云，便于观察地面实体")]
@@ -35,6 +45,9 @@ namespace DarwinPark.Planet
         [Range(.02f,.4f)] public float twilightWidth=.16f;
         [Range(0,1)] public float nightScattering=.035f;
         private Mesh _oceanMesh, _cloudMesh, _atmosphereMesh;
+        private Mesh _rainMesh;
+        private Material _rainMaterial;
+        private MeshRenderer _rainRenderer;
         private Material _oceanMaterial, _cloudMaterial, _atmosphereMaterial;
         private GameObject _ocean, _clouds, _atmosphere;
         private PlanetTerrainMeshBuilder _builder;
@@ -42,6 +55,21 @@ namespace DarwinPark.Planet
         private AtmospherePalette _palette;
         private float _displayLayer;
         private float _cloudHeading=float.NaN;
+        private static readonly int RainStrength = Shader.PropertyToID("_PlanetVisualRain");
+        private static readonly int CameraFill = Shader.PropertyToID("_PlanetCameraFill");
+        private float _nextRainSample, _rainTarget, _rainStrength;
+        public bool CameraFillEnabled { get; private set; }
+
+        // ★ 新增：镜头补光只参与本机地表着色，不改变真实太阳或气候。
+        public void ToggleCameraFill()
+        {
+            CameraFillEnabled = !CameraFillEnabled;
+            float outer=Mathf.Clamp(cameraFillAngles.y,1f,45f);
+            float inner=Mathf.Clamp(cameraFillAngles.x,0f,outer-.5f);
+            Shader.SetGlobalVector(CameraFill,CameraFillEnabled
+                ?new Vector4(cameraFillIntensity,Mathf.Cos(outer*Mathf.Deg2Rad),Mathf.Cos(inner*Mathf.Deg2Rad),0)
+                :Vector4.zero);
+        }
 
         private void ApplyPalette()
         {
@@ -74,7 +102,7 @@ namespace DarwinPark.Planet
                 for (int i = 0; i < depth.Length; i++)
                 {
                     // ★ 适配：海面顶点和海床共用索引，保留底部真实起伏和完整深度。
-                    depth[i] = new Color(Mathf.Max(0, sea - data.Vertices[i].magnitude), 0, 0, 1);
+                    depth[i] = new Color(sea - data.Vertices[i].magnitude, 0, 0, 1);
                 }
                 _oceanMesh.colors = depth;
                 _oceanMaterial.SetColor("_ShallowColor", shallowWater);
@@ -111,9 +139,52 @@ namespace DarwinPark.Planet
                 _atmosphereMaterial.SetFloat("_TwilightWidth",twilightWidth);_atmosphereMaterial.SetFloat("_NightScattering",nightScattering);
             }
             _sourceBlock = new MaterialPropertyBlock();
+            CreateRain(data,sea);
             _displayLayer = 0;
             _cloudHeading=float.NaN;
+            _nextRainSample = _rainTarget = _rainStrength = 0;
+            Shader.SetGlobalFloat(RainStrength, 0);
             _palette=null;ApplyPalette();
+        }
+
+        private void CreateRain(PlanetTerrainData data,float sea)
+        {
+            var shader=Resources.Load<Shader>("PlanetRain");
+            if(shader==null||!shader.isSupported)
+            {
+                Debug.LogError("[天气] 缺少 PlanetRain 着色器",this);
+                return;
+            }
+            // ★ 新增：复用一个固定容量的雨滴网格，GPU 定位每个雨滴。屏幕变大不会增加逐像素雨滴搜索。
+            const int half=10, side=2*half+1;
+            var vertices=new Vector3[side*side*side*4];
+            var uv=new Vector2[vertices.Length];
+            var triangles=new int[side*side*side*6];
+            var corners=new[]{new Vector2(-1,-1),new Vector2(-1,1),new Vector2(1,1),new Vector2(1,-1)};
+            int drop=0;
+            for(int z=-half;z<=half;z++)
+            for(int y=-half;y<=half;y++)
+            for(int x=-half;x<=half;x++,drop++)
+            {
+                int v=drop*4,t=drop*6;
+                for(int i=0;i<4;i++){vertices[v+i]=new Vector3(x,y,z);uv[v+i]=corners[i];}
+                triangles[t]=v;triangles[t+1]=v+1;triangles[t+2]=v+2;
+                triangles[t+3]=v;triangles[t+4]=v+2;triangles[t+5]=v+3;
+            }
+            _rainMesh=new Mesh{name="PlanetRainGrid",vertices=vertices,uv=uv,triangles=triangles};
+            _rainMesh.bounds=new Bounds(Vector3.zero,Vector3.one*(2*(data.Radius+data.HeightScale+170)));
+            _rainMesh.UploadMeshData(true);
+            var go=new GameObject("Rainfall",typeof(MeshFilter),typeof(MeshRenderer));
+            go.layer=gameObject.layer;
+            go.transform.SetParent(transform,false);
+            go.GetComponent<MeshFilter>().sharedMesh=_rainMesh;
+            _rainRenderer=go.GetComponent<MeshRenderer>();
+            _rainMaterial=new Material(shader);
+            _rainMaterial.SetFloat("_SeaRadius",sea);
+            _rainRenderer.sharedMaterial=_rainMaterial;
+            _rainRenderer.shadowCastingMode=ShadowCastingMode.Off;
+            _rainRenderer.receiveShadows=false;
+            _rainRenderer.enabled=false;
         }
 
         private GameObject CreateShell(string name, PlanetTerrainData data, float radius, Shader shader,
@@ -141,6 +212,8 @@ namespace DarwinPark.Planet
 
         private void LateUpdate()
         {
+            if(WeatherDisasters.Current.Count>0&&ServiceLocator.TryGet<SimulationClock>(out var weatherClock))
+                WeatherDisasters.Expire(weatherClock.GameTime);
             if (_builder == null || _sourceBlock == null) return;
             GetComponent<MeshRenderer>().GetPropertyBlock(_sourceBlock);
             float layer = _sourceBlock.GetFloat("_LayerMode");
@@ -153,12 +226,14 @@ namespace DarwinPark.Planet
             AtmospherePalette.Poll();ApplyPalette();
             AtmosphereViewPolicy.Apply(_atmosphereMaterial,camera);
             float altitude = camera != null ? transform.InverseTransformPoint(camera.transform.position).magnitude - _builder.WaterRadius : float.MaxValue;
+            UpdateRain(camera, layer, altitude);
+            if(_rainRenderer!=null)
+                _rainRenderer.enabled=layer<.5f&&altitude>=-.15f&&altitude<rainAltitude.y&&
+                    (_rainStrength>.01f||WeatherDisasters.Current.Count>0);
             if (_clouds != null) _clouds.SetActive(showClouds && layer < 0.5f && altitude > hideCloudsBelowAltitude);
             if (_oceanMaterial != null)
             {
                 _oceanMaterial.SetFloat("_LayerMode", layer);
-                _oceanMaterial.SetFloat("_ClimateReady", _sourceBlock.GetFloat("_ClimateReady"));
-                _oceanMaterial.SetTexture("_ClimateMap", _sourceBlock.GetTexture("_ClimateMap"));
                 _oceanMaterial.SetTexture("_OreMap", _sourceBlock.GetTexture("_OreMap"));
             }
             if(_clouds!=null&&_clouds.activeSelf&&ServiceLocator.TryGet<SimulationClock>(out var clock))
@@ -170,6 +245,38 @@ namespace DarwinPark.Planet
                     _clouds.transform.localRotation=Quaternion.AngleAxis(heading,Vector3.up);
                 }
             }
+        }
+
+        private void UpdateRain(Camera camera, float layer, float altitude)
+        {
+            float now = Time.unscaledTime;
+            var data = _builder.Data;
+            if (!showRain || layer >= .5f || camera == null || PlanetClimateSystem.Instance == null ||
+                altitude >= rainAltitude.y + data.HeightScale * (PlanetTerrainData.MaxNormalizedHeight - data.SeaLevel))
+            {
+                _rainTarget = 0;
+                _nextRainSample = 0;
+            }
+            else if (now >= _nextRainSample)
+            {
+                // ★ 新增：每半秒只取相机所在方向的气候，雨丝和水面雨圈在 GPU 上共用这一个强度。
+                _nextRainSample = now + .5f;
+                Vector3 local = transform.InverseTransformPoint(camera.transform.position);
+                Vector3 direction = local.normalized;
+                var surface = PlanetCoordinate.AtLocal(data, local);
+                float height = local.magnitude - Mathf.Max(surface.GroundRadius, surface.WaterRadius);
+                var climate = PlanetClimateSystem.Instance.GetClimateAt(camera.transform.position,false);
+                float wetness = Mathf.InverseLerp(rainPrecipitation.x, rainPrecipitation.y, climate.Precipitation);
+                float phase = now / Mathf.Max(1, rainCycleSeconds) + Vector3.Dot(direction, new Vector3(.73f, .36f, .52f));
+                float passingRain = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.19f, .67f, .5f + .5f * Mathf.Sin(phase * (2 * Mathf.PI))));
+                bool underwater = surface.WaterRadius > surface.GroundRadius && local.magnitude < surface.WaterRadius - .15f;
+                _rainTarget = underwater ? 0 : wetness * passingRain *
+                    (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(rainAltitude.x, rainAltitude.y, height)));
+            }
+            float next = Mathf.MoveTowards(_rainStrength, _rainTarget, Time.unscaledDeltaTime * 2);
+            if (next == _rainStrength) return;
+            _rainStrength = next;
+            Shader.SetGlobalFloat(RainStrength, next);
         }
 
         private void ApplyOceanLayer(float layer)
@@ -193,7 +300,15 @@ namespace DarwinPark.Planet
                 if (mesh != null) Destroy(mesh);
             foreach (var mat in new[] { _oceanMaterial, _cloudMaterial, _atmosphereMaterial })
                 if (mat != null) Destroy(mat);
+            if(_rainRenderer!=null){_rainRenderer.gameObject.SetActive(false);Destroy(_rainRenderer.gameObject);}
+            if(_rainMesh!=null)Destroy(_rainMesh);
+            if(_rainMaterial!=null)Destroy(_rainMaterial);
         }
-        private void OnDestroy() => Release();
+        private void OnDestroy()
+        {
+            Shader.SetGlobalFloat(RainStrength, 0);
+            Shader.SetGlobalVector(CameraFill,Vector4.zero);
+            Release();
+        }
     }
-}
+}

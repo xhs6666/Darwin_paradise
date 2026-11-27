@@ -16,7 +16,13 @@ namespace DarwinPark.UI
         public void Load(string raw)
         {
             // ★ 适配：表单与运行库沿用同一旧字段迁移，避免编辑旧 mods 时吞掉新标签。
-            _definition=JsonUtility.FromJson<GeneDefinitionJson>(raw);_name=_definition.displayName;
+            GeneDefinitionJson next;
+            try{next=JsonUtility.FromJson<GeneDefinitionJson>(raw);}
+            catch(ArgumentException ex){throw new FormatException("基因 JSON 必须是一个有效对象",ex);}
+            if(next?.attributeCurves==null||next.states==null||next.attributeCurves.Exists(curve=>curve==null)||next.states.Exists(state=>state==null))
+                throw new FormatException("基因属性或状态列表无效");
+            _definition=next;
+            _name=next.displayName;
             _min.Clear();_max.Clear();_centers.Clear();
             foreach(var curve in _definition.attributeCurves){_min.Add(curve.minValue.ToString(CultureInfo.InvariantCulture));_max.Add(curve.maxValue.ToString(CultureInfo.InvariantCulture));}
             foreach(var state in _definition.states)_centers.Add(state.center.ToString(CultureInfo.InvariantCulture));

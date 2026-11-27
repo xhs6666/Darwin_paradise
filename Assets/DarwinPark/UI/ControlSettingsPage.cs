@@ -34,7 +34,7 @@ namespace DarwinPark.UI
                 if(GUILayout.Button(Waiting==action?"等待按键…":ControlBindings.Display(action),GUILayout.Width(145),GUILayout.Height(30)))Begin(action);
                 GUILayout.EndHorizontal();
             }
-            GUILayout.Label("Esc 固定打开菜单。星球暂停和实体跳跃可共用按键。",new GUIStyle(RuntimeMenuTheme.Muted){wordWrap=true});
+            GUILayout.Label("Shift + 滚轮快速缩放视角。Ctrl + 滚轮调整模拟速度。Esc 打开菜单。星球暂停和实体跳跃可共用按键。",new GUIStyle(RuntimeMenuTheme.Muted){wordWrap=true});
             if(!string.IsNullOrEmpty(_message))GUILayout.Label(_message,new GUIStyle(GUI.skin.label){wordWrap=true});
             if(RuntimeMenuTheme.Button("恢复默认按键",null,false,36)){Cancel();ControlBindings.RestoreDefaults();_message="已恢复默认并保存";}
             GUILayout.EndScrollView();

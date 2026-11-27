@@ -26,6 +26,7 @@ namespace DarwinPark.Entities.Simulation
             using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.SingletonSettlement);
             if(!SimulationOptimization.Current.singletonKernel){genes.AdvanceSimulation(elapsed);if(genes!=null&&genes.isActiveAndEnabled)StationaryCohortKernel.AdvanceCore(genes,elapsed);return;}
             if(!Contexts.TryGetValue(genes,out var context)){context=new Context{life=genes.GetComponent<EntityLifeCycle>(),combat=DarwinPark.Core.OptionalComponent.Read<CombatIntent>(genes)};Contexts.Add(genes,context);}
+            genes.Plant?.Advance(elapsed);
             context.Refresh(genes);int steps=SimulationSubsteps.Count(elapsed);
             for(int i=0;i<steps;i++)
             {

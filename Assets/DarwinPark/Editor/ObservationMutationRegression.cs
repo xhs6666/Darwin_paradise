@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -92,7 +92,7 @@ namespace DarwinPark.EditorTools
             ScreenCapture.CaptureScreenshot(Path.Combine(Folder,"rules-layout.png"));yield return null;Check(panel.transform.parent.name=="Page1"&&panel.Card.sizeDelta==new Vector2(260,164),"规则控制卡位于第一页且与原卡片同尺寸："+panel.transform.parent.name+" "+panel.Card.sizeDelta);
             panel.Card.Find("Fraction").GetComponent<InputField>().text="20";panel.Card.Find("Seconds").GetComponent<InputField>().text="12";panel.Card.Find("ApplyRules").GetComponent<Button>().onClick.Invoke();Check(GameplayTuning.Current.mutationPopulationFraction==.2f&&GameplayTuning.Current.mutationRoundSeconds==12,"规则卡真实按钮保存并应用比例与周期");
             string saved=File.ReadAllText(GameplayTuning.FilePath);WorldAuthority.CanEdit=false;panel.Card.Find("Fraction").GetComponent<InputField>().text="99";panel.Apply();Check(File.ReadAllText(GameplayTuning.FilePath)==saved,"只读成员绕过按钮回调也不能写规则");WorldAuthority.CanEdit=true;panel.Reload();panel.Card.Find("Seconds").GetComponent<InputField>().text="0";panel.Apply();Check(File.ReadAllText(GameplayTuning.FilePath)==saved,"无效周期不破坏原配置");panel.Reload();
-            var root=ServiceLocator.Get<UIRoot>().MainCanvas.transform;root.Find("BottomPanel/TabBar/ui_icon_next").GetComponent<Button>().onClick.Invoke();Check(!panel.gameObject.activeInHierarchy,"第二页不显示第一页规则卡");root.Find("BottomPanel/TabBar/ui_icon_prev").GetComponent<Button>().onClick.Invoke();Check(panel.gameObject.activeInHierarchy,"返回第一页规则卡可继续操作");
+            var root=ServiceLocator.Get<UIRoot>().MainCanvas.transform;root.Find("BottomPanel/TabBar/hud_entities").GetComponent<Button>().onClick.Invoke();Check(!panel.gameObject.activeInHierarchy,"第二页不显示第一页规则卡");root.Find("BottomPanel/TabBar/hud_world").GetComponent<Button>().onClick.Invoke();Check(panel.gameObject.activeInHierarchy,"返回第一页规则卡可继续操作");
             MutationRuleEdits.Save(true,.1f,30);panel.Reload();Check(panel.Card.Find("Status").GetComponent<Text>().text.Contains("有效规则"),"重载有效规则后清除上一条输入错误提示");Object.FindFirstObjectByType<MapEntityStatisticsUI>().RefreshNow();Object.FindFirstObjectByType<MapEntityGeneFilterUI>().RefreshNow();clock.Pause();Canvas.ForceUpdateCanvases();yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(Folder,"rules-first-page.png"));yield return null;
         }
     }

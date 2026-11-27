@@ -33,20 +33,29 @@ namespace DarwinPark.Entities.Ecology
             // ★ 适配：按真实距离统计同一批生产者，帧内子步共用竞争结果，消除逐实体逐子步全图扫描。
             return EntityNeighborhood.Competition(genes);
         }
-        public static void Produce(EntityGeneController genes,GeneInstance source,float dt)
+        internal static float AutotrophyShare(GenomeEvaluation evaluation,string sourceId,EcologyBalanceSettings settings,out string state,GeneEvaluation source)
         {
-            if(dt<=0||GeneCapabilities.Active(genes,source.DefinitionId)?.Gene!=source)return;
-            // ★ 适配：遗传食性资格按表达版本复用，实际吸收和容量仍每次实时核算。
-            // ★ 新增：混合营养允许共同表达；各来源按自身贡献分摊最终效率，避免组合或复制重复产粮。
+            state=source?.IsActive==true?source.State?.StateId:null;
+            if(state==null)return 0;
+            float own=0,total=0;
+            foreach(var item in evaluation.Genes)
+                if(item.IsActive&&item.Definition.LogicScriptId=="AutotrophyGeneLogic"&&item.AttributeContributions.TryGetValue(settings.absorptionAttribute,out float contribution))
+                {total+=contribution;if(item.Definition.Id==sourceId)own+=contribution;}
+            return total>0?own/total:0;
+        }
+
+        internal static void Produce(EntityGeneController genes,EcologyBalanceSettings settings,string state,float share,float dt)
+        {
             var stats=ActiveSimulationBatch.Read<EntityStats>(genes);if(stats==null)return;
-            // ★ 修复（防Bug回归）：使用重算时维护的实例索引，生产小步不再创建捕获闭包并扫描全部基因。
-            var evaluation=genes.GetEvaluation(source);var state=evaluation?.IsActive==true?evaluation.State:null;
-            var settings=EcologyBalanceSettings.Current;float efficiency=genes.GetAttribute(settings.absorptionAttribute);
-            float own=0,total=0;foreach(var item in genes.Evaluation.Genes)if(item.IsActive&&item.Definition.LogicScriptId=="AutotrophyGeneLogic"&&item.AttributeContributions.TryGetValue(settings.absorptionAttribute,out float contribution)){total+=contribution;if(item.Definition.Id==source.DefinitionId)own+=contribution;}efficiency*=total>0?own/total:0;
-            if(efficiency<=0||state==null)return;
-            // ★ 适配：生产者分类已由帧共享快照计算，不能在每个子步再次遍历表达并读取同一组移动修饰组件。
-            if(state.StateId==settings.photoState)stats.Feed(efficiency*settings.photoProductionRate*dt*Mathf.Max(0,Vector3.Dot(EcologyQueries.Up(genes.transform.position),SunSystem.LightDirection))*GameplayTuning.Current.nutritionGainMultiplier/EntityNeighborhood.ProductionCompetition(genes));
-            else if(state.StateId==settings.chemicalState&&PlanetOreSystem.Instance!=null)
+            float efficiency=genes.GetAttribute(settings.absorptionAttribute)*share;
+            if(efficiency<=0)return;
+            if(state==settings.photoState)
+            {
+                efficiency*=genes.Plant?.Production??1f;
+                if(efficiency<=0)return;
+                stats.Feed(efficiency*settings.photoProductionRate*dt*Mathf.Max(0,Vector3.Dot(EcologyQueries.Up(genes.transform.position),SunSystem.LightDirection))*GameplayTuning.Current.nutritionGainMultiplier/EntityNeighborhood.ProductionCompetition(genes));
+            }
+            else if(state==settings.chemicalState&&PlanetOreSystem.Instance!=null)
                 stats.Feed(PlanetOreSystem.Instance.ConsumeOre(genes.transform.position,efficiency*settings.mineralExtractionRate*dt*GameplayTuning.Current.nutritionGainMultiplier));
         }
         public static float Consumption(EntityGeneController genes,float baseRate,float movementRate)
@@ -54,6 +63,8 @@ namespace DarwinPark.Entities.Ecology
             var settings=EcologyBalanceSettings.Current;float speed=0;
             var tuning=GameplayTuning.Current;
             // ★ 修复（防Bug回归）：零基础行动无法被乘法角色修饰变成正速度，静止实体不必逐小步读取刚体/时钟/光环。
+            if(genes.Plant is PlantPhenology plant)
+                return baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier*plant.Metabolism;
             if(movementRate<=0||tuning.movementMetabolismMultiplier<=0||genes.Evaluation==null||!genes.Evaluation.Attributes.TryGetValue(settings.movementAttribute,out float basic)||basic<=0)
                 return baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier;
             var body=ActiveSimulationBatch.Read<Rigidbody>(genes);/* ★ 适配：与实际交付模拟时间一致。 */ float scale=ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.MotionTimeScale:1;

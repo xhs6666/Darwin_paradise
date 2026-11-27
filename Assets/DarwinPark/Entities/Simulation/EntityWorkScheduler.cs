@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -37,7 +37,9 @@ namespace DarwinPark.Entities.Simulation
         private void Awake(){if(_instance!=null&&_instance!=this){Destroy(this);return;}_instance=this;}
         private void OnDestroy(){if(_instance==this)_instance=null;_entries.Clear();}
         public static bool Handled(EntityGeneController genes)=>_instance!=null&&_instance.isActiveAndEnabled&&_instance._entries.TryGetValue(genes,out var entry)&&entry.frame==Time.frameCount;
-        public static bool Dormant(EntityGeneController genes)=>Handled(genes)&&_instance._entries[genes].dormant;
+        // ★ 适配：环境与代谢均只查一次调度条目，避免同帧重复散列相同实体。
+        public static bool Dormant(EntityGeneController genes)=>_instance!=null&&_instance.isActiveAndEnabled&&
+            _instance._entries.TryGetValue(genes,out var entry)&&entry.frame==Time.frameCount&&entry.dormant;
         public static void Wake(EntityGeneController genes){if(genes!=null&&_instance!=null&&_instance._entries.TryGetValue(genes,out var entry)){entry.quiet=0;entry.revision=-1;}}
         public static void AdvanceUnscheduled(EntityGeneController genes,float dt)
         {
@@ -48,7 +50,9 @@ namespace DarwinPark.Entities.Simulation
         }
         public static bool TryCohortOrdinal(EntityGeneController genes,out int ordinal,out int count)
         {
-            ordinal=0;count=1;if(!Handled(genes))return false;var entry=_instance._entries[genes];ordinal=entry.ordinal;count=entry.count;return count>1;
+            ordinal=0;count=1;
+            if(_instance==null||!_instance.isActiveAndEnabled||!_instance._entries.TryGetValue(genes,out var entry)||entry.frame!=Time.frameCount)return false;
+            ordinal=entry.ordinal;count=entry.count;return count>1;
         }
         private EntityScheduleEntry Get(EntityGeneController genes)
         {
@@ -104,27 +108,33 @@ namespace DarwinPark.Entities.Simulation
 
         private void CollectEntries(float dt, GameplayTuning tuning, double frameStart, bool phaseChanged)
         {
+            // ★ 适配：帧编号和移动阈值是一批内常量，避免逐实体重复读取和乘法。
+            int frame=Time.frameCount;
+            float wakeDistanceSquared=tuning.mergeWakeDistance*tuning.mergeWakeDistance;
             foreach(var entry in _entries.Values)
             {
                 var genes=entry.genes;if(genes==null||!genes.isActiveAndEnabled)continue;
                 if(entry.life==null)entry.life=genes.GetComponent<EntityLifeCycle>();
                 if(entry.manual==null)entry.manual=OptionalComponent.Read<EntityManualControl>(genes);
-                entry.frame=Time.frameCount;entry.ordinal=0;entry.count=1;
+                entry.frame=frame;entry.ordinal=0;entry.count=1;
                 // ★ 修复（防Bug回归）：关闭合并时不做空间/签名检查；优先级只取样一次，不能在排序比较器里反复GetComponent。
                 if(!tuning.mergeStationaryEntities){entry.dormant=false;entry.quiet=0;entry.nextDue=double.NaN;QueueActive(entry);continue;}
                 if(phaseChanged)entry.nextDue=double.NaN;
-                bool stationary=(genes.transform.position-entry.position).sqrMagnitude<=tuning.mergeWakeDistance*tuning.mergeWakeDistance;
-                entry.position=genes.transform.position;
                 if(entry.revision!=genes.LogicRevision)
                 {
                     entry.revision=genes.LogicRevision;entry.supported=StationaryCohortKernel.Supported(genes);entry.quiet=0;entry.nextDue=double.NaN;
                     entry.state=DarwinPark.Core.OptionalComponent.Read<EntityStateController>(genes);entry.signature=0;_signaturesDirty=true;
                     if(entry.supported){string signature=Signature(genes);if(!_signatures.TryGetValue(signature,out entry.signature)){entry.signature=++_nextSignature;_signatures.Add(signature,entry.signature);}}
                 }
-                string currentState=entry.supported?entry.state?.Current?.id??"":"";
+                // ★ 适配：规格上无法合批的实体直接进入活跃队列，省去位置和静止条件的轮询。
+                if(!entry.supported){entry.dormant=false;QueueActive(entry);continue;}
+                var point=genes.transform.position;
+                bool stationary=(point-entry.position).sqrMagnitude<=wakeDistanceSquared;
+                entry.position=point;
+                string currentState=entry.state?.Current?.id??"";
                 if(entry.stateId!=currentState){entry.stateId=currentState;entry.quiet=0;}
                 // ★ 修复（防Bug回归）：正常缺失的寄生/孵化组件不能在每帧调度中生成编辑器诊断分配。
-                if(entry.supported){entry.nutritionParasite=OptionalComponent.Read<NutritionParasite>(genes);entry.parasite=OptionalComponent.Read<ParasiteBehavior>(genes);entry.egg=OptionalComponent.Read<EggIncubation>(genes);}
+                entry.nutritionParasite=OptionalComponent.Read<NutritionParasite>(genes);entry.parasite=OptionalComponent.Read<ParasiteBehavior>(genes);entry.egg=OptionalComponent.Read<EggIncubation>(genes);
                 bool eligible=stationary&&Eligible(entry);
                 entry.quiet=eligible?entry.quiet+dt:0;
                 entry.dormant=eligible&&entry.quiet>=tuning.mergeQuietSeconds;
@@ -165,6 +175,10 @@ namespace DarwinPark.Entities.Simulation
                 {
                     float slice=SimulationSubsteps.Slice(elapsed,step,steps);
                     // ★ 修复（防Bug回归）：阶段切换/受伤/基因变化后立刻拆组；余下小步独立处理，不能沿用旧代表。
+                    // ★ 适配：先推进各植物自己的计时，只有效果一致才共享收支。
+                    bool plant=first.genes.Plant!=null;
+                    if(plant)foreach(var entry in group.members)
+                        if(entry.genes!=null&&entry.genes.isActiveAndEnabled)entry.genes.Plant?.Advance(slice);
                     bool share=CanShare(group,first);
                     if(share)
                     {
@@ -184,7 +198,7 @@ namespace DarwinPark.Entities.Simulation
                     else foreach(var entry in group.members)
                     {
                         if(entry.genes==null||!entry.genes.gameObject.activeInHierarchy)continue;
-                        entry.genes.AdvanceSimulation(slice);StationaryCohortKernel.AdvanceCore(entry.genes,slice);
+                        entry.genes.AdvanceSimulation(slice,!plant);StationaryCohortKernel.AdvanceCore(entry.genes,slice);
                     }
                 }
             }
@@ -215,8 +229,9 @@ namespace DarwinPark.Entities.Simulation
         }
         private static bool CanShare(StationaryCohort group,EntityScheduleEntry first)
         {
+            int? plantMode=first.genes.Plant?.Mode;
             foreach(var entry in group.members)
-                if(entry.genes==null||!entry.genes.isActiveAndEnabled||entry.revision!=entry.genes.LogicRevision||!Eligible(entry)||entry.genes.CurrentAge!=first.genes.CurrentAge||entry.genes.IsGestating!=first.genes.IsGestating)return false;
+                if(entry.genes==null||!entry.genes.isActiveAndEnabled||entry.revision!=entry.genes.LogicRevision||!Eligible(entry)||entry.genes.CurrentAge!=first.genes.CurrentAge||entry.genes.IsGestating!=first.genes.IsGestating||entry.genes.Plant?.Mode!=plantMode)return false;
             return true;
         }
         private static bool Eligible(EntityScheduleEntry entry)

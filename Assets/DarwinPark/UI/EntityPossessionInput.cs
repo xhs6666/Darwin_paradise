@@ -84,7 +84,11 @@ namespace DarwinPark.UI
         }
         public void SetCursorReleased(bool held){if(!_active||CursorReleased==held)return;CursorReleased=held;_manual?.SetInput(Vector3.zero,false);_manual?.ClearAttack();SetCaptured(!held);}
         public void ApplyLook(Vector2 delta,Vector3 up,ref Vector3 forward)
-        {forward=Quaternion.AngleAxis(delta.x*lookSensitivity,up)*forward;_pitch=Mathf.Clamp(_pitch-delta.y*lookSensitivity,minPitch,maxPitch);}
+        {
+            float sensitivity=lookSensitivity*OrbitCamera.MovementSpeed;
+            forward=Quaternion.AngleAxis(delta.x*sensitivity,up)*forward;
+            _pitch=Mathf.Clamp(_pitch-delta.y*sensitivity,minPitch,maxPitch);
+        }
         private void OnGUI()
         {
             // ★ 修复（防Bug回归）：低帧率时按下/松开可能发生在同一帧，补收事件并锁存一次攻击。

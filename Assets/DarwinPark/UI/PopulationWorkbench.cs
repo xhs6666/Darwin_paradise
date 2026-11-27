@@ -23,6 +23,9 @@ namespace DarwinPark.UI
         private GameObject _inputBlocker;
         private string _search="",_hex="",_status="";private Color _draft;
         private int _filter,_page,_memberPage;private float _next;
+        private long _archiveRevision=-1;
+        private int _trendRange,_trendPage,_eventPage;
+        private const int HistoryRows=12,RecentSamples=32;
         private float _rangeOpacity;
         private Vector2 _detailsScroll,_listScroll;
         private List<PopulationRecord> _all=new List<PopulationRecord>();private List<DarwinEntity> _members=new List<DarwinEntity>();
@@ -44,20 +47,32 @@ namespace DarwinPark.UI
                 // ★ 修复（防Bug回归）：IMGUI遮罩本身不参与EventSystem射线，另用透明层阻止点击穿透到底栏按钮。
                 _inputBlocker=UIFactory.NewRect("PopulationWorkbenchInputBlocker",ServiceLocator.Get<UIRoot>().MainCanvas.transform,typeof(UnityEngine.UI.Image));UIFactory.Stretch(_inputBlocker.GetComponent<RectTransform>());_inputBlocker.GetComponent<UnityEngine.UI.Image>().color=Color.clear;_inputBlocker.transform.SetAsLastSibling();
                 FindFirstObjectByType<EntityPossessionInput>()?.Suspend();EntityPlacementTool.Instance?.CancelPlacement();Visible=true;
+                if(!WorldAuthority.IsReplica)PopulationArchive.Observe();
             }
             RefreshNow();Select(id??_all.FirstOrDefault()?.id,tab);
         }
         public void Select(string id,int tab=0)
         {
             SelectedId=id;SelectedTab=Mathf.Clamp(tab,0,6);_memberPage=0;_detailsScroll=Vector2.zero;_status="";
+            _trendPage=_eventPage=0;
             var record=PopulationArchive.Find(id);if(record!=null){_draft=ColonyAppearance.ColorFor(id);_hex="#"+ColorUtility.ToHtmlStringRGB(_draft);_show=record.visible;_syncEntityColor=record.syncEntityColor;_rangeOpacity=PopulationArchive.OpacityFor(id);}RefreshNow();
         }
         public void RefreshNow()
         {
-            _next=Time.unscaledTime+.5f;if(!WorldAuthority.IsReplica&&WorldRuntimeGate.Ready)PopulationArchive.Observe();
-            _all=PopulationArchive.Ordered(PopulationArchive.All).ToList();
-            _children=_all.OrderBy(r=>r.firstSeen).ThenBy(r=>r.id,StringComparer.Ordinal).ToLookup(r=>r.parentId);
-            _members=PopulationArchive.Members(SelectedId).OrderBy(e=>e.DisplayName).ThenBy(EcologyIdentity.Of).ToList();_genes=PopulationDistributions.Genes(SelectedId,_expressed);_ages=PopulationDistributions.Ages(SelectedId);
+            _next=Time.unscaledTime+.5f;
+            // ★ 适配：档案由现有观察器更新。趋势页只消费历史采样，活体查询仅用于依赖它的详情页。
+            if(_archiveRevision!=PopulationArchive.Revision)
+            {
+                _archiveRevision=PopulationArchive.Revision;
+                _all=PopulationArchive.Ordered(PopulationArchive.All).ToList();
+                _children=_all.OrderBy(r=>r.firstSeen).ThenBy(r=>r.id,StringComparer.Ordinal).ToLookup(r=>r.parentId);
+            }
+            if(SelectedTab!=1&&SelectedTab!=2&&SelectedTab!=5){_members.Clear();return;}
+            var record=PopulationArchive.Find(SelectedId);
+            _members=record==null||record.current<=0?new List<DarwinEntity>():PopulationArchive.Members(SelectedId);
+            if(SelectedTab==1)_genes=PopulationDistributions.Genes(record,_members,_expressed);
+            if(SelectedTab==2)_ages=PopulationDistributions.Ages(record,_members);
+            if(SelectedTab==5)_members=_members.OrderBy(e=>e.DisplayName).ThenBy(EcologyIdentity.Of).ToList();
         }
         public bool ApplyDisplay(string color,bool visible,bool? syncEntityColor=null,float? rangeOpacity=null)
         {
@@ -139,7 +154,7 @@ namespace DarwinPark.UI
             GUI.enabled=enabled;
             GUILayout.EndHorizontal();
             GUILayout.Label("种群编号 "+record.id.Substring(0,6),RuntimeMenuTheme.Muted);
-            string[] tabs={"概览","基因","年龄","发展历史","衍生种群","成员","显示设置"};int tab=GUILayout.SelectionGrid(SelectedTab,tabs,width>=670?7:4,GUILayout.Height(width>=670?32:66));if(tab!=SelectedTab){SelectedTab=tab;_detailsScroll=Vector2.zero;}
+            string[] tabs={"概览","基因","年龄","发展趋势","衍生种群","成员","显示设置"};int tab=GUILayout.SelectionGrid(SelectedTab,tabs,width>=670?7:4,GUILayout.Height(width>=670?32:66));if(tab!=SelectedTab){SelectedTab=tab;_detailsScroll=Vector2.zero;RefreshNow();}
             _detailsScroll=GUILayout.BeginScrollView(_detailsScroll);
             if(SelectedTab==0)DrawOverview(record);
             else if(SelectedTab==1)DrawGenes(record,width-20);
@@ -195,13 +210,76 @@ namespace DarwinPark.UI
         }
         private void DrawHistory(PopulationRecord record,float width)
         {
-            GUILayout.Label("成员规模随模拟时间变化（压缩采样保留起点和最新记录）",RuntimeMenuTheme.Muted);
-            var samples=record.samples.Skip(Mathf.Max(0,record.samples.Count-16)).ToList();var values=samples.Select(s=>new PopulationChartValue{Label=Day(s.time),Count=s.members,Color=ColonyAppearance.ColorFor(record.id)}).ToList();
-            var area=GUILayoutUtility.GetRect(width,Mathf.Max(100,values.Count*25));_charts.Draw(area,values,false,230);
-            GUILayout.Label("事件记录（最近 "+PopulationArchiveSettings.Current.maximumEvents+" 条）",RuntimeMenuTheme.Muted);
-            foreach(var item in record.events.AsEnumerable().Reverse())GUILayout.Label(Day(item.time)+"  "+item.text,new GUIStyle(GUI.skin.label){wordWrap=true});
-            GUILayout.Space(8);GUILayout.Label("采样明细：时间 / 总数 / 幼年 / 成年 / 老年",RuntimeMenuTheme.Muted);
-            foreach(var item in record.samples.AsEnumerable().Reverse())GUILayout.Label(Day(item.time)+"    "+item.members+" / "+item.infants+" / "+item.adults+" / "+item.elders);
+            var samples=record.samples;
+            if(samples.Count>0)
+            {
+                int range=GUILayout.Toolbar(_trendRange,new[]{"最近 32 次","全部记录"},GUILayout.Width(Mathf.Min(250,width)));
+                if(range!=_trendRange){_trendRange=range;_trendPage=0;}
+                int start=range==0?Mathf.Max(0,samples.Count-RecentSamples):0;
+                var first=samples[start];var latest=samples[samples.Count-1];
+                GUILayout.Label($"当前 {record.current}　峰值 {record.peak}　区间净变化 {(start<samples.Count-1?TrendDelta(first,latest):"—")}");
+                GUILayout.BeginHorizontal();
+                string[] labels={"总数","幼年","成年","老年"};
+                for(int i=0;i<labels.Length;i++)
+                {
+                    var previous=GUI.color;GUI.color=PopulationCharts.TrendColors[i];GUILayout.Label("● "+labels[i]);GUI.color=previous;
+                }
+                GUILayout.EndHorizontal();
+                _charts.DrawTrend(GUILayoutUtility.GetRect(width,195,GUILayout.ExpandWidth(true)),samples,start);
+                GUILayout.Label("年龄分布与相邻采样变化 · "+(samples.Count-start)+" 条",RuntimeMenuTheme.Muted);
+                int pages=HistoryPages(samples.Count-start);
+                _trendPage=Mathf.Clamp(_trendPage,0,pages-1);
+                TrendRow("日期 · 模拟秒","总数","幼年","成年","老年","净变化",true);
+                int newest=samples.Count-1-_trendPage*HistoryRows;
+                for(int i=newest;i>=Mathf.Max(start,newest-HistoryRows+1);i--)
+                {
+                    var point=samples[i];
+                    TrendRow(Day(point.time)+" · "+point.time.ToString("F1"),point.members.ToString(),point.infants.ToString(),
+                        point.adults.ToString(),point.elders.ToString(),i>0?TrendDelta(samples[i-1],point):"—");
+                }
+                _trendPage=HistoryPager(_trendPage,pages);
+            }
+            else GUILayout.Label("暂无发展趋势采样");
+            GUILayout.Space(8);
+            GUILayout.Label("事件记录 · "+record.events.Count+" 条",RuntimeMenuTheme.Muted);
+            int eventPages=HistoryPages(record.events.Count);
+            _eventPage=Mathf.Clamp(_eventPage,0,eventPages-1);
+            int last=record.events.Count-1-_eventPage*HistoryRows;
+            for(int i=last;i>=Mathf.Max(0,last-HistoryRows+1);i--)
+            {
+                var item=record.events[i];
+                GUILayout.Label(Day(item.time)+"  "+item.text,new GUIStyle(GUI.skin.label){wordWrap=true});
+            }
+            _eventPage=HistoryPager(_eventPage,eventPages);
+        }
+        public static string TrendDelta(PopulationSample previous,PopulationSample current)
+        {
+            int change=current.members-previous.members;
+            return change.ToString("+0;-0;0")+(previous.members>0?
+                " ("+(100d*change/previous.members).ToString("+0.0;-0.0;0.0")+"%)":"");
+        }
+        private static int HistoryPages(int count)=>Mathf.Max(1,(count+HistoryRows-1)/HistoryRows);
+        private static int HistoryPager(int page,int pages)
+        {
+            if(pages<=1)return page;
+            GUILayout.BeginHorizontal();
+            if(GUILayout.Button("上一页"))page=Mathf.Max(0,page-1);
+            GUILayout.Label((page+1)+" / "+pages,GUILayout.Width(65));
+            if(GUILayout.Button("下一页"))page=Mathf.Min(pages-1,page+1);
+            GUILayout.EndHorizontal();
+            return page;
+        }
+        private static void TrendRow(string time,string members,string infants,string adults,string elders,string delta,bool header=false)
+        {
+            var style=header?RuntimeMenuTheme.Muted:GUI.skin.label;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(time,style,GUILayout.MinWidth(145),GUILayout.ExpandWidth(true));
+            GUILayout.Label(members,style,GUILayout.Width(40));
+            GUILayout.Label(infants,style,GUILayout.Width(40));
+            GUILayout.Label(adults,style,GUILayout.Width(40));
+            GUILayout.Label(elders,style,GUILayout.Width(40));
+            GUILayout.Label(delta,style,GUILayout.Width(106));
+            GUILayout.EndHorizontal();
         }
         // ★ 新增：先列父节点再列子枝，折叠时跳过整条分支，避免一长列里丢失父子关系。
         public List<(PopulationRecord record,int depth,bool last,bool hasChildren)> LineageRows(string id)

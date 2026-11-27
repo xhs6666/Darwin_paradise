@@ -76,10 +76,126 @@ namespace DarwinPark.EditorTools
             Check(!EcologyEnergyBudget.WantsFood(parent.Genes, stats, appetite * .5f), "储粮达到整胎预算后停止额外觅食");
         }
 
+        // ★ 新增：独立覆盖温度门限、光合/代谢、攻击、实体快照与静止组资格。
+        private static void VerifyPlantPhenology(WorldSessionManager session,Vector3 home)
+        {
+            var rules=EntityStateRegistry.Current.plantPhenology;
+            Check(rules!=null,"新版世界启用经校验的植物规则");
+            var climate=PlanetClimateSystem.Instance;
+            var full=climate.GetClimateAt(home);
+            climate.GetTemperatureHumidity(home,out var temperature,out var humidity);
+            Check(temperature==full.Temperature&&humidity==full.Humidity,"精简环境取样与完整气候读数一致");
+            var genome=EcologyDefaults.Template("producer").CreateGenome();
+            genome.Genes.RemoveAll(g=>g.DefinitionId=="gene_reproduction");
+            var plant=Spawn(genome,home);var genes=plant.Genes;
+            Check(genes.Plant!=null&&StationaryCohortKernel.Supported(genes),"固着自养实体拥有状态且保留合并资格");
+            var mobile=RandomSpawnRecipe.Clone(genome);
+            mobile.Add(GeneInstance.Create("gene_locomotion",50,0));
+            var attacker=Spawn(mobile,home+Vector3.right*3);
+            Check(attacker.Genes.Plant==null,"有效行动基因排除植物休眠");
+            var hazard=plant.GetComponent<EntityEnvironmentHazard>();hazard.enabled=true;
+            var reading=typeof(EntityEnvironmentHazard).GetProperty(nameof(EntityEnvironmentHazard.CurrentTemperature));
+            var valid=typeof(EntityEnvironmentHazard).GetProperty("HasTemperatureReading",Private);
+            void Climate(float value){reading.SetValue(hazard,value);valid.SetValue(hazard,true);}
+            float window=rules.coldSeconds;
+            Climate(rules.dormantBelow);genes.AdvanceSimulation(window*.5f);
+            Check(!genes.Plant.Dormant,"首次低温半段不进入休眠");
+            Climate(rules.resumeAbove);genes.AdvanceSimulation(window*.1f);
+            Climate(rules.dormantBelow);genes.AdvanceSimulation(window*.75f);
+            Check(!genes.Plant.Dormant,"中断低温重新计时");
+            genes.AdvanceSimulation(window*.26f);
+            Check(genes.Plant.Dormant&&Mathf.Approximately(genes.Plant.Production,rules.dormantProduction)&&Mathf.Approximately(genes.Plant.Metabolism,rules.dormantMetabolism),"达到持续低温后减少光合和基础代谢");
+            Climate((rules.dormantBelow+rules.resumeAbove)*.5f);genes.AdvanceSimulation(rules.warmSeconds);
+            Check(genes.Plant.Dormant,"双阈值间不反复切换");
+            Climate(rules.resumeAbove);genes.AdvanceSimulation(rules.warmSeconds*.5f);
+            session.SaveNow(false);
+            var disk=WorldSaveStore.Read(WorldSaveStore.FileFor(session.Current.id));
+            var saved=disk.entities.Single(e=>e.ecology.id==EcologyIdentity.Of(plant));
+            Check(EntityStateRegistry.Parse(disk.entityStateRegistry).plantPhenology!=null&&saved.ecology.plantDormant,
+                "真实磁盘存档保留植物规则与休眠阶段");
+            valid.SetValue(hazard,false);saved.Restore(plant);genes.AdvanceSimulation(.1f);
+            Check(genes.Plant.Dormant&&EntitySaveState.Capture(plant).ecology.plantConditionSeconds==saved.ecology.plantConditionSeconds,"快照保留阶段和跨档持续进度，未采样时无损");
+            Climate(rules.resumeAbove);genes.AdvanceSimulation(rules.warmSeconds*.51f);
+            Check(!genes.Plant.Dormant&&genes.Plant.Production==1&&genes.Plant.Metabolism==1,"持续回暖恢复光合和代谢参数");
+            float damage=EntityCombat.Ensure(plant.gameObject).Receive(attacker,4f);
+            Check(damage>0&&damage<4&&genes.Plant.Metabolism>1,"有效受击提供有限防御并增加代谢成本");
+            genes.AdvanceSimulation(rules.defenseSeconds+.01f);
+            Check(genes.Plant.Metabolism==1,"防御到期后基础代谢恢复");
+            Check(!WorldAuthority.IsReplica&&EntityStatePresentation.Current(plant).Contains(rules.growingLabel),"详情展示当前植物状态");
+            var snapshot=EntityStateRegistry.CurrentJson;
+            EntityStateRegistry.UseSnapshot(snapshot.Replace("\"plantPhenology\"", "\"unusedLegacySection\""));
+            genes.Recalculate();
+            Check(genes.Plant==null&&StationaryCohortKernel.Supported(genes),
+                "旧规则快照不启用新状态，静止结算保持兼容");
+            EntityStateRegistry.UseSnapshot(snapshot);
+        }
+
+        // ★ 新增：用无中枢的行动实体从真实第一人称取得射线，并经过模拟入口攻击。
+        private static void VerifyManualAttack(PlanetTerrainMeshBuilder planet)
+        {
+            var world=Land(planet);
+            var up=(world-planet.transform.position).normalized;
+            var home=world+up*12;
+            var genome=new Genome();
+            genome.Add(GeneInstance.Create("gene_growth",50,0));
+            genome.Add(GeneInstance.Create("gene_locomotion",75,0));
+            var actor=Spawn(genome,home);
+            var genes=actor.Genes;
+            Check(!genes.Genome.Genes.Any(g=>g.DefinitionId=="gene_nervous_system")&&genes.GetAttribute("attack")==0,
+                "测试对象确实只有行动能力和基础生命");
+            Check(GameplayTuning.Parse("{\"version\":1}").manualUnarmedDamage>0&&
+                GameplayTuning.Parse("{\"version\":1,\"manualUnarmedDamage\":0}").manualUnarmedDamage==0,"旧配置保留手动攻击默认值且允许显式关闭");
+            var view=EntityViewController.Instance;
+            Check(view.EnterView(actor),"真实实体视角获得玩家控制");
+            var update=typeof(EntityViewController).GetMethod("LateUpdate",Private);
+            update.Invoke(view,null);
+            var manual=actor.GetComponent<EntityManualControl>();
+            Check(manual.IsControlled&&manual.CanMove,"行动基因提供实际控制资格");
+
+            var camera=Camera.main;
+            var forward=camera.transform.forward;
+            var preyGenome=new Genome();
+            preyGenome.Add(GeneInstance.Create("gene_growth",50,0));
+            var target=Spawn(preyGenome,actor.transform.position+forward*1.22f);
+            var stats=target.GetComponent<EntityStats>();
+            float Health(){stats.TryGet("health",out float value);return value;}
+            void Click(float elapsed){manual.QueueAttack();manual.SetInput(Vector3.zero,false);genes.AdvanceSimulation(elapsed);}
+            Physics.SyncTransforms();
+            update.Invoke(view,null);
+            float original=Health();Click(.05f);
+            float hit=Health();
+            Check(hit<original,"无中枢实体的短点击通过模拟入口造成实际伤害");
+            Click(.05f);
+            Check(Health()==hit,"冷却期间不重复打击");
+            genes.AdvanceSimulation(LocomotionSettings.Load().attackInterval+.05f);
+            Check(Health()<hit,"冷却中短点击到期后继续消费");
+            float next=Health();
+            var wall=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.transform.position=camera.transform.position+forward*.69f;
+            wall.transform.rotation=camera.transform.rotation;
+            wall.transform.localScale=new Vector3(1.5f,1.5f,.15f);
+            Physics.SyncTransforms();
+            Click(LocomotionSettings.Load().attackInterval+.05f);
+            Check(Health()==next,"真实墙壁仍阻挡扩展准星攻击");
+            Object.DestroyImmediate(wall);
+            target.transform.position+=forward*4;Physics.SyncTransforms();
+            Click(.1f);
+            Check(Health()==next,"较远的准星目标不会受到近战伤害");
+            manual.QueueAttack();view.ExitView();
+            Check(!manual.ConsumeAttack(),"退出控制清除待消费的攻击");
+        }
+
         private static IEnumerator Run()
         {
             var session=Object.FindFirstObjectByType<WorldSessionManager>();session.autoSaveInterval=36000;var planet=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();planet.subdivisions=24;typeof(WorldSessionManager).GetField("_initialTerrain",Private).SetValue(session,JsonUtility.ToJson(planet));PlanetClimateMap.Instance.mapResolution=64;PlanetOreSystem.Instance.mapResolution=32;
-            session.Create("实体计划与合并回归",29375,.5f,20,44);yield return Wait(()=>!session.Busy,"创建世界");var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();Object.FindFirstObjectByType<RandomPlanetSpawner>().enabled=false;PopulationMaintenance.Restore(null);Clear();GameInputGate.Blocked=false;
+            session.Create("实体计划与合并回归",29375,.5f,20,44);yield return Wait(()=>!session.Busy,"创建世界");var clock=ServiceLocator.Get<SimulationClock>();clock.Pause();Object.FindFirstObjectByType<RandomPlanetSpawner>().enabled=false;
+            // ★ 修复（防Bug回归）：自然种源仍可能跨帧进入签名缓存，受控回归只观察用例生成的实体。
+            session.GetComponent<NaturalWorldSeeder>()?.StopAllCoroutines();
+            PopulationMaintenance.Restore(null);Clear();GameInputGate.Blocked=false;
+            if(System.Environment.GetCommandLineArgs().Contains("-darwinPlantOnly"))
+            {VerifyPlantPhenology(session,Land(planet));yield break;}
+            if(System.Environment.GetCommandLineArgs().Contains("-darwinManualAttackOnly"))
+            {VerifyManualAttack(planet);yield break;}
             var tuning=GameplayTuning.Current;Check(tuning.baseMetabolismMultiplier==.5f&&tuning.movementMetabolismMultiplier==.5f&&tuning.nutritionGainMultiplier==.5f,"基础、行动与获取默认同时降至一半");
             Check(tuning.mergeStaggerBatches&&tuning.mergePhaseBuckets==16,"默认启用16批空间基因错峰");
             // ★ 适配：旧精确数值用例固定原结算边界；错峰的时间守恒在下方单独用真实实体连续验证。
@@ -121,7 +237,14 @@ namespace DarwinPark.EditorTools
             EntityWorkScheduler.AdvanceUnscheduled(clones[2].Genes,.1f);EntityWorkScheduler.AdvanceUnscheduled(clones[2].Genes,.1f);Check(clones[2].Genes.PendingSimulationTime==0,"后续补算可以真正追平累计时间");
             WorldAuthority.IsReplica=true;old=clones[0].GetComponent<EntityLifeCycle>().Progress;scheduler.Advance(1);WorldAuthority.IsReplica=false;Check(clones[0].GetComponent<EntityLifeCycle>().Progress==old,"联机副本不独立推进共享生命");
             // 验证阶段切换不再独立变异，所有成员仍继续成年。
-            foreach(var entity in clones){entity.GetComponent<EntityLifeCycle>().RestoreProgress(LifeCycleSettings.Load().adultProgress-.001f);entity.Genes.RestoreStageState(AgeState.Infant,1,1);entity.Genes.Recalculate();}
+            foreach(var entity in clones)
+            {
+                entity.Genes.RestoreStageState(AgeState.Infant,1,1);
+                entity.Genes.Recalculate();
+                // ★ 修复（防Bug回归）：按当前自然年限把进度布置在半个验收间隔以内，固定进度差会随年限调整失效。
+                float remaining=NaturalPopulationPace.LifeSpeed(entity.Genes)*.25f;
+                entity.GetComponent<EntityLifeCycle>().RestoreProgress(LifeCycleSettings.Load().adultProgress-remaining);
+            }
             tuning.mutationAttemptsPerFrame=100;tuning.mergeQuietSeconds=0;long attempts=MutationRoundController.Attempts;yield return null;scheduler.Advance(.5f);
             Check(MutationRoundController.Attempts==attempts&&clones.All(e=>e.Genes.CurrentAge==AgeState.Adult),"阶段切换不再单独变异，但所有合并成员照常成年");
             Check(clones.All(e=>e.GetComponent<EntityEnvironmentHazard>().CurrentTemperature==0),"共享、拆组和欠账补算尊重被禁用的环境组件");
@@ -156,7 +279,7 @@ namespace DarwinPark.EditorTools
             Check(scheduler.SharedMemberSteps-denseShared>=23,"开启错峰后真实同格近邻仍共享代表计算");
             Check(dense.All(e=>(StationaryCohortKernel.Values(e.GetComponent<EntityStats>())-StationaryCohortKernel.Values(dense[0].GetComponent<EntityStats>())).sqrMagnitude<.00001f),"错峰共享不改变一致近邻的生命营养差异");
             tuning.mergeStaggerBatches=false;Clear();scheduler.Advance(.1f);
-            var killer=Spawn(producer,home,AgeState.Infant);killer.GetComponent<EntityLifeCycle>().RestoreProgress(LifeCycleSettings.Load().adultProgress-.001f);var manual=killer.gameObject.AddComponent<EntityManualControl>();manual.BeginControl(planet.transform);
+            var killer=Spawn(producer,home,AgeState.Infant);killer.GetComponent<EntityLifeCycle>().RestoreProgress(LifeCycleSettings.Load().adultProgress-NaturalPopulationPace.LifeSpeed(killer.Genes)*.04f);var manual=killer.gameObject.AddComponent<EntityManualControl>();manual.BeginControl(planet.transform);
             var ghost=Spawn(EcologyDefaults.Template("producer").CreateGenome(),home+Vector3.right*5);ghost.Genes.IsGestating=true;ghost.Genes.Recalculate();var ready=Reproduction(ghost).CaptureState();ready.gestation=0;Reproduction(ghost).RestoreState(ready);ghost.GetComponent<EntityStats>().Modify("health",-5,false);
             killer.Genes.OnEvaluationChanged+=_=>{if(EcologyQueries.Alive(ghost))EntityDeathSettlement.Die(ghost);};scheduler.Advance(.1f);
             Check(EntityRegistry.All.Count==1&&!ghost.gameObject.activeInHierarchy,"高优先级先处理后，已死亡的后续快照成员不能继续生产后代");
@@ -170,7 +293,7 @@ namespace DarwinPark.EditorTools
             Clear();yield return null;
             var grades=new List<ColonyResource>();foreach(float energy in new[]{10f,30,90,270,810})grades.Add(ColonyResource.Create(new ColonyResourceSave{id=Guid.NewGuid().ToString("N"),kind=ColonyResourceKind.Energy,group=Guid.NewGuid().ToString("N"),energy=energy,local=EcologyQueries.ToLocal(home+Vector3.right*grades.Count*2),scale=Vector3.one}));
             for(int i=0;i<5;i++){var block=new MaterialPropertyBlock();grades[i].GetComponent<Renderer>().GetPropertyBlock(block);ColorUtility.TryParseHtmlString(EnergyBlockGrades.Table.levels[i].color,out var color);Check(EnergyBlockGrades.Level(grades[i].State.energy)==i&&block.GetColor("_BaseColor")==color,"五级能量块实际颜色与能量范围 "+(i+1));}
-            var screenshotCamera=Camera.main.GetComponent<OrbitCamera>();screenshotCamera.ReturnToEntity(grades[2].transform.position);yield return null;yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(Folder,"energy-levels.png"));yield return null;
+            var screenshotCamera=Camera.main.GetComponent<OrbitCamera>();screenshotCamera.ReturnToEntity(grades[2].transform.position);yield return null;if(!Application.isBatchMode){yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(Folder,"energy-levels.png"));yield return null;}
             grades[4].State.energy=10;grades[4].GetComponent<EnergyBlockGradeVisual>().Refresh();Check(grades[4].name.Contains("Lv.1")&&grades[4].Capture().energy==10,"能量耗尽降级且存档不凭等级补能量");ColonyResource.ClearWorld();
             var parentGenome=EcologyDefaults.Template("producer").CreateGenome();parentGenome.Genes.RemoveAll(g=>g.DefinitionId=="gene_reproduction");parentGenome.Add(GeneInstance.Create(MultipleBirthEvolutionUpgrade.GeneId,100,1));var parent=Spawn(parentGenome,home);Food(parent,10,100);var mate=Spawn(parentGenome,home+Vector3.right*3);Food(mate,10,100);Physics.SyncTransforms();
             Check(parent.Genes.GetAttribute("growthSpeed")>0,"多胎分支未孕育时不常驻抑制成长");

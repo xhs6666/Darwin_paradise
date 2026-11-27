@@ -68,6 +68,15 @@ namespace DarwinPark.UI
                 States(_skin.verticalScrollbarThumb,"field","hover","pressed",Color.white);
                 States(_skin.horizontalScrollbar,"track","track","track",Color.white);
                 States(_skin.horizontalScrollbarThumb,"field","hover","pressed",Color.white);
+                // ★ 修复（防Bug回归）：16 像素轨道不能沿用面板的 16 像素双边切片。
+                foreach(var style in new[]{_skin.verticalScrollbar,_skin.verticalScrollbarThumb,_skin.horizontalScrollbar,_skin.horizontalScrollbarThumb})
+                {
+                    style.border=new RectOffset(5,5,5,5);
+                    style.padding=new RectOffset();
+                    style.overflow=new RectOffset();
+                }
+                _skin.verticalScrollbar.fixedWidth=_skin.verticalScrollbarThumb.fixedWidth=16;
+                _skin.horizontalScrollbar.fixedHeight=_skin.horizontalScrollbarThumb.fixedHeight=16;
                 Primary=new GUIStyle(_skin.button);States(Primary,"primary","primary_hover","primary_pressed",UIVisualTheme.Ink);Primary.fontStyle=FontStyle.Bold;
                 Danger=new GUIStyle(_skin.button);States(Danger,"danger","danger","pressed",UIVisualTheme.Danger);
                 Selected=new GUIStyle(_skin.button);States(Selected,"selected","hover","pressed",UIVisualTheme.Accent);

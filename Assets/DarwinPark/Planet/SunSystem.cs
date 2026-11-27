@@ -9,11 +9,12 @@ namespace DarwinPark.Planet
         public Transform planet;
         public float distanceToPlanet = 800f;
         [Range(.12f,.8f)] public float solarAngularRadius = .56f;
+        [Min(.1f)] public float solarDiscScale = 3f;
         public Color solarRimColor = new Color(1f,.68f,.28f);
         public static Vector3 LightDirection {get;private set;}=Vector3.forward;
 
         [Header("光照强度配置")]
-        [Range(0f, 5f)] public float sunLightIntensity = 1.5f;
+        [Range(0f, 5f)] public float sunLightIntensity = 2.1f;
         [Range(0f, 5f)] public float ambientLightIntensity = 1.0f;
 
         [Header("环境光颜色配置 (受控)")]
@@ -58,7 +59,7 @@ namespace DarwinPark.Planet
             visual.transform.SetParent(transform, false);
             float offset=Mathf.Min(300f,distanceToPlanet*.25f);
             visual.transform.localPosition=Vector3.forward*offset;
-            float discRadius=Mathf.Tan(solarAngularRadius*Mathf.Deg2Rad)*(distanceToPlanet-offset);
+            float discRadius=Mathf.Tan(solarAngularRadius*Mathf.Deg2Rad)*(distanceToPlanet-offset)*solarDiscScale;
             _solarMesh = new Mesh
             {
                 name = "SolarDisc",
@@ -94,12 +95,26 @@ namespace DarwinPark.Planet
             }
 
             // ★ 修复（防Bug回归）：先绕轴推进相位，再倾斜整个轨道。反过来会令太阳永远处在北半球的同一赤纬。
-            transform.position = planet.position + DirectionAt(_angle)*distanceToPlanet;
-            transform.LookAt(planet.position);
-            LightDirection=-transform.forward;
-
+            ApplyPose(DirectionAt(_angle),distanceToPlanet);
             ApplyLighting();
         }
+
+        private void ApplyPose(Vector3 direction,float distance)
+        {
+            transform.SetPositionAndRotation(planet.position+direction*distance,Quaternion.LookRotation(-direction));
+            LightDirection=direction;
+        }
+
+#if UNITY_EDITOR
+        // ★ 新增：菜单拍摄可独立编排太阳轨道，光盘的位置与照向星球的方向同步。
+        public void ApplyCapturePose(Vector3 discOffset)
+        {
+            float visualInset=Mathf.Min(300f,distanceToPlanet*.25f);
+            ApplyPose(discOffset.normalized,discOffset.magnitude+visualInset);
+        }
+
+        public void RestoreCapturePose()=>ApplyPose(DirectionAt(_angle),distanceToPlanet);
+#endif
 
         public static Vector3 DirectionAt(float angle)=>Quaternion.AngleAxis(23.5f,Vector3.right)*
             (Quaternion.AngleAxis(angle,Vector3.up)*Vector3.back);

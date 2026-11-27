@@ -26,7 +26,7 @@ namespace DarwinPark.Entities.Logic
         private bool _wantedFood, _wasStarving;
         private ForagingActivity _foragingActivity;
         private float _speed;
-        private float _actionCooldown, _wanderTimer;
+        private float _wanderTimer;
         private Vector3 _wanderPoint;
         // ★ 适配：自主追逐经全局陆地路线，不改变玩家手动输入。
         private DarwinEntity _target;
@@ -118,32 +118,12 @@ namespace DarwinPark.Entities.Logic
                 _speed = EcologyMotion.MobileLandSpeed(_controller);
             }
             if (!_primary || EcologyMotion.Immobilized(_controller)) return;
-            _actionCooldown -= dt;
+            if(_controller.ManualControl?.IsControlled==true){_decision.Reset();return;}
+            _controller.AttackCooldown-=dt;
             var motor = _motor;
             if (motor == null) return;
             var stats = ActiveSimulationBatch.Read<EntityStats>(_controller);
             if (stats == null || !stats.TryGet("health", out float hp) || hp <= 0) return;
-            // ★ 适配：使用重算时建立的实例索引，行动子步不重复扫描和分配查询闭包。
-            // ★ 修复（防Bug回归）：行为状态共用面板评估结果，失效基因不执行行动。
-            // ★ 适配：手动控制期间 AI 不再抢写速度，只有玩家按攻击键才执行近距离进食。
-            var manual = ActiveSimulationBatch.Read<EntityManualControl>(_controller);
-            if (manual != null && manual.IsControlled)
-            {
-                _decision.Reset();
-                // ★ 修复（防Bug回归）：瞬时左键请求保留到基因逻辑消费，不能只依赖两个 Update 之间是否仍按住。
-                // ★ 修复（防Bug回归）：冷却期间不消费短点击，留到可攻击的模拟步，避免点击被无声丢弃。
-                if (_actionCooldown > 0) return;
-                bool requested=manual.ConsumeAttack() || manual.AttackHeld;
-                if (manual.CanMove && requested && _controller.GetAttribute("attack")>0)
-                {
-                    // ★ 修复（防Bug回归）：手动每次攻击按准星重新选取，不沿用 AI 的最近猎物缓存。
-                    bool graze=_diet=="herbivore";
-                    _target=manual.GetAttackTarget();
-                    // 玩家主动攻击不应被 AI 的食性筛选拒绝；没有行动能力仍无法攻击。
-                    if(_target!=null)TryBite(stats,graze);
-                }
-                return;
-            }
             var member=ActiveSimulationBatch.Read<AntColonyMember>(_controller);
             bool colonyMember=member!=null&&member.Active;
             AntColonyMember queen=null;
@@ -250,18 +230,17 @@ namespace DarwinPark.Entities.Logic
         }
         private void TryBite(EntityStats stats, bool graze)
         {
-            if (_target == null || _actionCooldown > 0) return;
+            if (_target == null || _controller.AttackCooldown > 0) return;
             // ★ 修复（防Bug回归）：手动攻击、群体命令和缓存猎物同样不得捕食更大体型。
             if(!PredationSizePolicy.Allows(_controller,_target)){_target=null;return;}
             var otherStats = _target.GetComponent<EntityStats>();
             var a = ActiveSimulationBatch.Read<Collider>(_controller); var b = _target.GetComponent<Collider>();
-            float gap = a != null && b != null ? Vector3.Distance(a.ClosestPoint(b.bounds.center),b.ClosestPoint(a.bounds.center)) : Vector3.Distance(_controller.transform.position,_target.transform.position);
-            // ★ 修复（防Bug回归）：手动近战为准星判定留少量距离容差，AI的追击距离保持原有配置。
-            float reach=_settings.attackReach+(ActiveSimulationBatch.Read<EntityManualControl>(_controller)?.IsControlled==true?GameplayTuning.Current.manualAttackReachBonus:0);
+            float gap = EntityCombat.Gap(_controller.transform.position,_target.transform.position,a,b);
+            float reach=_settings.attackReach;
             if (gap > reach || otherStats == null || !otherStats.TryGet("health",out float health) || health <= 0) return;
             float damage = graze ? Mathf.Min(_settings.grazeDamage,_controller.GetAttribute("attack")) : _controller.GetAttribute("attack");
             if (damage <= 0) return;
-            _actionCooldown = _settings.attackInterval;
+            _controller.AttackCooldown = _settings.attackInterval;
             // ★ 适配：仅致死结算产生可吸收营养，非致死伤害不会凭空增加食物。
             EntityCombat.Ensure(_target.gameObject).Receive(ActiveSimulationBatch.Read<DarwinEntity>(_controller),damage);
             otherStats.TryGet("health",out float remainingHealth);

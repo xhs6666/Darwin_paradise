@@ -28,6 +28,7 @@ namespace DarwinPark.Genetics
         // ★ 新增：新内容使用独立模组目录，旧文件原样保留但不加载、不自动改写。
         public static string Folder => Path.Combine(DarwinPark.Core.GamePaths.Mods,"BodyPartsV2");
         public static string GenesFolder => Path.Combine(Folder,"Genes");
+        public const float MaximumNodeCoordinate=100000;
         public static GeneTreeDocument Active {get;private set;} = new GeneTreeDocument();
         public static Dictionary<string,string> ReadCatalog(string directory=null)
         {
@@ -84,21 +85,33 @@ namespace DarwinPark.Genetics
                 if(gene.id!=entry.Key||references.Any(id=>!string.IsNullOrEmpty(id)&&!catalog.ContainsKey(id)))throw new InvalidDataException("基因ID或组合引用无效："+entry.Key);
             }
             var ids=new HashSet<string>();
-            foreach(var n in doc.nodes) if(!catalog.ContainsKey(n.id)||!ids.Add(n.id)) throw new InvalidDataException("缺失或重复节点："+n.id);
+            foreach(var n in doc.nodes)
+            {
+                if(n==null||string.IsNullOrWhiteSpace(n.id)||!catalog.ContainsKey(n.id)||!ids.Add(n.id))
+                    throw new InvalidDataException("缺失或重复节点："+n?.id);
+                if(!float.IsFinite(n.position.x)||!float.IsFinite(n.position.y)||
+                    Mathf.Abs(n.position.x)>MaximumNodeCoordinate||Mathf.Abs(n.position.y)>MaximumNodeCoordinate)
+                    throw new InvalidDataException("节点坐标超出画布范围："+n.id);
+            }
             foreach(var e in doc.edges)
             {
-                if(!ids.Contains(e.from)||!ids.Contains(e.to)||e.from==e.to) throw new InvalidDataException("连线端点无效");
+                if(e==null||!ids.Contains(e.from)||!ids.Contains(e.to)||e.from==e.to) throw new InvalidDataException("连线端点无效");
                 if(!new[]{"evolution","error","suppress","promote"}.Contains(e.kind)||float.IsNaN(e.value)||float.IsInfinity(e.value)||e.value<0) throw new InvalidDataException("关系类型或数值无效");
                 if((e.kind=="evolution"||e.kind=="error")&&!GeneEvolutionRules.Allows(e.from,e.to,e.kind,float.NaN))throw new InvalidDataException("受限演化路径无效："+e.from+" → "+e.to);
             }
-            foreach(var id in ids) Visit(id,doc,new HashSet<string>(),new HashSet<string>());
-        }
-        private static void Visit(string id,GeneTreeDocument doc,HashSet<string> path,HashSet<string> done)
-        {
-            if(done.Contains(id))return;
-            if(!path.Add(id))throw new InvalidDataException("进化关系不能成环");
-            foreach(var e in doc.edges.Where(e=>e.from==id&&e.kind=="evolution"))Visit(e.to,doc,path,done);
-            path.Remove(id);done.Add(id);
+            // ★ 修复（防Bug回归）：拓扑校验避免深层进化链耗尽调用栈。
+            var incoming=ids.ToDictionary(id=>id,_=>0);
+            var outgoing=doc.edges.Where(edge=>edge.kind=="evolution").ToLookup(edge=>edge.from);
+            foreach(var edge in outgoing.SelectMany(group=>group))incoming[edge.to]++;
+            var pending=new Queue<string>(ids.Where(id=>incoming[id]==0));
+            int visited=0;
+            while(pending.Count>0)
+            {
+                string id=pending.Dequeue();
+                visited++;
+                foreach(var edge in outgoing[id])if(--incoming[edge.to]==0)pending.Enqueue(edge.to);
+            }
+            if(visited!=ids.Count)throw new InvalidDataException("进化关系不能成环");
         }
         public static void Save(GeneTreeDocument doc,Dictionary<string,string> catalog)
         {

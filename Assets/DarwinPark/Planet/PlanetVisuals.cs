@@ -7,7 +7,9 @@ namespace DarwinPark.Planet
         public float starRadius = 2500f;
         public int starCount = 1800;
         // ★ 修复（防Bug回归）：原来 8 米的白色方块星星遮挡画面，改为可调的小型静态星点。
-        public float starSize = 1.2f;
+        public float starSize = 2.1f;
+        private GameObject _starfield;
+        private Material _starMaterial;
 
         void Start()
         {
@@ -19,12 +21,12 @@ namespace DarwinPark.Planet
         {
             if (GameObject.Find("Starfield") != null) return;
 
-            GameObject starfield = new GameObject("Starfield");
-            var ps = starfield.AddComponent<ParticleSystem>();
+            _starfield = new GameObject("Starfield");
+            var ps = _starfield.AddComponent<ParticleSystem>();
 
             var main = ps.main;
-            main.startColor = Color.white;
-            main.startSize = starSize;
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(.56f,.66f,.78f,.47f), Color.white);
+            main.startSize = new ParticleSystem.MinMaxCurve(starSize*.65f,starSize*1.55f);
             main.startLifetime = float.MaxValue;
             main.loop = false;
             main.startSpeed = 0f;
@@ -42,11 +44,24 @@ namespace DarwinPark.Planet
             shape.radiusThickness = 0f;
 
             var renderer = ps.GetComponent<ParticleSystemRenderer>();
-            renderer.material = new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit"));
-            renderer.material.color = Color.white;
+            var shader = Resources.Load<Shader>("PlanetStars");
+            if (shader == null || !shader.isSupported)
+            {
+                Debug.LogError("[星空] 缺少可用的粒子着色器。", this);
+                Destroy(_starfield);
+                return;
+            }
+            _starMaterial = new Material(shader);
+            renderer.sharedMaterial = _starMaterial;
 
-            starfield.transform.position = transform.position;
+            _starfield.transform.position = transform.position;
             ps.Play();
+        }
+
+        private void OnDestroy()
+        {
+            if (_starfield != null) Destroy(_starfield);
+            if (_starMaterial != null) Destroy(_starMaterial);
         }
     }
 }

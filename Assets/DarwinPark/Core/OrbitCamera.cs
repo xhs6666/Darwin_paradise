@@ -21,7 +21,27 @@ namespace DarwinPark.Core
 
         [Header("速度控制")]
         public float baseRotateSpeed = 300f; // 基础旋转速度
-        public float zoomSpeed = 2000f;      // 缩放速度
+        public float zoomSpeed = 500f;
+        [Range(.05f,1f)] public float wheelZoomFactor=.30f;
+        public float shiftZoomMultiplier=3.2f;
+        private const string MovementPreference="DarwinPark.CameraMovementSpeed";
+        private static float _movementSpeed;
+        public static float MovementSpeed
+        {
+            get=>_movementSpeed>0?_movementSpeed:_movementSpeed=ReadMovementSpeed();
+            set=>_movementSpeed=Mathf.Clamp(value,.25f,3f);
+        }
+        private static float ReadMovementSpeed()
+        {
+            float stored=PlayerPrefs.GetFloat(MovementPreference,1);
+            return float.IsFinite(stored)?Mathf.Clamp(stored,.25f,3f):1f;
+        }
+        public static void SaveMovementSpeed()=>PlayerPrefs.SetFloat(MovementPreference,MovementSpeed);
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetMovementSpeed()=>_movementSpeed=0;
+
+        public float WheelZoomDelta(float wheel,bool shift,bool ctrl)=>
+            ctrl?0:wheel*zoomSpeed*.1f*wheelZoomFactor*MovementSpeed*(shift?shiftZoomMultiplier:1);
         [Header("左键拖动")]
         public float dragSpeedMultiplier=.2f, shiftDragMultiplier=4f, dragThresholdPixels=6f;
         private bool _leftDragStarted;
@@ -122,7 +142,7 @@ namespace DarwinPark.Core
             bool alt=Input.GetKey(KeyCode.LeftAlt)||Input.GetKey(KeyCode.RightAlt);
             if(Input.GetMouseButtonDown(1)&&alt&&!pointerOverUI&&!IsDraggingUI){_looking=true;_lookPointer=Input.mousePosition;_leftDragStarted=false;}
             if(!alt||!Input.GetMouseButton(1)||IsDraggingUI)_looking=false;
-            if(_looking&&!pointerOverUI){Vector2 pointer=Input.mousePosition;Vector2 delta=pointer-_lookPointer;_lookPointer=pointer;RotateLook(delta.x*lookDegreesPerPixel,-delta.y*lookDegreesPerPixel);}
+            if(_looking&&!pointerOverUI){Vector2 pointer=Input.mousePosition;Vector2 delta=pointer-_lookPointer;_lookPointer=pointer;RotateLook(delta.x*lookDegreesPerPixel*MovementSpeed,-delta.y*lookDegreesPerPixel*MovementSpeed);}
 
             // ★ 修复（防Bug回归）：仅从世界开始的左键拖动旋转；点击和 UI 拖动不抢占相机。
             // ★ 适配：RTS左键属于框选，改用中键旋转，避免选框同时拖动相机。
@@ -140,17 +160,19 @@ namespace DarwinPark.Core
                 float distRatio = Mathf.InverseLerp(minDistance, maxDistance, distance);
                 float sensitivity = Mathf.Lerp(0.05f, 1.0f, distRatio);
 
-                float multiplier=dragSpeedMultiplier*((Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift))?shiftDragMultiplier:1);
+                float multiplier=dragSpeedMultiplier*MovementSpeed*(ControlBindings.ShiftHeld?shiftDragMultiplier:1);
                 RotateOrbit(Input.GetAxis("Mouse X")*baseRotateSpeed*sensitivity*.02f*multiplier,
                     -Input.GetAxis("Mouse Y")*baseRotateSpeed*sensitivity*.02f*multiplier);
             }
 
             // ★ 修复（防Bug回归）：投放/拖拽期间同样屏蔽缩放，避免瞄准地表时相机被滚轮带走。
-            float scroll = Input.GetAxis("Mouse ScrollWheel");
+            float scroll=WheelZoomDelta(ControlBindings.WheelAmount(Input.mouseScrollDelta),ControlBindings.ShiftHeld,ControlBindings.CtrlHeld);
             if (!IsDraggingUI && !pointerOverUI && Mathf.Abs(scroll) > 0.001f)
             {
                 _isFocusing = false;
-                targetDistance -= scroll * zoomSpeed;
+                // ★ 适配：越近每格越细，远处保留可控的轨道缩放步长。
+                float altitude=Mathf.Max(0,targetDistance-Mathf.Max(minDistance,minimumSurfaceRadius));
+                targetDistance-=scroll*Mathf.Lerp(.18f,1,Mathf.InverseLerp(0,400,altitude));
                 targetDistance = Mathf.Clamp(targetDistance, minDistance, maxDistance);
             }
 

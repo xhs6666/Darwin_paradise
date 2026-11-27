@@ -21,6 +21,7 @@ namespace DarwinPark.Entities.Ecology
         internal PopulationGroupIndex.Group IndexedGroup;
         internal static IReadOnlyList<PopulationBehavior> RegisteredMembers=>Members;
         private EntityGeneController _genes;private DarwinEntity _entity;private EcologySettings _settings;
+        internal EntityGeneController Genes=>_genes;
         private EntityStats _stats;
         private AntColonyMember _ant;
         internal AntColonyMember ColonyMember=>_ant!=null?_ant:_ant=OptionalComponent.Read<AntColonyMember>(this);

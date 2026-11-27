@@ -13,8 +13,11 @@ namespace DarwinPark.UI
     public static class PopulationDistributions
     {
         public static List<PopulationChartValue> Genes(string id,bool expressed)
+            =>Genes(PopulationArchive.Find(id),PopulationArchive.Members(id),expressed);
+
+        internal static List<PopulationChartValue> Genes(PopulationRecord record,IReadOnlyList<DarwinEntity> members,bool expressed)
         {
-            var record=PopulationArchive.Find(id);var counts=new Dictionary<string,int>();var members=PopulationArchive.Members(id);
+            var counts=new Dictionary<string,int>();
             if(members.Count>0)foreach(var entity in members)
             {
                 var ids=expressed?entity.Genes.Evaluation.Genes.Where(g=>g.IsActive).Select(g=>g.Definition.Id):entity.Genes.Genome.Genes.Select(g=>g.DefinitionId);
@@ -24,8 +27,11 @@ namespace DarwinPark.UI
             return counts.Where(p=>p.Value>0).OrderByDescending(p=>p.Value).ThenBy(p=>p.Key).Select(p=>new PopulationChartValue{Label=Genetics.GeneDatabase.Get(p.Key)?.DisplayName??p.Key,Count=p.Value,Color=ColonyAppearance.DefaultColorFor(p.Key)}).ToList();
         }
         public static List<PopulationChartValue> Ages(string id)
+            =>Ages(PopulationArchive.Find(id),PopulationArchive.Members(id));
+
+        internal static List<PopulationChartValue> Ages(PopulationRecord record,IReadOnlyList<DarwinEntity> members)
         {
-            var record=PopulationArchive.Find(id);var members=PopulationArchive.Members(id);int infants,adults,elders;
+            int infants,adults,elders;
             if(members.Count>0){infants=members.Count(e=>e.Genes.CurrentAge==AgeState.Infant);adults=members.Count(e=>e.Genes.CurrentAge==AgeState.Adult);elders=members.Count-infants-adults;}
             else{infants=record?.infants??0;adults=record?.adults??0;elders=record?.elders??0;}
             return new List<PopulationChartValue>{new PopulationChartValue{Label="幼年",Count=infants,Color=new Color(.3f,.85f,.6f)},new PopulationChartValue{Label="成年",Count=adults,Color=new Color(.3f,.65f,1)},new PopulationChartValue{Label="老年",Count=elders,Color=new Color(1,.65f,.3f)}};
@@ -35,6 +41,81 @@ namespace DarwinPark.UI
     public sealed class PopulationCharts:IDisposable
     {
         private Texture2D _pie;private string _signature;
+        private Texture2D _trend;
+        private Color32[] _trendPixels;
+        private const int TrendWidth=640,TrendHeight=150;
+        private IReadOnlyList<PopulationSample> _samples;
+        private int _trendStart=-1,_trendCount=-1,_trendMaximum;
+        private PopulationSample _latest;
+        internal static readonly Color[] TrendColors={new Color(.91f,.95f,.99f),new Color(.30f,.85f,.60f),new Color(.35f,.68f,1f),new Color(1f,.65f,.30f)};
+
+        // ★ 新增：趋势使用现有档案，只有采样或视窗改变才更新贴图，重绘始终一次提交。
+        public void DrawTrend(Rect area,IReadOnlyList<PopulationSample> samples,int start)
+        {
+            if(Event.current.type!=EventType.Repaint||samples.Count==0)return;
+            var latest=samples[samples.Count-1];
+            PrepareTrend(samples,start);
+            var plot=new Rect(area.x+48,area.y+8,Mathf.Max(1,area.width-55),area.height-38);
+            GUI.DrawTexture(plot,_trend);
+            GUI.Label(new Rect(area.x,plot.y-7,46,22),_trendMaximum.ToString());
+            GUI.Label(new Rect(area.x,plot.yMax-14,46,22),"0");
+            GUI.Label(new Rect(plot.x,plot.yMax+4,plot.width,25),
+                PopulationWorkbench.Day(samples[start].time)+" — "+PopulationWorkbench.Day(latest.time));
+        }
+
+        private void PrepareTrend(IReadOnlyList<PopulationSample> samples,int start)
+        {
+            var latest=samples[samples.Count-1];
+            if(!ReferenceEquals(_samples,samples)||_trendCount!=samples.Count||_trendStart!=start||!ReferenceEquals(_latest,latest))
+            {
+                BuildTrend(samples,start);
+                _samples=samples;_trendCount=samples.Count;_trendStart=start;_latest=latest;
+            }
+        }
+
+        private void BuildTrend(IReadOnlyList<PopulationSample> samples,int start)
+        {
+            _trendPixels??=new Color32[TrendWidth*TrendHeight];
+            Array.Fill(_trendPixels,new Color32(15,32,42,255));
+            var grid=new Color32(35,59,73,255);
+            for(int i=0;i<=3;i++)Line(0,i*(TrendHeight-1)/3,TrendWidth-1,i*(TrendHeight-1)/3,grid);
+            _trendMaximum=1;
+            for(int i=start;i<samples.Count;i++)_trendMaximum=Mathf.Max(_trendMaximum,samples[i].members);
+            float first=samples[start].time,span=samples[samples.Count-1].time-first;
+            for(int series=3;series>=0;series--)
+            {
+                int oldX=0,oldY=0;
+                for(int i=start;i<samples.Count;i++)
+                {
+                    var point=samples[i];
+                    int x=span>0?Mathf.RoundToInt((point.time-first)/span*(TrendWidth-5))+2:TrendWidth/2;
+                    int value=series switch {1=>point.infants,2=>point.adults,3=>point.elders,_=>point.members};
+                    int y=Mathf.RoundToInt(value/(float)_trendMaximum*(TrendHeight-5))+2;
+                    var color=(Color32)TrendColors[series];
+                    if(i>start)Line(oldX,oldY,x,y,color);
+                    if(i>start&&series==0)Line(oldX,oldY+1,x,y+1,color);
+                    if(i==samples.Count-1)
+                        for(int dy=-1;dy<=1;dy++)Line(x-1,y+dy,x+1,y+dy,color);
+                    oldX=x;oldY=y;
+                }
+            }
+            if(_trend==null)_trend=new Texture2D(TrendWidth,TrendHeight,TextureFormat.RGBA32,false){name="种群发展趋势",filterMode=FilterMode.Bilinear};
+            _trend.SetPixels32(_trendPixels);_trend.Apply(false);
+        }
+
+        private void Line(int x,int y,int endX,int endY,Color32 color)
+        {
+            int dx=Math.Abs(endX-x),dy=-Math.Abs(endY-y),error=dx+dy;
+            int sx=x<endX?1:-1,sy=y<endY?1:-1;
+            while(true)
+            {
+                _trendPixels[y*TrendWidth+x]=color;
+                if(x==endX&&y==endY)return;
+                int change=2*error;
+                if(change>=dy){error+=dy;x+=sx;}
+                if(change<=dx){error+=dx;y+=sy;}
+            }
+        }
         public void Draw(Rect area,IReadOnlyList<PopulationChartValue> values,bool pie,float labelWidth=140)
         {
             if(values.Sum(v=>v.Count)==0){GUI.Label(area,"暂无可统计数据");return;}
@@ -66,6 +147,6 @@ namespace DarwinPark.UI
             }
             if(_pie==null)_pie=new Texture2D(size,size,TextureFormat.RGBA32,false){name="种群分布图",filterMode=FilterMode.Bilinear};_pie.SetPixels(pixels);_pie.Apply();
         }
-        public void Dispose(){if(_pie!=null)UnityEngine.Object.Destroy(_pie);_pie=null;}
+        public void Dispose(){if(_pie!=null)UnityEngine.Object.Destroy(_pie);if(_trend!=null)UnityEngine.Object.Destroy(_trend);_pie=null;_trend=null;_samples=null;_latest=null;}
     }
 }

@@ -7,7 +7,7 @@ namespace DarwinPark.Planet
         private Mesh _mesh;private Material _material;private GameObject _surface;
         public float surfaceSpacing=.6f,surfaceLift=.025f;
         public int maximumCellCuts=24;
-        public Color deepWaterColor=new(.025f,.16f,.24f,1);public float shelfDepth=4,waveStrength=.10f,visibility=5;
+        public Color deepWaterColor=new(.018f,.15f,.30f,1);public float shelfDepth=2.5f,waveStrength=.075f,visibility=4.2f;
         public static void Rebuild(PlanetTerrainMeshBuilder planet)
         {var visual=planet.GetComponent<PlanetFreshWaterMesh>()??planet.gameObject.AddComponent<PlanetFreshWaterMesh>();visual.Build(planet.Data);}
         private void Build(PlanetTerrainData data)

@@ -28,7 +28,9 @@ namespace DarwinPark.Planet
                 float water=hydro.SurfaceWater(direction,out float coverage,out int river,out float along),waterRadius=data.Radius+water*data.HeightScale;
                 float ground=RadialTerrainSurface.TrySampleLocal(data,direction,out var hit)?hit.point.magnitude:data.Radius+PlanetTerrainSampler.SampleHeight(data,direction)*data.HeightScale;
                 // 海平面的水由已有海洋表面负责，淡水只绘制高于海面的部分，避免两层水面深度争抢。
-                var point=new Sample{key=key,surface=direction*(waterRadius+lift),waterDepth=Mathf.Max(0,waterRadius-ground),depth=Mathf.Min(coverage,Mathf.Min(waterRadius-ground,(water-data.SeaLevel)*data.HeightScale-lift))};
+                float seaClearance=(water-data.SeaLevel)*data.HeightScale;
+                if(hydro.Settings.version<8)seaClearance-=lift;
+                var point=new Sample{key=key,surface=direction*(waterRadius+lift),waterDepth=Mathf.Max(0,waterRadius-ground),depth=Mathf.Min(coverage,Mathf.Min(waterRadius-ground,seaClearance))};
                 point.current=hydro.VisualCurrent(direction,river,along);
                 samples.Add(key,point);return point;
             }
@@ -51,6 +53,8 @@ namespace DarwinPark.Planet
                 }
             }
             float width=hydro.Settings.version>=3?Mathf.Max(radius*1.5f/data.Subdivisions,hydro.Settings.riverMaximumWidth+hydro.Settings.bankWidth):hydro.Settings.riverHalfWidth;
+            if(hydro.Settings.version>=9)width=Mathf.Max(width,hydro.Settings.riverMaximumWidth*
+                hydro.Settings.riverWidthFactor*(1+hydro.Settings.riverWidthVariation)+hydro.Settings.riverBankShoulder);
             int ry=Mathf.Min(hydro.Height-1,2+Mathf.CeilToInt(width/(Mathf.PI*radius/hydro.Height)));
             for(int cell=0;cell<hydro.Bed.Length;cell++)
             {

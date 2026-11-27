@@ -10,6 +10,7 @@ namespace DarwinPark.Entities.Vitals
     {
         private EntityStats _stats;
         private EntityGeneController _genes;
+        private EntityEnvironmentHazard _environment;
 
         [Header("代谢设置")]
         public float baseMetabolism = 1.0f;
@@ -49,6 +50,13 @@ namespace DarwinPark.Entities.Vitals
             if(gameObject.activeInHierarchy&&_stats.TryAdvanceLinearMetabolism(rate*dt,steps>1))return;
             for(int i=0;i<steps&&gameObject.activeInHierarchy;i++)
                 ApplyVitalsStep(SimulationSubsteps.Slice(dt,i,steps),rate);
+        }
+
+        // ★ 适配：只有进入修复分支才解析环境组件，失败时允许后续安装。
+        private EntityEnvironmentHazard ReadEnvironment()
+        {
+            if(_environment==null)_environment=OptionalComponent.Read<EntityEnvironmentHazard>(this);
+            return _environment;
         }
 
         private bool IsIncubating()=>_genes!=null&&_genes.IsIncubating;
@@ -91,7 +99,7 @@ namespace DarwinPark.Entities.Vitals
                 float repairCapability = _genes.GetAttribute("repairCapability");
                 // ★ 修复（防Bug回归）：缺氧溺水期间暂停自然修复，避免持续伤害被同帧修复抵消成“不掉血”。
                 if (hp < 100f && hp > repairCapability && nut2 > 5f && repairEfficiency > 0f &&
-                    GetComponent<EntityEnvironmentHazard>()?.IsInWater != true)
+                    ReadEnvironment()?.IsInWater != true)
                 {
                     float hpToRepair = repairEfficiency * dt;
                     _stats.Modify("health", hpToRepair);
