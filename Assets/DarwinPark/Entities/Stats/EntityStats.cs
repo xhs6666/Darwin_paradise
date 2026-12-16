@@ -10,8 +10,27 @@ namespace DarwinPark.Entities.Stats
         // ★ 新增：实际属性/容量变化使补给决策立即失效，不逐次重新读取多份字典。
         public event System.Action<Renderer, Color> RenderTintChanged;
         public long ValueRevision {get;private set;}
-        private Dictionary<string, float> _stats = new();
-        private Dictionary<string, float> _maxStats = new();
+        // ★ 架构优化（2000 实体零字典化）：6 个内置高频核心属性改用固定数组存储，常规实体零 Dictionary 分配且 O(1) 无哈希直读；自定义扩展属性按需懒创建。
+        private const int IdxHealth = 0, IdxNutrient = 1, IdxStoredNutrient = 2, IdxGrowth = 3, IdxAging = 4, IdxSize = 5, CoreStatCount = 6;
+        private static readonly string[] CoreNames = { "health", "nutrient", "storedNutrient", "growth", "aging", "size" };
+        private readonly float[] _coreValues = { 100f, 10f, 0f, 0f, 0f, 1.0f };
+        private readonly float[] _coreMax = { 100f, 10f, 100f, 100f, 100f, 10.0f };
+        private Dictionary<string, float> _extraStats;
+        private Dictionary<string, float> _extraMaxStats;
+
+        private static int CoreIndex(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return -1;
+            switch (id[0])
+            {
+                case 'h': return id == "health" ? IdxHealth : -1;
+                case 'n': return id == "nutrient" ? IdxNutrient : -1;
+                case 's': return id == "size" ? IdxSize : (id == "storedNutrient" ? IdxStoredNutrient : -1);
+                case 'g': return id == "growth" ? IdxGrowth : -1;
+                case 'a': return id == "aging" ? IdxAging : -1;
+                default: return -1;
+            }
+        }
 
         // ★ 新增：用于控制受击闪烁的协程与颜色记录
         private Coroutine _flashCoroutine;
@@ -29,12 +48,12 @@ namespace DarwinPark.Entities.Stats
         {
             // ★ 修复（防Bug回归）：属性块包含原生资源，必须在主线程Awake创建，不能放进组件字段初始化。
             _colorBlock=new MaterialPropertyBlock();
-            _stats["health"] = 100f; _maxStats["health"] = 100f;
-            _stats["nutrient"] = 10f; _maxStats["nutrient"] = 10f;
-            _stats["storedNutrient"] = 0f; _maxStats["storedNutrient"] = 100f;
-            _stats["growth"] = 0f; _maxStats["growth"] = 100f;
-            _stats["aging"] = 0f; _maxStats["aging"] = 100f;
-            _stats["size"] = 1.0f; _maxStats["size"] = 10.0f;
+            _coreValues[IdxHealth] = 100f; _coreMax[IdxHealth] = 100f;
+            _coreValues[IdxNutrient] = 10f; _coreMax[IdxNutrient] = 10f;
+            _coreValues[IdxStoredNutrient] = 0f; _coreMax[IdxStoredNutrient] = 100f;
+            _coreValues[IdxGrowth] = 0f; _coreMax[IdxGrowth] = 100f;
+            _coreValues[IdxAging] = 0f; _coreMax[IdxAging] = 100f;
+            _coreValues[IdxSize] = 1.0f; _coreMax[IdxSize] = 10.0f;
         }
 
         private void Start()
@@ -115,36 +134,79 @@ namespace DarwinPark.Entities.Stats
 
         // ★ 适配：数值与上限成对持久化，恢复时不触发受击闪烁或进食副作用。
         public List<DarwinPark.Entities.StatSaveValue> CaptureValues()
-        {var values=new List<DarwinPark.Entities.StatSaveValue>();foreach(var pair in _stats)values.Add(new DarwinPark.Entities.StatSaveValue{id=pair.Key,value=pair.Value,max=_maxStats.TryGetValue(pair.Key,out var max)?max:100});return values;}
+        {
+            var values = new List<DarwinPark.Entities.StatSaveValue>(CoreStatCount + (_extraStats?.Count ?? 0));
+            for (int i = 0; i < CoreStatCount; i++)
+                values.Add(new DarwinPark.Entities.StatSaveValue { id = CoreNames[i], value = _coreValues[i], max = _coreMax[i] });
+            if (_extraStats != null)
+            {
+                foreach (var pair in _extraStats)
+                    values.Add(new DarwinPark.Entities.StatSaveValue { id = pair.Key, value = pair.Value, max = _extraMaxStats != null && _extraMaxStats.TryGetValue(pair.Key, out var max) ? max : 100f });
+            }
+            return values;
+        }
         public void RestoreValues(List<DarwinPark.Entities.StatSaveValue> values)
-        {foreach(var value in values){_stats[value.id]=value.value;_maxStats[value.id]=value.max;}ValueRevision++;Ecology.EntityNeighborhood.Changed(GetComponent<EntityGeneController>());}
-        public bool TryGet(string id, out float value) => _stats.TryGetValue(id, out value);
-        public bool TryGetMaximum(string id,out float value)=>_maxStats.TryGetValue(id,out value);
-        // ★ 适配：稳定扣粮直接共享当前属性槽。只接受不会触发补仓、修复、夹紧或死亡的区间。
+        {
+            for (int i = 0; i < values.Count; i++)
+            {
+                var v = values[i];
+                int idx = CoreIndex(v.id);
+                if (idx >= 0) { _coreValues[idx] = v.value; _coreMax[idx] = v.max; }
+                else
+                {
+                    _extraStats ??= new Dictionary<string, float>();
+                    _extraMaxStats ??= new Dictionary<string, float>();
+                    _extraStats[v.id] = v.value;
+                    _extraMaxStats[v.id] = v.max;
+                }
+            }
+            ValueRevision++;
+            Ecology.EntityNeighborhood.Changed(GetComponent<EntityGeneController>());
+        }
+        public bool TryGet(string id, out float value)
+        {
+            int idx = CoreIndex(id);
+            if (idx >= 0) { value = _coreValues[idx]; return true; }
+            if (_extraStats != null && _extraStats.TryGetValue(id, out value)) return true;
+            value = 0f; return false;
+        }
+        public bool TryGetMaximum(string id, out float value)
+        {
+            int idx = CoreIndex(id);
+            if (idx >= 0) { value = _coreMax[idx]; return true; }
+            if (_extraMaxStats != null && _extraMaxStats.TryGetValue(id, out value)) return true;
+            value = 0f; return false;
+        }
+        // ★ 适配：稳定扣粮直接共享固定数组槽，零字典查找。
         internal bool TryAdvanceLinearMetabolism(float cost,bool multipleSteps)
         {
-            if(!(cost>=0)||!_stats.TryGetValue("nutrient",out float food)||
-                !_stats.TryGetValue("health",out float health)||!(health>0))return false;
+            float food = _coreValues[IdxNutrient];
+            float health = _coreValues[IdxHealth];
+            if(!(cost>=0)||!(health>0))return false;
             float after=food-cost;
-            if(!(after>4)||health<100&&(multipleSteps||after>5)||
-                !_maxStats.TryGetValue("nutrient",out float capacity)||!(food<=capacity))return false;
-            if(food!=after){_stats["nutrient"]=after;ValueRevision++;}
+            if(!(after>4)||health<100&&(multipleSteps||after>5)||!(food<=_coreMax[IdxNutrient]))return false;
+            if(food!=after){_coreValues[IdxNutrient]=after;ValueRevision++;}
             return true;
         }
-        // ★ 适配：营养转移只需当前空位，不应每帧构造整份存档数值列表。
-        public float CapacityRemaining(string id)=>_stats.TryGetValue(id,out float value)&&_maxStats.TryGetValue(id,out float maximum)?Mathf.Max(0,maximum-value):0;
+        // ★ 适配：营养转移只需当前空位，O(1) 数组直读。
+        public float CapacityRemaining(string id)
+        {
+            int idx = CoreIndex(id);
+            if (idx >= 0) return Mathf.Max(0f, _coreMax[idx] - _coreValues[idx]);
+            return _extraStats != null && _extraMaxStats != null && _extraStats.TryGetValue(id, out float value) && _extraMaxStats.TryGetValue(id, out float maximum) ? Mathf.Max(0f, maximum - value) : 0f;
+        }
 
         /// <summary>★ 新增：进食先补饱食度，溢出进入储存；猎食收益不因饱食度上限而丢失。</summary>
         public void Feed(float amount)
         {
-            if (amount <= 0 || !TryGet("nutrient", out float before)) return;
-            // ★ 适配：本次补给在一次读取中完成饱食更新和溢出计算，保留原来的夹紧和属性版本。
-            float maximum = _maxStats.TryGetValue("nutrient",out var limit)?limit:100f;
-            float after = Mathf.Clamp(before+amount,0f,maximum);
-            _stats["nutrient"]=after;
-            if(after!=before)ValueRevision++;
-            float overflow = Mathf.Max(0, amount - (after - before));
-            if (overflow > 0) Modify("storedNutrient", overflow);
+            if (amount <= 0) return;
+            float before = _coreValues[IdxNutrient];
+            float maximum = _coreMax[IdxNutrient];
+            float after = Mathf.Clamp(before + amount, 0f, maximum);
+            _coreValues[IdxNutrient] = after;
+            if (after != before) ValueRevision++;
+            float overflow = Mathf.Max(0f, amount - (after - before));
+            if (overflow > 0f) Modify("storedNutrient", overflow);
         }
 
         public void Modify(string id, float delta)
@@ -156,33 +218,47 @@ namespace DarwinPark.Entities.Stats
         // 捕食/饥饿等瞬时伤害仍走原来的闪烁路径。
         public void Modify(string id, float delta, bool playHitFlash)
         {
-            // ★ 修复（防Bug回归）：代谢/进食每小步都会修改属性，读取一次旧值与上限即可，不重复散列同一个键。
-            if (_stats.TryGetValue(id,out float before))
+            int idx = CoreIndex(id);
+            if (idx >= 0)
             {
-                float max = _maxStats.TryGetValue(id,out var maximum) ? maximum : 100f;
-                // ★ 适配：任何来源的生命损失都唤醒个体，下帧不再沿用近邻的健康结算。
-                if(id=="health"&&delta<0)Simulation.EntityWorkScheduler.Wake(GetComponent<EntityGeneController>());
-                float after=Mathf.Clamp(before + delta, 0f, max);_stats[id] = after;if(after!=before)ValueRevision++;
-                // ★ 适配：同帧死亡或恢复立刻失效邻居计数；普通扣血不重建空间数据。
-                if(id=="health"&&(before>0)!=(after>0))
+                float before = _coreValues[idx];
+                float max = _coreMax[idx];
+                if (idx == IdxHealth && delta < 0f) Simulation.EntityWorkScheduler.Wake(GetComponent<EntityGeneController>());
+                float after = Mathf.Clamp(before + delta, 0f, max);
+                _coreValues[idx] = after;
+                if (after != before) ValueRevision++;
+                if (idx == IdxHealth && (before > 0f) != (after > 0f))
                 {
                     Ecology.EntityNeighborhood.Changed(GetComponent<EntityGeneController>());
-                    // ★ 适配：零生命跨阈值同时影响本群领袖资格，立即通知局部群组索引。
-                    if(_population==null)_population=DarwinPark.Core.OptionalComponent.Read<Ecology.PopulationBehavior>(this);
+                    if (_population == null) _population = DarwinPark.Core.OptionalComponent.Read<Ecology.PopulationBehavior>(this);
                     _population?.RefreshGroupIndex();
                 }
-
-                // ★ 核心修改：如果是扣血，触发变红闪烁
-                if (playHitFlash && id == "health" && delta < 0)
-                {
+                if (playHitFlash && idx == IdxHealth && delta < 0f)
                     PlayHitFlash();
-                }
+                return;
+            }
+            if (_extraStats != null && _extraStats.TryGetValue(id, out float extBefore))
+            {
+                float max = _extraMaxStats != null && _extraMaxStats.TryGetValue(id, out var maximum) ? maximum : 100f;
+                float after = Mathf.Clamp(extBefore + delta, 0f, max);
+                _extraStats[id] = after;
+                if (after != extBefore) ValueRevision++;
             }
         }
 
         public void SetMax(string id, float max)
         {
-            if (_maxStats.ContainsKey(id)&&_maxStats[id]!=max){_maxStats[id] = max;ValueRevision++;}
+            int idx = CoreIndex(id);
+            if (idx >= 0)
+            {
+                if (_coreMax[idx] != max) { _coreMax[idx] = max; ValueRevision++; }
+                return;
+            }
+            if (_extraMaxStats != null && _extraMaxStats.ContainsKey(id) && _extraMaxStats[id] != max)
+            {
+                _extraMaxStats[id] = max;
+                ValueRevision++;
+            }
         }
 
         /// <summary>

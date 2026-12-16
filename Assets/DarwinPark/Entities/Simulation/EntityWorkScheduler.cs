@@ -137,7 +137,11 @@ namespace DarwinPark.Entities.Simulation
             bool hasClock=ServiceLocator.TryGet<SimulationClock>(out var clock);
             Advance(hasClock?clock.GameDeltaTime:Time.deltaTime);
             // ★ 适配：模拟批次完成之后统一检查总数，避免每次出生或死亡分类全世界。
-            if(hasClock)PopulationMaintenance.PollDetection(clock.GameTime);
+            if(hasClock)
+            {
+                PopulationMaintenance.PollDetection(clock.GameTime);
+                ProducerConsumerCoupling.Tick(clock.GameTime);
+            }
         }
         public void Advance(float dt)
         {

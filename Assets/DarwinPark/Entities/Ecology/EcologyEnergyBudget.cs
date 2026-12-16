@@ -23,7 +23,9 @@ namespace DarwinPark.Entities.Ecology
             if(food<hungerThreshold)return true;
             if(genes.CurrentAge==AgeState.Elder||!stats.TryGet(settings.reserveAttribute,out float reserve))return false;
             if(!stats.TryGet(settings.sizeAttribute,out float size))return false;
-            if(reserve>=MultipleBirthPolicy.RequiredReserve(genes, LifeCycleSettings.Load().nutrientCost, Mathf.Max(settings.minimumReproductionSize,size)))return false;
+            float requiredReserve = MultipleBirthPolicy.RequiredReserve(genes, LifeCycleSettings.Load().nutrientCost, Mathf.Max(settings.minimumReproductionSize,size));
+            if (EcologyRoles.Classify(genes) == EcologyRole.Consumer) requiredReserve *= ProducerConsumerCoupling.ConsumerReserveScale;
+            if(reserve>=requiredReserve)return false;
             return genes.Evaluation.Genes.Exists(g=>g.IsActive&&genes.GetLogic(g.Gene) is ReproductionGeneLogic);
         }
         // ★ 修复（防Bug回归）：比例规则和空间竞争共用已存在的表达分类；不能在每个繁殖检查重复遍历并走零速度修饰链。
@@ -78,8 +80,10 @@ namespace DarwinPark.Entities.Ecology
             var body=ActiveSimulationBatch.Read<Rigidbody>(genes);/* ★ 适配：与实际交付模拟时间一致。 */ float scale=ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.MotionTimeScale:1;
             float movement=body!=null&&scale>0?genes.GetAttribute(settings.movementAttribute):0;
             if(movement>0)speed=Mathf.Min(movement,Vector3.ProjectOnPlane(body.linearVelocity,EcologyQueries.Up(genes.transform.position)).magnitude/scale);
-            // ★ 适配：全局可编辑倍率在最终收支入口应用，AI、手动和不同模拟倍率共用同一计算。
-            return baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier+movementRate*settings.movementMetabolismScale*speed*tuning.movementMetabolismMultiplier;
+            // ★ 适配：全局可编辑倍率在最终收支入口应用，消费者额外叠加生产者-消费者联动代谢缩放。
+            float total = baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier+movementRate*settings.movementMetabolismScale*speed*tuning.movementMetabolismMultiplier;
+            if (EcologyRoles.Classify(genes) == EcologyRole.Consumer) total *= ProducerConsumerCoupling.ConsumerMetabolismScale;
+            return total;
         }
     }
 }

@@ -38,9 +38,9 @@ namespace DarwinPark.Entities.Ecology
         {
             if(!EcologyQueries.Alive(attacker)||!CanDigest(attacker.Genes))return 0;
             var soldier=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(attacker);if(AntColonyCombat.IsSoldier(soldier))return 0;
-            // ★ 适配：保障消费者消化吸收保底转化率（≥0.55x），避免多重折减后入不敷出导致消费者跌至个位数。
+            // ★ 适配：保障消费者消化吸收保底转化率（≥0.55x），并乘以生产者-消费者协同联动系数实现两者同步升降。
             float eff=Mathf.Max(0.55f,DarwinPark.Core.GameplayTuning.Current.nutritionGainMultiplier*Mathf.Clamp01(attacker.Genes.GetAttribute(NutritionEcologySettings.Current.digestionAttribute))*1.8f);
-            float budget=available*Mathf.Min(1.15f,eff);
+            float budget=available*Mathf.Min(1.15f,eff)*ProducerConsumerCoupling.ConsumerGrazingYieldMultiplier;
             var population=DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(attacker);float absorbed=0;
             if(population!=null&&population.Active)
             {

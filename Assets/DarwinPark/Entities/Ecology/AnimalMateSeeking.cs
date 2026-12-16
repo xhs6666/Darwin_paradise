@@ -164,7 +164,8 @@ namespace DarwinPark.Entities.Ecology
 
             Vector3 pos = genes.transform.position;
             Scratch.Clear();
-            EntityCoordinateGrid.Query(pos, seekRadius, Scratch);
+            // ★ 架构优化：使用移动生物独立空间桶 QueryMobile，大半径求偶直接跳过 83% 固着植物。
+            EntityCoordinateGrid.QueryMobile(pos, seekRadius, Scratch);
 
             DarwinEntity best = null;
             float bestDistSq = float.PositiveInfinity;

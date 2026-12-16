@@ -489,20 +489,20 @@ namespace DarwinPark.UI
                 var p = part.position;
                 var c = part.color;
                 var r = part.rotation;
-                signature = Combine(Combine(Combine(signature, s.x, 8f), s.y, 8f), s.z, 8f);
-                signature = Combine(Combine(Combine(signature, p.x, 8f), p.y, 8f), p.z, 8f);
-                signature = Combine(Combine(Combine(signature, c.r, 12f), c.g, 12f), c.b, 12f);
-                signature = Combine(Combine(Combine(Combine(signature, r.x, 8f), r.y, 8f), r.z, 8f), r.w, 8f);
+                signature = Combine(Combine(Combine(signature, s.x, 6f), s.y, 6f), s.z, 6f);
+                signature = Combine(Combine(Combine(signature, p.x, 6f), p.y, 6f), p.z, 6f);
+                signature = Combine(Combine(Combine(signature, c.r, 8f), c.g, 8f), c.b, 8f);
+                signature = Combine(Combine(Combine(Combine(signature, r.x, 6f), r.y, 6f), r.z, 6f), r.w, 6f);
             }
             return signature;
         }
 
-        // ★ 优化（防千实体网格重建风暴）：放宽连续变异部件的签名量化步长（形体 1/8、颜色 1/12），将 2000+ 实体下网格复用率由 <35% 提升至 >85%。
+        // ★ 优化（2000+ 实体网格复用率提升）：放宽连续变异部件的签名量化步长（形体 1/6、颜色 1/8），压低 2000 实体下网格重建 GC 尖峰。
         private static int Combine(int signature, float value, float quant) => unchecked(signature * 31 + Mathf.RoundToInt(value * quant));
-        private static bool Same(float a,float b,float quant=8f)=>Mathf.RoundToInt(a*quant)==Mathf.RoundToInt(b*quant);
-        private static bool Same(Vector3 a,Vector3 b)=>Same(a.x,b.x,8f)&&Same(a.y,b.y,8f)&&Same(a.z,b.z,8f);
-        private static bool Same(Quaternion a,Quaternion b)=>Same(a.x,b.x,8f)&&Same(a.y,b.y,8f)&&Same(a.z,b.z,8f)&&Same(a.w,b.w,8f);
-        private static bool Same(Color a,Color b)=>Same(a.r,b.r,12f)&&Same(a.g,b.g,12f)&&Same(a.b,b.b,12f);
+        private static bool Same(float a,float b,float quant=6f)=>Mathf.RoundToInt(a*quant)==Mathf.RoundToInt(b*quant);
+        private static bool Same(Vector3 a,Vector3 b)=>Same(a.x,b.x,6f)&&Same(a.y,b.y,6f)&&Same(a.z,b.z,6f);
+        private static bool Same(Quaternion a,Quaternion b)=>Same(a.x,b.x,6f)&&Same(a.y,b.y,6f)&&Same(a.z,b.z,6f)&&Same(a.w,b.w,6f);
+        private static bool Same(Color a,Color b)=>Same(a.r,b.r,8f)&&Same(a.g,b.g,8f)&&Same(a.b,b.b,8f);
         private static bool Matches(MeshEntry entry,IReadOnlyList<ExpressedPart> parts, PartCatalog catalog)
         {
             if(entry==null||entry.mesh==null||entry.catalog!=catalog||entry.parts.Count!=parts.Count)return false;
@@ -575,10 +575,11 @@ namespace DarwinPark.UI
             var camera = Camera.main;
             Vector3 point = camera != null ? camera.transform.position : Vector3.zero;
             long buildsBeforeFrame = EntityBodyView.MeshBuilds;
-            const int MaxNewMeshesPerFrame = 3;
+            // ★ 优化：高人口密度下动态收紧单帧新建网格预算（>1200 实体限 2 个，>1600 实体限 1 个），平滑 2000+ 实体帧耗时与 GC。
+            int maxNewMeshesPerFrame = Views.Count > 1600 ? 1 : (Views.Count > 1200 ? 2 : 3);
             while (Dirty.Count > 0 && Time.realtimeSinceStartupAsDouble < end)
             {
-                if (EntityBodyView.MeshBuilds - buildsBeforeFrame >= MaxNewMeshesPerFrame) break;
+                if (EntityBodyView.MeshBuilds - buildsBeforeFrame >= maxNewMeshesPerFrame) break;
                 var view = Dirty.Dequeue();
                 if (view == null || !Queued.Remove(view) || !view.isActiveAndEnabled) continue;
                 try { view.Rebuild(camera != null ? point : view.transform.position, catalog); }

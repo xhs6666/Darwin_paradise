@@ -12,7 +12,7 @@ namespace DarwinPark.Entities
         private static readonly Dictionary<Rigidbody,Contact> Contacts=new Dictionary<Rigidbody,Contact>();
         public static bool IsResting(Rigidbody body)
         {
-            return body.IsSleeping()&&HasValidContact(body);
+            return (body.isKinematic||body.IsSleeping())&&HasValidContact(body);
         }
         private static bool HasValidContact(Rigidbody body)
         {
@@ -24,9 +24,12 @@ namespace DarwinPark.Entities
         public static bool RemainsAsleep(Rigidbody body,EntityGeneController genes)
         {
             // ★ 修复（防Bug回归）：零基础速度且表达版本未变时不会被乘法修饰变成可移动，不必每个物理步重查全部角色。
-            bool sleeping=body.IsSleeping();
-            if(sleeping&&EcologyPerformanceSettings.Current.stationarySleep&&HasValidContact(body)&&genes!=null&&(Contacts[body].zeroBaseSpeed||GroundMotionSnapshot.Speed(genes)<=0))return true;
-            Contacts.Remove(body);if(sleeping)body.WakeUp();return false;
+            bool resting=body.isKinematic||body.IsSleeping();
+            if(resting&&EcologyPerformanceSettings.Current.stationarySleep&&HasValidContact(body)&&genes!=null&&(Contacts[body].zeroBaseSpeed||GroundMotionSnapshot.Speed(genes)<=0))return true;
+            Contacts.Remove(body);
+            if(body.isKinematic)body.isKinematic=false;
+            if(body.IsSleeping())body.WakeUp();
+            return false;
         }
         public static void TryRest(Rigidbody body,EntityGeneController genes,Collider collider,RaycastHit hit,Transform planet)
         {RestAt(body,genes,collider,hit.point,hit.normal,hit.collider,planet,genes!=null?genes.GetAttribute("moveSpeed"):0);}
@@ -44,9 +47,12 @@ namespace DarwinPark.Entities
             if(!Contacts.TryGetValue(body,out var record)){record=new Contact();Contacts.Add(body,record);}
             // ★ 适配：地形重建或星球参数变化后也须唤醒，不能让旧休眠实体悬在新地表上方。
             record.builder=builder;record.data=builder.Data;record.radius=builder.radius;record.heightScale=builder.heightScale;
-            record.position=body.position;record.planet=planet;record.matrix=planet.localToWorldMatrix;record.ground=ground as MeshCollider;record.mesh=record.ground!=null?record.ground.sharedMesh:null;record.genes=genes;record.revision=genes.LogicRevision;record.zeroBaseSpeed=genes.Capabilities.BaseMoveSpeed<=0;body.Sleep();
+            record.position=body.position;record.planet=planet;record.matrix=planet.localToWorldMatrix;record.ground=ground as MeshCollider;record.mesh=record.ground!=null?record.ground.sharedMesh:null;record.genes=genes;record.revision=genes.LogicRevision;record.zeroBaseSpeed=genes.Capabilities.BaseMoveSpeed<=0;
+            // ★ 架构优化（2000 实体 PhysX 降载）：固着植物落定后切换为 Kinematic，避免被路过动物擦碰反复唤醒动态刚体并触发物理求解。
+            if(genes.Capabilities.IsSessilePlant)body.isKinematic=true;
+            else body.Sleep();
         }
-        public static void Remove(Rigidbody body){if(body!=null)Contacts.Remove(body);}
+        public static void Remove(Rigidbody body){if(body!=null){if(Contacts.Remove(body)&&body.isKinematic)body.isKinematic=false;}}
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] public static void Clear()=>Contacts.Clear();
     }
 }

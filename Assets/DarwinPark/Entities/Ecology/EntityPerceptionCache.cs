@@ -44,7 +44,9 @@ namespace DarwinPark.Entities.Ecology
         {
             var snap = _cache.GetOrCreateValue(genes);
             Vector3 pos = genes.transform.position;
-            if (now - snap.Timestamp < CacheLifetime
+            // ★ 架构优化：高人口（>1400 实体）自适应拉长邻域感知缓存期（0.65s → 1.15s），减少密集场景空间扫描。
+            float lifetime = EntityRegistry.All.Count > 1400 ? 1.15f : CacheLifetime;
+            if (now - snap.Timestamp < lifetime
                 && (pos - snap.Origin).sqrMagnitude < OriginMoveToleranceSq
                 && (!evaluateThreats || snap.ThreatsEvaluated))
                 return snap;

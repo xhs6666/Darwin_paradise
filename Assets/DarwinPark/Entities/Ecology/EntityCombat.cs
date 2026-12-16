@@ -37,11 +37,12 @@ namespace DarwinPark.Entities.Ecology
                 bool hasRenewableNutrient=stats.TryGet("nutrient",out float plantNut)&&plantNut>4.5f;
                 if(hasRenewableNutrient)
                 {
-                    float grazed=Mathf.Min(plantNut-4f,8f);
+                    float drainScale=ProducerConsumerCoupling.PlantGrazingDrainMultiplier;
+                    float grazed=Mathf.Min(plantNut-4f,8f*drainScale);
                     stats.Modify("nutrient",-grazed,false);
                     if(stats.TryGet("storedNutrient",out float plantRes)&&plantRes>3f)
                     {
-                        float extra=Mathf.Min(plantRes-2f,4f);
+                        float extra=Mathf.Min(plantRes-2f,4f*drainScale);
                         stats.Modify("storedNutrient",-extra,false);
                         grazed+=extra;
                     }
