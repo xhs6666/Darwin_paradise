@@ -18,6 +18,6 @@ namespace DarwinPark.UI
             _clear.GetComponentInChildren<Text>().fontSize=12;RefreshPermission();
         }
         private void Update(){if(_gear!=null)RefreshPermission();}
-        private void RefreshPermission(){bool allowed=WorldAuthority.CanEdit;_gear.gameObject.SetActive(allowed);_clear.gameObject.SetActive(allowed);}
+        private void RefreshPermission(){_gear.gameObject.SetActive(WorldAuthority.CanEdit);_clear.gameObject.SetActive(WorldAuthority.CanSandboxEdit);}
     }
 }

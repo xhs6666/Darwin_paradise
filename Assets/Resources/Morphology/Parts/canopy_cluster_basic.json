@@ -1,0 +1,11 @@
+{
+  "id": "canopy_cluster_basic",
+  "primitive": "canopy_cluster",
+  "modelResource": "",
+  "color": "#3C882E",
+  "minimumScale": { "x": 0.03, "y": 0.03, "z": 0.03 },
+  "maximumScale": { "x": 5, "y": 5, "z": 5 },
+  "efficiencyAttribute": "absorbEfficiency",
+  "efficiencyMaximum": 15,
+  "efficientColor": "#1A5C1D"
+}

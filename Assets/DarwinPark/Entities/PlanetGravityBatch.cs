@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using DarwinPark.Core;
 using DarwinPark.Planet;
 using UnityEngine;
@@ -12,6 +14,12 @@ namespace DarwinPark.Entities
         private readonly List<PlanetGravity> _bodies = new();
         private readonly Dictionary<Transform, PlanetGroundFrame> _frames = new();
         private readonly List<(PlanetGravity body, Transform planet)> _groundRequests = new();
+        private Vector3[] _parPositions = Array.Empty<Vector3>();
+        private Vector3[] _parLocals = Array.Empty<Vector3>();
+        private EntityGroundSample[] _parSamples = Array.Empty<EntityGroundSample>();
+        private RadialSurfaceHit[] _parSurfaces = Array.Empty<RadialSurfaceHit>();
+        private float[] _parWaters = Array.Empty<float>();
+        private bool[] _parFound = Array.Empty<bool>();
 
         internal static void Register(PlanetGravity body)
         {
@@ -75,8 +83,72 @@ namespace DarwinPark.Entities
                     _groundRequests.Add((body,planet));
             }
             // ★ 新增：只处理失效样本，在 PhysX 开始前完成，避免移动、传送或地形变化多等一个物理步。
-            foreach(var request in _groundRequests)
-                request.body.AdvancePhysics(false,ReferenceEquals(request.planet,sharedPlanet)?sharedFrame:_frames[request.planet],awake:true);
+            int reqCount = _groundRequests.Count;
+            if (reqCount == 0) return;
+
+            if (options.parallelGravityProbe && reqCount >= options.geneParallelBatchThreshold &&
+                sharedPlanet != null && sharedFrame.direct && sharedFrame.data != null)
+            {
+                if (_parPositions.Length < reqCount)
+                {
+                    _parPositions = new Vector3[reqCount];
+                    _parLocals = new Vector3[reqCount];
+                    _parSamples = new EntityGroundSample[reqCount];
+                    _parSurfaces = new RadialSurfaceHit[reqCount];
+                    _parWaters = new float[reqCount];
+                    _parFound = new bool[reqCount];
+                }
+
+                bool allShared = true;
+                for (int i = 0; i < reqCount; i++)
+                {
+                    var req = _groundRequests[i];
+                    if (!ReferenceEquals(req.planet, sharedPlanet)) { allShared = false; break; }
+                    _parPositions[i] = req.body.RawPosition;
+                }
+
+                if (allShared)
+                {
+                    var frame = sharedFrame;
+                    var positions = _parPositions;
+                    var locals = _parLocals;
+                    var samples = _parSamples;
+                    var surfaces = _parSurfaces;
+                    var waters = _parWaters;
+                    var foundArr = _parFound;
+
+                    Parallel.For(0, reqCount, i =>
+                    {
+                        EntityGroundProbe.ComputeDirectSampleParallel(
+                            in frame,
+                            positions[i],
+                            out samples[i],
+                            out locals[i],
+                            out surfaces[i],
+                            out waters[i],
+                            out foundArr[i]);
+                    });
+
+                    for (int i = 0; i < reqCount; i++)
+                    {
+                        var body = _groundRequests[i].body;
+                        if (foundArr[i] || !sharedFrame.enabled)
+                        {
+                            body.Grounding.CommitParallelDirectSample(in sharedFrame, positions[i], in samples[i], locals[i], in surfaces[i], waters[i], foundArr[i]);
+                            body.AdvancePhysics(false, sharedFrame, prepared: samples[i], awake: true);
+                        }
+                        else
+                        {
+                            // 若直采落于网格接缝之外则交回原射线兜底路径
+                            body.AdvancePhysics(false, sharedFrame, awake: true);
+                        }
+                    }
+                    return;
+                }
+            }
+
+            foreach (var request in _groundRequests)
+                request.body.AdvancePhysics(false, ReferenceEquals(request.planet, sharedPlanet) ? sharedFrame : _frames[request.planet], awake: true);
         }
 
         private void OnDestroy()

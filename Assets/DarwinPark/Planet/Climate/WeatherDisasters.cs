@@ -106,10 +106,10 @@ namespace DarwinPark.Planet
             return (low+high)*.5f;
         }
 
-        public static bool TryStart(DisasterWeather weather,DisasterShape shape,float areaPercent,float days,Vector3[] points)
+        public static bool TryStart(DisasterWeather weather,DisasterShape shape,float areaPercent,float days,Vector3[] points,bool fromEventSystem=false)
         {
-            if(WorldAuthority.Online||!WorldAuthority.CanEdit||!WorldRuntimeGate.Ready||
-                !ServiceLocator.TryGet<SimulationClock>(out var clock))return false;
+            if(!WorldRuntimeGate.Ready||!ServiceLocator.TryGet<SimulationClock>(out var clock))return false;
+            if(!fromEventSystem&&(WorldAuthority.Online||!WorldAuthority.CanSandboxEdit))return false;
             Expire(clock.GameTime);
             if(Active.Count>=Capacity)return false;
             if(!float.IsFinite(days)||days>Settings.maximumCustomDays||

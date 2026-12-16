@@ -54,6 +54,10 @@ namespace DarwinPark.Entities
         // ★ 适配：读档的卵尚未出生，孵化时仍应执行一次出生阶段初始化。
         public void WaitForHatch(){_born=false;}
         private void EnterStage(AgeState stage)
-        {_genes.CurrentAge=stage;_genes.TryStageMutation(stage);_genes.Recalculate();}
+        {
+            if(_genes.CurrentAge==AgeState.Infant&&stage==AgeState.Adult)
+                Ecology.AnimalMateSeeking.OnJuvenileRemoved(GetComponent<DarwinEntity>()?.ParentEntityHexId);
+            _genes.CurrentAge=stage;_genes.TryStageMutation(stage);_genes.Recalculate();
+        }
     }
 }

@@ -16,7 +16,11 @@ namespace DarwinPark.Entities.Simulation
             float chance=Mathf.Clamp01(tuning.stageMutationProbability+genes.EnvironmentMutationChance*tuning.stageEnvironmentBoost);
             if(chance<=0||Random.value>=chance)return false;
             var settings=GeneMutationSettings.CreateDefault();settings.AdaptationGeneId=genes.EnvironmentGeneId;settings.AdaptationMutationChance=genes.EnvironmentMutationChance;settings.AdaptationTargetValue=genes.EnvironmentAdaptationTarget;
-            Attempts++;return GeneMutator.Mutate(genes.Genome,settings).Success;
+            var entity=genes.GetComponent<DarwinEntity>();
+            Attempts++;
+            var res=GeneMutator.Mutate(genes.Genome,settings,entity?.EnsureEntityHexId());
+            if(res.Success&&entity!=null)GlobalGeneOriginArchive.ObserveEntityGenes(entity,res.Type.ToString());
+            return res.Success;
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset()=>Attempts=0;
     }

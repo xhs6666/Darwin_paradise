@@ -37,6 +37,9 @@ namespace DarwinPark.Genetics
                 item.StateId=gene.StateId;
                 item.OriginInstanceId = gene.OriginInstanceId;
                 item.MissingStateIds = new List<string>(gene.MissingStateIds);
+                item.PartColorValues = gene.PartColorValues == null
+                    ? new List<PartColorChannelValues>()
+                    : new List<PartColorChannelValues>(gene.PartColorValues);
                 copy.Add(item);
             }
             return copy;

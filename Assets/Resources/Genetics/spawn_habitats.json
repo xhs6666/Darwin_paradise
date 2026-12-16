@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "defaultHabitat": "Land",
+  "rules": [
+    {
+      "geneId": "gene_aquatic_autotrophy",
+      "stateId": "",
+      "habitat": "Water",
+      "priority": 100
+    },
+    {
+      "geneId": "gene_swimming",
+      "stateId": "",
+      "habitat": "Water",
+      "priority": 90
+    },
+    {
+      "geneId": "gene_aquatic_respiration",
+      "stateId": "",
+      "habitat": "Water",
+      "priority": 80
+    },
+    {
+      "geneId": "gene_locomotion",
+      "stateId": "swimming",
+      "habitat": "Water",
+      "priority": 70
+    },
+    {
+      "geneId": "gene_locomotion",
+      "stateId": "amphibious",
+      "habitat": "Amphibious",
+      "priority": 50
+    }
+  ]
+}

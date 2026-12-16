@@ -12,12 +12,26 @@ namespace DarwinPark.Entities.Ecology
     {
         private EntityGeneController _genes;
         private string _current;
+        private string _externalDiseaseStateId;
         private HashSet<string> _available=new HashSet<string>();
         private readonly StatePriorityCache _priorityCache=new();
         private GenomeEvaluation _grantsEvaluation;private EntityStateDocument _grantsRegistry;private bool _grantsEgg;
         public DarwinEntity DetectedTarget {get;private set;}
         public DarwinEntity HuntTarget {get;set;}
-        public EntityStateDefinition Current=>EntityStateRegistry.Current.Get(_available.Contains(_current??"")?_current:EntityStateRegistry.Current.defaultStateId);
+        public bool HasExternalDiseaseState=>!string.IsNullOrEmpty(_externalDiseaseStateId);
+        public EntityStateDefinition Current
+        {
+            get
+            {
+                var doc=EntityStateRegistry.Current;
+                if(!string.IsNullOrEmpty(_externalDiseaseStateId))
+                {
+                    var external=doc.Get(_externalDiseaseStateId);
+                    if(external!=null)return external;
+                }
+                return doc.Get(_available.Contains(_current??"")?_current:doc.defaultStateId);
+            }
+        }
         public IEnumerable<EntityStateDefinition> Available=>EntityStateRegistry.Current.states.Where(s=>_available.Contains(s.id));
         private void Awake(){_genes=GetComponent<EntityGeneController>();}
         // ★ 适配：运行时基因逻辑使用的动态组件由有效标签安装；移除/抑制基因时同步撤销状态授权。
@@ -40,11 +54,33 @@ namespace DarwinPark.Entities.Ecology
             if(egg)tags=Enumerable.Empty<string>();
             _available=EntityStateRegistry.ExpandTags(tags,EntityStateRegistry.Current);
         }
+        public void SetExternalDiseaseState(string stateId)
+        {
+            if(string.IsNullOrEmpty(stateId)){ClearExternalDiseaseState();return;}
+            if(_externalDiseaseStateId!=stateId)
+            {
+                _externalDiseaseStateId=stateId;
+                Simulation.EntityWorkScheduler.Wake(_genes);
+                HuntTarget=null;
+            }
+        }
+        public void ClearExternalDiseaseState()
+        {
+            if(string.IsNullOrEmpty(_externalDiseaseStateId))return;
+            _externalDiseaseStateId=null;
+            Simulation.EntityWorkScheduler.Wake(_genes);
+        }
         public void Advance(float dt)
         {
             // ★ 适配：只在主动性能采样期间计时，定位完整场景的实际消耗。
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.StatePerception);
             if(dt<=0)return;
+            if(!string.IsNullOrEmpty(_externalDiseaseStateId))
+            {
+                DetectedTarget=null;
+                _current=_externalDiseaseStateId;
+                return;
+            }
             RebuildGrants();DetectedTarget=null;
             // ★ 修复（防Bug回归）：蚁群已有独占分工决策，普通巡逻/捕猎感知的结果会被覆盖，不能再为每名成员重复扫描世界。
             if(AntColonyMember.IsManaged(_genes)){Set(EntityStateRegistry.Current.defaultStateId,null);return;}

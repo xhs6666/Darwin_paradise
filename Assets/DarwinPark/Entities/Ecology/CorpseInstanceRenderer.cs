@@ -102,6 +102,7 @@ namespace DarwinPark.Entities.Ecology
         { foreach (var part in _parts) { if (part.source != null && part.batched) part.source.enabled = part.original; part.batched = false; } }
         private void LateUpdate()
         {
+            if(!RenderDecouplingRuntime.WillRenderFrame)return;
             using var timing=PerformanceTimings.Measure(PerformanceTimings.Area.CorpseBatches);
             PreviousFrameBatches=LastBatches;LastBatches = LastInstances = 0;
             var settings = SimulationOptimization.Current;

@@ -68,6 +68,7 @@ namespace DarwinPark.Core
             {
                 GameDeltaTime = 0f;
             }
+            RenderDecouplingRuntime.Apply(IsRunning && !WorldRuntimeGate.Loading && !GameInputGate.Blocked);
         }
 
         // ★ 适配：存档恢复总时间和倍率，加载过程始终保持暂停。

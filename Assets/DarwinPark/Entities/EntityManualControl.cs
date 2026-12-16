@@ -58,7 +58,7 @@ namespace DarwinPark.Entities
         public bool CanMove => _genes != null && !Ecology.EcologyMotion.Immobilized(_genes) &&
             GeneCapabilities.Active(_genes, BiologySettings.Current.locomotionGene) is { } action &&
             _genes.GetLogic(action.Gene) is LocomotionGeneLogic &&
-            (_hazard?.IsSubmerged==true ? SwimmingSpeed : _genes.GetAttribute("moveSpeed"))>0;
+            (SwimmingSpeed > 0 || _genes.GetAttribute("moveSpeed") > 0);
 
         internal float SwimmingSpeed
         {
@@ -116,14 +116,11 @@ namespace DarwinPark.Entities
             if (_jump == null) _jump = GetComponent<EntityJumpMotor>();
             if(underwater) _jump?.Cancel();
             float radial = Vector3.Dot(_body.linearVelocity,up);
-            // ✦ 修复（Bug回归）：手动输入也经过同一海岸守卫，不能绕过 AI 的陆地限制。
-            // ★ 修复（防Bug回归）：水中手动推进读取游泳能力，避免潜水时沿用陆地速度。
+            // ★ 修复：移除玩家手动控制走向水体时的海岸空气墙拦截；无游泳能力入水后以缓慢涉水速度移动并自然触发溺水规则。
             float swimSpeed = SwimmingSpeed;
-            Vector3 tangent = direction * ((underwater ? swimSpeed : _genes.GetAttribute("moveSpeed")) * scale);
-            if (swimSpeed <= 0)
-            {
-                tangent = DarwinPark.Planet.LandRoutePlan.SafeVelocity(_planet.GetComponent<DarwinPark.Planet.PlanetTerrainMeshBuilder>(), _body.position, tangent, _collider != null ? _collider.bounds.extents.magnitude : 0);
-            }
+            float groundSpeed = _genes.GetAttribute("moveSpeed");
+            float moveRate = underwater ? (swimSpeed > 0 ? swimSpeed : groundSpeed * 0.35f) : groundSpeed;
+            Vector3 tangent = direction * (moveRate * scale);
             float vertical=underwater&&swimSpeed>0?radial:
                 _jump != null ? _jump.RadialVelocity(up,radial) : Mathf.Min(0,radial);
             _body.linearVelocity = tangent + up*vertical;

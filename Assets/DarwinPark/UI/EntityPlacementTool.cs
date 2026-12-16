@@ -26,7 +26,7 @@ namespace DarwinPark.UI
 
         public void BeginPlacement(GameObject prefab, Genome genome, int count=1)
         {
-            if(!WorldAuthority.CanEdit)return;
+            if(!WorldAuthority.CanSandboxEdit)return;
             // ★ 适配：再次点击同一槽位退出；切换模板直接进入新投放。
             if(IsPlacing && _prefab==prefab && ReferenceEquals(_genome,genome)){CancelPlacement();return;}
             // ★ 适配：开始投放时退出实体控制，避免两个模式争用键鼠与相机。
@@ -52,6 +52,7 @@ namespace DarwinPark.UI
         {
             // ★ 适配：覆盖菜单拥有输入时不处理世界操作。
             if (DarwinPark.Core.GameInputGate.Blocked) return;
+            if (IsPlacing && !WorldAuthority.CanSandboxEdit) { CancelPlacement(); return; }
             if (!IsPlacing || Time.frameCount == _beginFrame) return;
             if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)) { CancelPlacement(); return; }
             // ★ 适配：与拖拽共用实时坐标检测，避免上一帧 UI 命中阻断地表确认。

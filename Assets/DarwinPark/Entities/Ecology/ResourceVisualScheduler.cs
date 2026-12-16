@@ -14,7 +14,7 @@ namespace DarwinPark.Entities.Ecology
         private void OnDestroy(){if(_instance==this)_instance=null;}
         private void LateUpdate()
         {
-            if(Time.unscaledTime<_next)return;_next=Time.unscaledTime+SimulationOptimization.Current.visualRefreshSeconds;var camera=Camera.main;Vector3 point=camera!=null?camera.transform.position:Vector3.zero;float distance=SimulationOptimization.Current.lightDistance;
+            if(!RenderDecouplingRuntime.WillRenderFrame||Time.unscaledTime<_next)return;_next=Time.unscaledTime+SimulationOptimization.Current.visualRefreshSeconds;var camera=Camera.main;Vector3 point=camera!=null?camera.transform.position:Vector3.zero;float distance=SimulationOptimization.Current.lightDistance;
             foreach(var item in Items)if(item!=null&&item.isActiveAndEnabled){item.Refresh();item.SetLightVisible(camera==null||(item.transform.position-point).sqrMagnitude<=distance*distance);}
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]private static void Reset(){_instance=null;Items.Clear();}

@@ -46,9 +46,12 @@ namespace DarwinPark.Entities.Ecology
             }
         }
         public string Mode=>PopulationGene?.State?.StateId??"";
+        // ★ 新增：宿主处于控制寄生状态时，种群状态标签被寄生状态取代。
+        public string DisplayStatusLabel=>OptionalComponent.Read<EntityDiseaseHost>(this) is {ReplacesPopulationState:true} host?host.PopulationOverrideLabel:(Active?Mode:"");
         // ★ 适配：缓存属性组件但实时读取生命值，同帧死亡立即生效，不用每次关系查询都查找相同组件。
         private bool Alive {get{if(_stats==null)_stats=GetComponent<EntityStats>();return _entity!=null&&_entity.isActiveAndEnabled&&_stats!=null&&_stats.TryGet("health",out float hp)&&hp>0;}}
         public bool Active=>PopulationGene!=null&&Alive&&
+            OptionalComponent.Read<EntityDiseaseHost>(this)?.ReplacesPopulationState!=true&&
             (!_genes.IsIncubating||
              Mode==_settings.antState&&!string.IsNullOrEmpty(GroupId)&&OptionalComponent.Read<AntColonyMember>(this)?.Role is AntRole role&&role!=AntRole.None);
         // ★ 适配：蚁群领袖由王后分工确定，狼群仍沿用原有决斗与加入顺序。
@@ -92,7 +95,22 @@ namespace DarwinPark.Entities.Ecology
         // ★ 适配：维持原注册顺序，只在注册、迁群、退出和权威资格变化时更新索引。
         private void UnregisterMember(){if(!Registered.Remove(this))return;Members.Remove(this);PopulationGroupIndex.UpdateMember(this,false);IndexedGroup=null;}
         internal void RefreshGroupIndex()=>PopulationGroupIndex.UpdateMember(this,Registered.Contains(this),Mode);
-        private void Update(){Advance(ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.GameDeltaTime:Time.deltaTime);}
+        private void Update()
+        {
+            if(WorldAuthority.IsReplica||_entity==null||!_entity.isActiveAndEnabled)return;
+            // ★ 适配：既无激活种群基因也不属任何群体时，不运行每帧种群更新（消除千实体无效 Update）；
+            // 已休眠且无计时/蚁群任务的群体成员仅扣减扫描冷却。
+            if(PopulationGene==null&&string.IsNullOrEmpty(GroupId))return;
+            float dt=ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.GameDeltaTime:Time.deltaTime;
+            if(dt<=0)return;
+            if(Simulation.EntityWorkScheduler.Dormant(_genes)&&Mode!=_settings.antState&&
+                _duelRemaining<=0&&_manualRemaining<=0&&CommandRemaining<=0&&_scan>dt&&Registered.Contains(this)&&!string.IsNullOrEmpty(GroupId))
+            {
+                _scan-=dt;
+                return;
+            }
+            Advance(dt);
+        }
         public void Advance(float dt)
         {
             // ★ 适配：只在主动性能采样期间计时，定位完整场景的实际消耗。
@@ -143,8 +161,21 @@ namespace DarwinPark.Entities.Ecology
             if(!Active)return;
             if(string.IsNullOrEmpty(GroupId))
             {
-                var neighbor=Members.Where(m=>m!=null&&m!=this&&m.Active&&m.Mode==Mode&&EcologyQueries.Distance(transform.position,m.transform.position)<=_settings.joinRadius)
-                    .OrderBy(m=>m.JoinOrder).FirstOrDefault();
+                PopulationBehavior neighbor=null;
+                long bestOrder=long.MaxValue;
+                Vector3 here=transform.position;
+                string mode=Mode;
+                float radius=_settings.joinRadius;
+                for(int i=0;i<Members.Count;i++)
+                {
+                    var m=Members[i];
+                    if(m==null||m==this||m.JoinOrder>=bestOrder||!m.Active||m.Mode!=mode)continue;
+                    if(EcologyQueries.Distance(here,m.transform.position)<=radius)
+                    {
+                        bestOrder=m.JoinOrder;
+                        neighbor=m;
+                    }
+                }
                 GroupId=neighbor?.GroupId??Guid.NewGuid().ToString("N");JoinOrder=++_serial;LeaderFlag=neighbor==null;
                 // ★ 新增：新建种群记录真实成立时间；读档期间不把首次观察误写成出生。
                 if(neighbor==null&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading&&!WorldAuthority.IsReplica)PopulationArchive.Register(GroupId,Mode,true);

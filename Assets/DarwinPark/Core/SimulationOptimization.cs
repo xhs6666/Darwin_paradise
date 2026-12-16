@@ -7,7 +7,7 @@ namespace DarwinPark.Core
     // ★ 新增：优化节奏独立配置；只改变查询与物理采样频率，不改变营养/寿命累计时间。
     [Serializable] public sealed class SimulationOptimization
     {
-        public int version=1,workerQueueLimit=12,expressionCacheLimit=256,maximumResourceCells=4096;
+        public int version=1,workerQueueLimit=12,expressionCacheLimit=256,maximumResourceCells=4096,geneParallelBatchThreshold=16;
         // ★ 新增：仅云/大气代理使用低模；可通过外部配置回退旧网格作对照，世界重载时应用。
         // ★ 新增：自动补充只分摊搜索工作，不降低目标数量；局部失败后允许改搜全局陆地。
         public float spawnFrameBudgetMilliseconds=2;public int localPlacementFailureLimit=8;
@@ -16,7 +16,10 @@ namespace DarwinPark.Core
         public bool corpseBatchRendering=true;public int corpseBatchSize=256;
         // ★ 新增：绘制空间格独立于食物索引，较大格减少小批次提交而不降低资源搜索精度。
         public float corpseRenderCellSize=128;
-        public bool taskQueue=true,expressionCache=true,localCompetition=true,singletonKernel=true,resourceInstancing=true;
+        public bool taskQueue=true,expressionCache=true,localCompetition=true,singletonKernel=true,resourceInstancing=true,multicoreGeneEvaluation=true;
+        // ★ 新增：千实体物理并行预解、中距离同网格合批渲染、浅水脱困与环境气候抽样节流。
+        public bool parallelGravityProbe=true,midBodyBatches=true,shoreEscapeGuard=true;
+        public float environmentSampleSeconds=.25f;
         public float foodSearchMoveTolerance=.1f;
         public float groundProbeMoveTolerance=.1f,groundProbeVerticalSpeed=.1f;
         // ★ 新增：接地直接查询可独立回退；角度和速度阈值仅跳过近乎相同的物理写入。
@@ -47,10 +50,16 @@ namespace DarwinPark.Core
             var value=JsonUtility.FromJson<SimulationOptimization>(json);
             // ★ 适配：已有外部配置可能缺少新字段，采用新默认值并尊重显式关闭。
             if(value!=null&&!json.Contains("\"queuedGroundUpdates\""))value.queuedGroundUpdates=true;
+            if(value!=null&&!json.Contains("\"multicoreGeneEvaluation\""))value.multicoreGeneEvaluation=true;
+            if(value!=null&&!json.Contains("\"geneParallelBatchThreshold\""))value.geneParallelBatchThreshold=16;
+            if(value!=null&&!json.Contains("\"parallelGravityProbe\""))value.parallelGravityProbe=true;
+            if(value!=null&&!json.Contains("\"midBodyBatches\""))value.midBodyBatches=true;
+            if(value!=null&&!json.Contains("\"shoreEscapeGuard\""))value.shoreEscapeGuard=true;
+            if(value!=null&&!json.Contains("\"environmentSampleSeconds\""))value.environmentSampleSeconds=.25f;
             if(value!=null&&(value.weatherProxySubdivisions<4||value.weatherProxySubdivisions>128))throw new InvalidDataException("天气代理细分必须为4～128");
             if(value!=null&&(value.groundNormalAngleDegrees>1||value.groundVelocityEpsilon>.01f))throw new InvalidDataException("接地写入阈值超出有效范围");
             if(value!=null&&(value.entitySkyDensityMultiplier<1||value.entitySkyDensityMultiplier>32))throw new InvalidDataException("实体视角天空散射倍率必须为1～32");
-            if(value==null||value.version!=1||value.localPlacementFailureLimit<1||value.localPlacementFailureLimit>1024||value.workerQueueLimit<1||value.workerQueueLimit>128||value.expressionCacheLimit<1||value.expressionCacheLimit>4096||value.maximumResourceCells<1||value.maximumResourceCells>1000000||value.corpseBatchSize<1||value.corpseBatchSize>511)throw new InvalidDataException("计算优化配置版本或数量无效");
+            if(value==null||value.version!=1||value.localPlacementFailureLimit<1||value.localPlacementFailureLimit>1024||value.workerQueueLimit<1||value.workerQueueLimit>128||value.expressionCacheLimit<1||value.expressionCacheLimit>4096||value.maximumResourceCells<1||value.maximumResourceCells>1000000||value.corpseBatchSize<1||value.corpseBatchSize>511||value.geneParallelBatchThreshold<1||value.geneParallelBatchThreshold>256)throw new InvalidDataException("计算优化配置版本或数量无效");
             if(value.decisionFrameBuckets<1||value.decisionFrameBuckets>8||value.farBodyScreenPixels>128)
                 throw new InvalidDataException("错峰批数或远景像素阈值无效");
             foreach(var field in typeof(SimulationOptimization).GetFields())if(field.FieldType==typeof(float)){float n=(float)field.GetValue(value);if(!float.IsFinite(n)||n<=0)throw new InvalidDataException("计算优化参数必须为正有限数："+field.Name);}

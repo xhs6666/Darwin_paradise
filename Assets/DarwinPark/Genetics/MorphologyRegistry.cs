@@ -8,11 +8,12 @@ namespace DarwinPark.Genetics
     // ★ 新增：一次装载并校验部件/形体注册表；拒绝缺少模型定义、循环父子关系与无限部件展开。
     public static class MorphologyRegistry
     {
+        private static readonly object RegistryLock = new object();
         private static Dictionary<string,PartDefinition> _parts;private static Dictionary<string,BodyDefinition> _bodies;
         private static MorphologySnapshot _snapshot;
         // ★ 新增：共享网格绑定注册表实例，切换世界或配置快照后不能串用旧模型。
         public static object Identity {get{Ensure();return _settings;}}
-        public static PartCatalog Settings {get{Ensure();return _settings;}}private static PartCatalog _settings;
+        public static PartCatalog Settings {get{Ensure();return _settings;}}private static volatile PartCatalog _settings;
         private static T Read<T>(string path)
         {
             if(_snapshot!=null){object value=typeof(T)==typeof(PartCatalog)?_snapshot.settings:typeof(T)==typeof(PartDefinition)?_snapshot.parts.Find(p=>p.id==Path.GetFileName(path)):(object)_snapshot.bodies.Find(b=>b.id==Path.GetFileName(path));if(value==null)throw new InvalidDataException("形体快照缺少："+path);return (T)value;}
@@ -21,12 +22,16 @@ namespace DarwinPark.Genetics
             var asset=Resources.Load<TextAsset>(path);if(asset==null)throw new InvalidDataException("缺少形体配置："+path);return JsonUtility.FromJson<T>(asset.text);
         }
         private static bool Finite(Vector3 value)=>float.IsFinite(value.x)&&float.IsFinite(value.y)&&float.IsFinite(value.z);
+        public static void Warmup() => Ensure();
         public static void Ensure()
         {
+            if(_parts!=null)return;
+            lock(RegistryLock)
+            {
             if(_parts!=null)return;var settings=Read<PartCatalog>("Morphology/registry");
             if(settings.version!=2||settings.maximumParts<1||settings.maximumParts>64||!float.IsFinite(settings.refreshMilliseconds)||settings.refreshMilliseconds<=0||!float.IsFinite(settings.farDistance)||settings.farDistance<=0)throw new InvalidDataException("形体注册表版本或预算无效");
             var efficiencies=new HashSet<string>();var parts=new Dictionary<string,PartDefinition>();var bodies=new Dictionary<string,BodyDefinition>();
-            foreach(string id in settings.parts){if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("部件ID无效");var part=Read<PartDefinition>("Morphology/Parts/"+id);if(part.id!=id||parts.ContainsKey(id)||!ColorUtility.TryParseHtmlString(part.color,out part.ParsedColor)||!ColorUtility.TryParseHtmlString(part.efficientColor,out part.ParsedEfficientColor)||!Finite(part.minimumScale)||!Finite(part.maximumScale)||part.minimumScale.x<=0||part.minimumScale.y<=0||part.minimumScale.z<=0||part.maximumScale.x<part.minimumScale.x||part.maximumScale.y<part.minimumScale.y||part.maximumScale.z<part.minimumScale.z||!float.IsFinite(part.efficiencyMaximum)||part.efficiencyMaximum<=0)throw new InvalidDataException("部件定义无效："+id);if(string.IsNullOrEmpty(part.modelResource)&&part.primitive!="sphere"&&part.primitive!="cube"&&part.primitive!="capsule")throw new InvalidDataException("部件模型类型无效："+id);parts.Add(id,part);if(!string.IsNullOrEmpty(part.efficiencyAttribute))efficiencies.Add(part.efficiencyAttribute);}
+            foreach(string id in settings.parts){if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("部件ID无效");var part=Read<PartDefinition>("Morphology/Parts/"+id);if(part.id!=id||parts.ContainsKey(id)||!ColorUtility.TryParseHtmlString(part.color,out part.ParsedColor)||!ColorUtility.TryParseHtmlString(part.efficientColor,out part.ParsedEfficientColor)||!Finite(part.minimumScale)||!Finite(part.maximumScale)||part.minimumScale.x<=0||part.minimumScale.y<=0||part.minimumScale.z<=0||part.maximumScale.x<part.minimumScale.x||part.maximumScale.y<part.minimumScale.y||part.maximumScale.z<part.minimumScale.z||!float.IsFinite(part.efficiencyMaximum)||part.efficiencyMaximum<=0)throw new InvalidDataException("部件定义无效："+id);if(string.IsNullOrEmpty(part.modelResource)&&part.primitive!="sphere"&&part.primitive!="cube"&&part.primitive!="capsule"&&part.primitive!="leaf_blade"&&part.primitive!="herb_stem"&&part.primitive!="tree_trunk"&&part.primitive!="canopy_cone"&&part.primitive!="canopy_cluster")throw new InvalidDataException("部件模型类型无效："+id);parts.Add(id,part);if(!string.IsNullOrEmpty(part.efficiencyAttribute))efficiencies.Add(part.efficiencyAttribute);}
             foreach(string id in settings.bodies)
             {
                 if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("形体ID无效");var body=Read<BodyDefinition>("Morphology/Bodies/"+id);if(body.id!=id||body.version!=2||body.slots==null||body.slots.Count>settings.maximumParts)throw new InvalidDataException("实体形体无效："+id);
@@ -42,7 +47,8 @@ namespace DarwinPark.Genetics
                 }
                 bodies.Add(id,body);
             }
-            if(!parts.ContainsKey(settings.simplifiedPartId))throw new InvalidDataException("简化部件未注册");settings.EfficiencyAttributes=new string[efficiencies.Count];efficiencies.CopyTo(settings.EfficiencyAttributes);_settings=settings;_parts=parts;_bodies=bodies;
+            if(!parts.ContainsKey(settings.simplifiedPartId))throw new InvalidDataException("简化部件未注册");settings.EfficiencyAttributes=new string[efficiencies.Count];efficiencies.CopyTo(settings.EfficiencyAttributes);_settings=settings;_bodies=bodies;_parts=parts;
+            }
         }
         public static PartDefinition Part(string id){Ensure();return _parts.TryGetValue(id,out var part)?part:throw new InvalidDataException("未注册部件："+id);}
         public static BodyDefinition Body(string id){Ensure();return _bodies.TryGetValue(id,out var body)?body:throw new InvalidDataException("未注册形体："+id);}

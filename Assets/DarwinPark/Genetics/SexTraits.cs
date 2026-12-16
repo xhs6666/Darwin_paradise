@@ -16,21 +16,31 @@ namespace DarwinPark.Genetics
             public string fatherState,motherState,gestationCapability;
             public Bonus[] maleBonuses;
         }
-        private static Settings _settings;
+        private static readonly object ConfigLock = new object();
+        private static volatile Settings _settings;
         private static Settings Config
         {
             get
             {
-                if(_settings!=null)return _settings;
-                var asset=Resources.Load<TextAsset>("Genetics/sex_traits");
-                var config=asset==null?null:JsonUtility.FromJson<Settings>(asset.text);
-                if(config==null||string.IsNullOrWhiteSpace(config.fatherState)||string.IsNullOrWhiteSpace(config.motherState)||
-                    config.fatherState==config.motherState||string.IsNullOrWhiteSpace(config.gestationCapability)||
-                    config.maleBonuses==null||Array.Exists(config.maleBonuses,bonus=>bonus==null||string.IsNullOrWhiteSpace(bonus.attribute)||!float.IsFinite(bonus.amount)))
-                    throw new InvalidDataException("性别配置无效：Genetics/sex_traits");
-                return _settings=config;
+                var cached = _settings;
+                if (cached != null) return cached;
+                lock (ConfigLock)
+                {
+                    if (_settings != null) return _settings;
+                    var asset = Resources.Load<TextAsset>("Genetics/sex_traits");
+                    var config = asset == null ? null : JsonUtility.FromJson<Settings>(asset.text);
+                    if (config == null || string.IsNullOrWhiteSpace(config.fatherState) || string.IsNullOrWhiteSpace(config.motherState) ||
+                        config.fatherState == config.motherState || string.IsNullOrWhiteSpace(config.gestationCapability) ||
+                        config.maleBonuses == null || Array.Exists(config.maleBonuses, bonus => bonus == null || string.IsNullOrWhiteSpace(bonus.attribute) || !float.IsFinite(bonus.amount)))
+                        throw new InvalidDataException("性别配置无效：Genetics/sex_traits");
+                    _settings = config;
+                    return config;
+                }
             }
         }
+
+        // ★ 新增：多核批处理前在主线程预热只读配置，防止工作线程触发 Resources.Load。
+        public static void Warmup() => _ = Config;
 
         private static GeneInstance Carrier(Genome genome)
         {
@@ -57,6 +67,13 @@ namespace DarwinPark.Genetics
             genome.Sex=UnityEngine.Random.value<.5f?ReproductiveSex.Male:ReproductiveSex.Female;
         }
 
+        // ★ 新增：多线程确定性性别初始化重载，不访问 UnityEngine.Random。
+        public static void Initialize(Genome genome, ref DeterministicRng rng)
+        {
+            if(genome==null||genome.Sex!=ReproductiveSex.Unspecified||Carrier(genome)==null)return;
+            genome.Sex=rng.NextFloat01()<.5f?ReproductiveSex.Male:ReproductiveSex.Female;
+        }
+
         public static void AssignOffspring(Genome child,bool hasFather)
         {
             var carrier=Carrier(child);
@@ -69,6 +86,20 @@ namespace DarwinPark.Genetics
             }
             string state=GeneDatabase.Get(GeneId)?.ResolveState(carrier)?.StateId;
             child.Sex=FromGametes(state,UnityEngine.Random.value<.5f,maternalVariant);
+        }
+
+        public static void AssignOffspring(Genome child,bool hasFather,ref DeterministicRng rng)
+        {
+            var carrier=Carrier(child);
+            if(carrier==null){child.Sex=ReproductiveSex.Unspecified;return;}
+            bool maternalVariant=rng.NextFloat01()<.5f;
+            if(!hasFather)
+            {
+                child.Sex=maternalVariant?ReproductiveSex.Female:ReproductiveSex.Male;
+                return;
+            }
+            string state=GeneDatabase.Get(GeneId)?.ResolveState(carrier)?.StateId;
+            child.Sex=FromGametes(state,rng.NextFloat01()<.5f,maternalVariant);
         }
 
         public static ReproductiveSex FromGametes(string state,bool paternalY,bool maternalW)

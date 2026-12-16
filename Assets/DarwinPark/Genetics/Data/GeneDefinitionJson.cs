@@ -21,6 +21,10 @@ namespace DarwinPark.Genetics
         // ★ 适配：繁殖变体可声明仅孕育时抑制，不能在幼年永久压住生长。
         public bool suppressionOnlyWhileGestating;
         public int tier;
+        // ★ 新增：基因优先级，决定多个候选变异目标冲突时的判定顺序（数值越大优先级越高）。
+        public int priority;
+        // ★ 新增：标记多值肤色基因（每个部位对应 3 个 RGB 基因值）。
+        public bool isMultiPartColor;
         public string logicScriptId = ""; // 基因逻辑脚本
         public string aiModuleId = "";
         // ★ 适配：标签引用独立实体状态注册表；空列表可显式关闭能力，版本字段区分旧档缺字段。

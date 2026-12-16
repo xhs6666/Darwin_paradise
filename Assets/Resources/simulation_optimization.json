@@ -38,6 +38,14 @@
   "maximumResourceCells": 4096,
   "expressionCache": true,
   "expressionCacheLimit": 256,
+  // 基因求值、突变与形态预解析的多核并行开关与最小批阈值；低于阈值直接主线程顺序执行。
+  "multicoreGeneEvaluation": true,
+  "geneParallelBatchThreshold": 16,
+  // 千实体物理多线程预解、中近景同网格合批渲染、陆生浅水脱困与气候抽样节流；均可独立关闭作对照。
+  "parallelGravityProbe": true,
+  "midBodyBatches": true,
+  "shoreEscapeGuard": true,
+  "environmentSampleSeconds": 0.25,
   "localCompetition": true,
   "singletonKernel": true,
   "resourceInstancing": true,

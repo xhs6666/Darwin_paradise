@@ -133,6 +133,24 @@
           ]
         }
       ]
+    },
+    {
+      "id": "diseased",
+      "displayName": "患病",
+      "behavior": "Diseased",
+      "targetRangeAttributeId": "",
+      "priority": 85,
+      "entryAny": [],
+      "transitions": []
+    },
+    {
+      "id": "parasite_controlled",
+      "displayName": "寄生控制",
+      "behavior": "ParasiteControl",
+      "targetRangeAttributeId": "",
+      "priority": 95,
+      "entryAny": [],
+      "transitions": []
     }
   ]
 }

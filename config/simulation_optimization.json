@@ -37,6 +37,13 @@
   "maximumResourceCells": 4096,
   "expressionCache": true,
   "expressionCacheLimit": 256,
+  // 基因多核并行与千实体物理/中景合批/浅水脱困/气候节流配置，均可独立关闭对照。
+  "multicoreGeneEvaluation": true,
+  "geneParallelBatchThreshold": 16,
+  "parallelGravityProbe": true,
+  "midBodyBatches": true,
+  "shoreEscapeGuard": true,
+  "environmentSampleSeconds": 0.25,
   "localCompetition": true,
   "singletonKernel": true,
   "resourceInstancing": true,

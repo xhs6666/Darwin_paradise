@@ -172,11 +172,13 @@ Shader "DarwinPark/URP_PlanetSurface"
                 {
                     isMapLayer = true;
                     if (_ClimateReady > 0.5) {
-                        // ★ 修复：气候图已经在 CPU 端平滑混合为连续颜色，Shader 不再用
-                        // if/else 硬分类，从根源上消除色块断层。
-                        surfaceColor = _KoppenActive>.5
-                            ? SAMPLE_TEXTURE2D(_ClimateMap,sampler_ClimateMap,sphereUV).rgb
-                            : LandClimateColor(sphereUV,uvDx,uvDy,_LowlandColor.rgb);
+                        // ★ 修复：气候图已经在 CPU 端平滑混合为连续颜色，海洋区域直接输出海蓝色，避免海岸与海洋发灰。
+                        if (heightRatio < seaLevel && _KoppenActive < 0.5)
+                            surfaceColor = float3(0.08, 0.28, 0.48);
+                        else
+                            surfaceColor = _KoppenActive>.5
+                                ? SAMPLE_TEXTURE2D(_ClimateMap,sampler_ClimateMap,sphereUV).rgb
+                                : LandClimateColor(sphereUV,uvDx,uvDy,_LowlandColor.rgb);
                     } else {
                         // 气候图尚未生成时的程序化兜底：连续色带，绝不能输出全白。
                         float latAbs = abs(normalize(input.positionOS).y);

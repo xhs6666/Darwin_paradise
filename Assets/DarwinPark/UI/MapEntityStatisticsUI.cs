@@ -57,10 +57,13 @@ namespace DarwinPark.UI
         {
             // ★ 适配：信息区仅放在第一页参数按钮右侧；宽度不足时限制到剩余空间，不挤压原按钮。
             // ★ 修复（防Bug回归）：原来横向拉伸填满整片空白，形成过长面板；改为受配置限制的紧凑固定宽度。
-            var parent=(RectTransform)transform.parent;float width=Mathf.Max(0,Mathf.Min(preferredWidth,parent.rect.width-leftOffset-rightOffset));
+            var parent=(RectTransform)transform.parent;
+            // ★ 适配：生存模式隐藏星球参数区后，实体统计与规则卡片自动左移填补空缺位置。
+            float effectiveLeft=WorldAuthority.CanSandboxEdit?leftOffset:620f;
+            float width=Mathf.Max(0,Mathf.Min(preferredWidth,parent.rect.width-effectiveLeft-rightOffset));
             // ★ 修复（防Bug回归）：继续缩短卡片宽高，底部留空不再把信息卡纵向拉满。
-            float bottom=Mathf.Max(0,parent.rect.height-(WorldAuthority.CanEdit?preferredHeight:readOnlyHeight));
-            var rect=(RectTransform)transform;var min=new Vector2(leftOffset,bottom);var max=new Vector2(leftOffset+width,0);var topAnchor=new Vector2(0,1);
+            float bottom=Mathf.Max(0,parent.rect.height-(WorldAuthority.CanSandboxEdit?preferredHeight:readOnlyHeight));
+            var rect=(RectTransform)transform;var min=new Vector2(effectiveLeft,bottom);var max=new Vector2(effectiveLeft+width,0);var topAnchor=new Vector2(0,1);
             // ★ 修复（防Bug回归）：稳定布局不重复标脏Canvas，避免统计功能导致整条底栏每帧重建。
             if(rect.anchorMin!=Vector2.zero||rect.anchorMax!=topAnchor||rect.offsetMin!=min||rect.offsetMax!=max)
             {rect.anchorMin=Vector2.zero;rect.anchorMax=topAnchor;rect.offsetMin=min;rect.offsetMax=max;}

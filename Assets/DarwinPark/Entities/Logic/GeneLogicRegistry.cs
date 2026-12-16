@@ -39,7 +39,13 @@ namespace DarwinPark.Entities.Logic
                 case "TerritoryGeneLogic": return new TerritoryGeneLogic();
                 case "PopulationGeneLogic": return new PopulationGeneLogic();
                 case "ParasiticGeneLogic": return new ParasiticGeneLogic();
+                case "HostParasitismGeneLogic": return new HostParasitismGeneLogic();
+                case "MicroorganismGeneLogic": return new MicroorganismGeneLogic();
                 case "OviparousGeneLogic": return new OviparousGeneLogic();
+                // ★ 新增：树木（木质化主干/树冠/果实种子）与免疫防御基因逻辑注册。
+                case "WoodyPlantGeneLogic": return new WoodyPlantGeneLogic();
+                case "FruitSeedGeneLogic": return new FruitSeedGeneLogic();
+                case "ImmuneGeneLogic": return new ImmuneGeneLogic();
                 default:
                     Debug.LogWarning($"[Gene] 未注册的基因逻辑脚本: {scriptId}");
                     return null;

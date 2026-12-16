@@ -87,9 +87,14 @@ namespace DarwinPark.UI
                 }
             }
 
-            string primitive=part.primitive=="cube"||part.primitive=="capsule"?part.primitive:"sphere";
+            string primitive=part.primitive=="cube"||part.primitive=="capsule"||part.primitive=="leaf_blade"||part.primitive=="herb_stem"||part.primitive=="tree_trunk"||part.primitive=="canopy_cone"||part.primitive=="canopy_cluster"?part.primitive:"sphere";
             string key="primitive:"+primitive;
             if(Models.TryGetValue(key,out var mesh)&&mesh!=null)return mesh;
+            if(primitive=="leaf_blade"){mesh=BuildLeafBladeMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
+            if(primitive=="herb_stem"){mesh=BuildHerbStemMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
+            if(primitive=="tree_trunk"){mesh=BuildTreeTrunkMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
+            if(primitive=="canopy_cone"){mesh=BuildCanopyConeMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
+            if(primitive=="canopy_cluster"){mesh=BuildCanopyClusterMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
             // 共享低模椭球，形状通过装配矩阵变换；不为每个实体生成新的基础模型。
             const int sides=8,rings=6;
             var vertices=new List<Vector3>();
@@ -115,6 +120,209 @@ namespace DarwinPark.UI
             mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);
             mesh.RecalculateNormals();mesh.RecalculateBounds();
             OwnedModels.Add(mesh);Models[key]=mesh;
+            return mesh;
+        }
+
+        // ★ 新增：草本植物弧形叶刃共享程序化低模（双面可见，自带中脉 V 形折面增强受光立体感）。
+        private static Mesh BuildLeafBladeMesh()
+        {
+            const int segs = 5;
+            var verts = new List<Vector3>((segs + 1) * 3 * 2);
+            var tris = new List<int>(segs * 12 * 2);
+            // 正面顶点（每段：左缘、中脉、右缘）
+            for (int i = 0; i <= segs; i++)
+            {
+                float t = i / (float)segs;
+                float z = t;
+                float archY = Mathf.Sin(t * Mathf.PI * 0.78f) * 0.36f - t * t * 0.14f;
+                float halfW = Mathf.Sin(Mathf.Pow(t, 0.72f) * Mathf.PI) * 0.48f;
+                if (i == 0) halfW = 0.12f;
+                else if (i == segs) halfW = 0.004f;
+                float ribLift = halfW * 0.22f;
+                verts.Add(new Vector3(-halfW, archY + ribLift, z));
+                verts.Add(new Vector3(0f, archY, z));
+                verts.Add(new Vector3(halfW, archY + ribLift, z));
+            }
+            int frontCount = verts.Count;
+            // 背面顶点（微偏移避免重叠，确保俯仰各视角均不穿帮）
+            for (int i = 0; i < frontCount; i++)
+                verts.Add(verts[i] + new Vector3(0f, -0.012f, 0f));
+
+            for (int i = 0; i < segs; i++)
+            {
+                int r0 = i * 3;
+                int r1 = (i + 1) * 3;
+                // 正面左半与右半
+                tris.Add(r0); tris.Add(r1); tris.Add(r1 + 1);
+                tris.Add(r0); tris.Add(r1 + 1); tris.Add(r0 + 1);
+                tris.Add(r0 + 1); tris.Add(r1 + 1); tris.Add(r1 + 2);
+                tris.Add(r0 + 1); tris.Add(r1 + 2); tris.Add(r0 + 2);
+                // 背面反绕序
+                int b0 = frontCount + r0;
+                int b1 = frontCount + r1;
+                tris.Add(b0); tris.Add(b1 + 1); tris.Add(b1);
+                tris.Add(b0); tris.Add(b0 + 1); tris.Add(b1 + 1);
+                tris.Add(b0 + 1); tris.Add(b1 + 2); tris.Add(b1 + 1);
+                tris.Add(b0 + 1); tris.Add(b0 + 2); tris.Add(b1 + 2);
+            }
+            var mesh = new Mesh { name = "BodyPart-primitive:leaf_blade" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // ★ 新增：草本植物锥形草茎共享程序化低模（基部略粗、顶部收细）。
+        private static Mesh BuildHerbStemMesh()
+        {
+            const int sides = 6;
+            const int rings = 3;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            for (int r = 0; r <= rings; r++)
+            {
+                float t = r / (float)rings;
+                float y = Mathf.Lerp(-0.5f, 0.5f, t);
+                float rad = Mathf.Lerp(0.55f, 0.24f, t);
+                for (int s = 0; s <= sides; s++)
+                {
+                    float ang = 2f * Mathf.PI * s / sides;
+                    verts.Add(new Vector3(Mathf.Cos(ang) * rad, y, Mathf.Sin(ang) * rad));
+                }
+            }
+            for (int r = 0; r < rings; r++)
+            {
+                for (int s = 0; s < sides; s++)
+                {
+                    int a = r * (sides + 1) + s;
+                    int b = a + sides + 1;
+                    tris.Add(a); tris.Add(b); tris.Add(a + 1);
+                    tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
+                }
+            }
+            // 封顶
+            int topCenter = verts.Count;
+            verts.Add(new Vector3(0f, 0.52f, 0f));
+            int topRingStart = rings * (sides + 1);
+            for (int s = 0; s < sides; s++)
+            {
+                tris.Add(topCenter);
+                tris.Add(topRingStart + s + 1);
+                tris.Add(topRingStart + s);
+            }
+            var mesh = new Mesh { name = "BodyPart-primitive:herb_stem" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // ★ 新增：木本主干共享程序化低模（基部根颈外扩，向上渐收，带微自然曲率）。
+        private static Mesh BuildTreeTrunkMesh()
+        {
+            const int sides = 7;
+            const int rings = 4;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            for (int r = 0; r <= rings; r++)
+            {
+                float t = r / (float)rings;
+                float y = Mathf.Lerp(-0.5f, 0.5f, t);
+                float rad = r == 0 ? 0.68f : Mathf.Lerp(0.48f, 0.24f, t);
+                float bendX = Mathf.Sin(t * Mathf.PI * 0.8f) * 0.04f;
+                for (int s = 0; s <= sides; s++)
+                {
+                    float ang = 2f * Mathf.PI * s / sides;
+                    verts.Add(new Vector3(Mathf.Cos(ang) * rad + bendX, y, Mathf.Sin(ang) * rad));
+                }
+            }
+            for (int r = 0; r < rings; r++)
+            {
+                for (int s = 0; s < sides; s++)
+                {
+                    int a = r * (sides + 1) + s;
+                    int b = a + sides + 1;
+                    tris.Add(a); tris.Add(b); tris.Add(a + 1);
+                    tris.Add(a + 1); tris.Add(b); tris.Add(b + 1);
+                }
+            }
+            int topCenter = verts.Count;
+            verts.Add(new Vector3(0f, 0.52f, 0f));
+            int topRing = rings * (sides + 1);
+            for (int s = 0; s < sides; s++)
+            {
+                tris.Add(topCenter);
+                tris.Add(topRing + s + 1);
+                tris.Add(topRing + s);
+            }
+            var mesh = new Mesh { name = "BodyPart-primitive:tree_trunk" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // ★ 新增：针叶乔木圆锥树冠共享程序化低模（底缘微呈锯齿层次）。
+        private static Mesh BuildCanopyConeMesh()
+        {
+            const int sides = 8;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            verts.Add(new Vector3(0f, 0.55f, 0f)); // 顶峰 0
+            verts.Add(new Vector3(0f, -0.35f, 0f)); // 底心 1
+            for (int s = 0; s <= sides; s++)
+            {
+                float ang = 2f * Mathf.PI * s / sides;
+                float r = (s % 2 == 0) ? 0.56f : 0.48f;
+                verts.Add(new Vector3(Mathf.Cos(ang) * r, -0.45f, Mathf.Sin(ang) * r));
+            }
+            for (int s = 0; s < sides; s++)
+            {
+                int v0 = 2 + s;
+                int v1 = 2 + s + 1;
+                tris.Add(0); tris.Add(v1); tris.Add(v0);
+                tris.Add(1); tris.Add(v0); tris.Add(v1);
+            }
+            var mesh = new Mesh { name = "BodyPart-primitive:canopy_cone" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // ★ 新增：阔叶/灌木多面体有机树冠团共享程序化低模（带柔和起伏，避免纯光滑球体）。
+        private static Mesh BuildCanopyClusterMesh()
+        {
+            const int sides = 8, rings = 5;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            for (int y = 0; y <= rings; y++)
+            {
+                float lat = Mathf.PI * y / rings;
+                for (int x = 0; x <= sides; x++)
+                {
+                    float ang = 2f * Mathf.PI * x / sides;
+                    float bump = 1f + 0.14f * Mathf.Sin(ang * 3f + y * 1.4f) * Mathf.Sin(lat);
+                    var p = new Vector3(Mathf.Sin(lat) * Mathf.Cos(ang), Mathf.Cos(lat) * 0.86f, Mathf.Sin(lat) * Mathf.Sin(ang)) * (0.5f * bump);
+                    verts.Add(p);
+                }
+            }
+            for (int y = 0; y < rings; y++)
+            for (int x = 0; x < sides; x++)
+            {
+                int a = y * (sides + 1) + x, b = a + sides + 1;
+                tris.Add(a); tris.Add(a + 1); tris.Add(b);
+                tris.Add(a + 1); tris.Add(b + 1); tris.Add(b);
+            }
+            var mesh = new Mesh { name = "BodyPart-primitive:canopy_cluster" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
             return mesh;
         }
 
@@ -154,6 +362,18 @@ namespace DarwinPark.UI
         {
             using var performance = PerformanceTimings.Measure(PerformanceTimings.Area.BodyRebuild);
             if (_genes?.Evaluation == null) return;
+            // ★ 新增：无实体微生物不构建或展示三维形体网格。
+            if (IsIncorporeal)
+            {
+                ReleaseMesh();
+                _mesh = null;
+                if (_filter != null) _filter.sharedMesh = null;
+                if (_renderer != null) _renderer.enabled = false;
+                Parts = Array.Empty<ExpressedPart>();
+                PartCount = 0;
+                return;
+            }
+            if (_renderer != null && !_renderer.enabled) _renderer.enabled = true;
             var parts = Expression.Resolve(_genes.Genome, _genes.Evaluation, _expressionCache, _savedComposition);
             _savedComposition = null;
             // ★ 适配：重入队时恢复被清空的网格引用，避免在每台相机的常规远景提交中增加组件读取。
@@ -201,10 +421,21 @@ namespace DarwinPark.UI
             PartCount = parts.Count;
             SetDetail(cameraPosition, catalog);
         }
+        // ★ 优化：高人口密度下动态收紧远景简化距离（>900 实体 0.80×，>1200 实体 0.65×），让更多远景个体提前进入简化批次渲染。
+        internal static float EffectiveFarDistance(PartCatalog catalog)
+        {
+            float dist = catalog.farDistance;
+            int active = BodyVisualScheduler.ActiveViewCount;
+            if (active > 1200) return dist * 0.65f;
+            if (active > 900) return dist * 0.80f;
+            return dist;
+        }
+
         internal void SetDetail(Vector3 cameraPosition, PartCatalog catalog)
         {
             if (_mesh == null) return;
-            bool far = (cameraPosition - _bodyTransform.position).sqrMagnitude > catalog.farDistance * catalog.farDistance;
+            float farDist = EffectiveFarDistance(catalog);
+            bool far = (cameraPosition - _bodyTransform.position).sqrMagnitude > farDist * farDist;
             if (far == _far && !_appearanceDirty) return;
             _appearanceDirty = false;
             if (far != _far || _filter.sharedMesh == null)
@@ -224,10 +455,25 @@ namespace DarwinPark.UI
         }
 
         internal MeshRenderer BodyRenderer => _renderer;
+        internal Mesh CurrentRenderMesh => _filter != null ? _filter.sharedMesh : null;
+        internal bool IsFarDetail => _far;
         internal static Material BodyMaterial => _material;
         internal Color InstanceTint => _tint;
         internal Color InstanceBodyColor => _bodyColor;
-        internal bool HasMesh => _mesh != null;
+        private bool IsIncorporeal
+        {
+            get
+            {
+                if (_genes?.Evaluation == null) return false;
+                string microId = DiseaseEntityStateRegistry.Current.microorganismGeneId;
+                var genes = _genes.Evaluation.Genes;
+                for (int i = 0; i < genes.Count; i++)
+                    if (genes[i].IsActive && genes[i].Definition?.Id == microId) return true;
+                return false;
+            }
+        }
+
+        internal bool HasMesh => _mesh != null && !IsIncorporeal;
 
         private static int Signature(IReadOnlyList<ExpressedPart> parts)
         {
@@ -243,19 +489,20 @@ namespace DarwinPark.UI
                 var p = part.position;
                 var c = part.color;
                 var r = part.rotation;
-                signature = Combine(Combine(Combine(signature, s.x), s.y), s.z);
-                signature = Combine(Combine(Combine(signature, p.x), p.y), p.z);
-                signature = Combine(Combine(Combine(signature, c.r), c.g), c.b);
-                signature = Combine(Combine(Combine(Combine(signature, r.x), r.y), r.z), r.w);
+                signature = Combine(Combine(Combine(signature, s.x, 8f), s.y, 8f), s.z, 8f);
+                signature = Combine(Combine(Combine(signature, p.x, 8f), p.y, 8f), p.z, 8f);
+                signature = Combine(Combine(Combine(signature, c.r, 12f), c.g, 12f), c.b, 12f);
+                signature = Combine(Combine(Combine(Combine(signature, r.x, 8f), r.y, 8f), r.z, 8f), r.w, 8f);
             }
             return signature;
         }
 
-        private static int Combine(int signature, float value) => unchecked(signature * 31 + Mathf.RoundToInt(value * 64));
-        private static bool Same(float a,float b)=>Mathf.RoundToInt(a*64)==Mathf.RoundToInt(b*64);
-        private static bool Same(Vector3 a,Vector3 b)=>Same(a.x,b.x)&&Same(a.y,b.y)&&Same(a.z,b.z);
-        private static bool Same(Quaternion a,Quaternion b)=>Same(a.x,b.x)&&Same(a.y,b.y)&&Same(a.z,b.z)&&Same(a.w,b.w);
-        private static bool Same(Color a,Color b)=>Same(a.r,b.r)&&Same(a.g,b.g)&&Same(a.b,b.b);
+        // ★ 优化（防千实体网格重建风暴）：放宽连续变异部件的签名量化步长（形体 1/8、颜色 1/12），将 2000+ 实体下网格复用率由 <35% 提升至 >85%。
+        private static int Combine(int signature, float value, float quant) => unchecked(signature * 31 + Mathf.RoundToInt(value * quant));
+        private static bool Same(float a,float b,float quant=8f)=>Mathf.RoundToInt(a*quant)==Mathf.RoundToInt(b*quant);
+        private static bool Same(Vector3 a,Vector3 b)=>Same(a.x,b.x,8f)&&Same(a.y,b.y,8f)&&Same(a.z,b.z,8f);
+        private static bool Same(Quaternion a,Quaternion b)=>Same(a.x,b.x,8f)&&Same(a.y,b.y,8f)&&Same(a.z,b.z,8f)&&Same(a.w,b.w,8f);
+        private static bool Same(Color a,Color b)=>Same(a.r,b.r,12f)&&Same(a.g,b.g,12f)&&Same(a.b,b.b,12f);
         private static bool Matches(MeshEntry entry,IReadOnlyList<ExpressedPart> parts, PartCatalog catalog)
         {
             if(entry==null||entry.mesh==null||entry.catalog!=catalog||entry.parts.Count!=parts.Count)return false;
@@ -278,6 +525,7 @@ namespace DarwinPark.UI
         private void Awake()=>_batches=new FarBodyBatchRenderer();
         private GeneInspectorUI _inspector;
         private float _nextInspectorLookup;
+        public static int ActiveViewCount => Views.Count;
         public static int FarInstances=>_instance!=null?(_instance._batches?.LastInstances??0):0;
         public static int FarBatches=>_instance!=null?(_instance._batches?.LastBatches??0):0;
         private void OnEnable()
@@ -291,6 +539,7 @@ namespace DarwinPark.UI
         }
         private void Draw(ScriptableRenderContext context,Camera camera)
         {
+            if(!RenderDecouplingRuntime.WillRenderFrame)return;
             if(_inspector==null&&Time.unscaledTime>=_nextInspectorLookup)
             {
                 _nextInspectorLookup=Time.unscaledTime+2;
@@ -317,7 +566,7 @@ namespace DarwinPark.UI
         private void LateUpdate()
         {
             using var performance = PerformanceTimings.Measure(PerformanceTimings.Area.BodyQueue);
-            if (WorldRuntimeGate.Loading || Views.Count == 0) return;
+            if (WorldRuntimeGate.Loading || Views.Count == 0 || !RenderDecouplingRuntime.WillRenderFrame) return;
             bool needsLodPass = _batchFailure || !FarBodyBatchRenderer.Enabled;
             if (Dirty.Count == 0 && !needsLodPass) return;
 
@@ -325,8 +574,11 @@ namespace DarwinPark.UI
             double end = Time.realtimeSinceStartupAsDouble + catalog.refreshMilliseconds / 1000;
             var camera = Camera.main;
             Vector3 point = camera != null ? camera.transform.position : Vector3.zero;
+            long buildsBeforeFrame = EntityBodyView.MeshBuilds;
+            const int MaxNewMeshesPerFrame = 3;
             while (Dirty.Count > 0 && Time.realtimeSinceStartupAsDouble < end)
             {
+                if (EntityBodyView.MeshBuilds - buildsBeforeFrame >= MaxNewMeshesPerFrame) break;
                 var view = Dirty.Dequeue();
                 if (view == null || !Queued.Remove(view) || !view.isActiveAndEnabled) continue;
                 try { view.Rebuild(camera != null ? point : view.transform.position, catalog); }

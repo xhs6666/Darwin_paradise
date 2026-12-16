@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseDays": 50,
-  "minimumDays": 15,
-  "maximumDays": 360,
+  "baseDays": 16,
+  "minimumDays": 6,
+  "maximumDays": 90,
   "lowStrength": 10,
   "highStrength": 100,
   "minimumSizeMultiplier": 0.9,
@@ -13,12 +13,12 @@
   "maximumEfficiencyMultiplier": 1.15,
   "maximumFoodPressureMultiplier": 1.4,
   "groups": [
-    {"id": "nutrition", "genes": ["gene_nutrition"], "daysAtLowStrength": -2, "daysAtHighStrength": -12},
-    {"id": "autotrophy", "genes": ["gene_photosynthesis", "gene_mineral_autotrophy"], "stateMatches": [{"gene": "gene_nutrition", "states": ["photo", "chemo"]}], "daysAtLowStrength": -13, "daysAtHighStrength": -22},
-    {"id": "locomotion", "genes": ["gene_locomotion", "gene_swimming"], "daysAtLowStrength": 18, "daysAtHighStrength": 58},
-    {"id": "nervous", "genes": ["gene_nervous_system"], "daysAtLowStrength": 4, "daysAtHighStrength": 19},
-    {"id": "social", "genes": ["gene_territory", "gene_population"], "daysAtLowStrength": 6, "daysAtHighStrength": 30},
-    {"id": "sensing", "genes": ["gene_observation"], "daysAtLowStrength": 2, "daysAtHighStrength": 12},
-    {"id": "specialized_reproduction", "genes": ["gene_multiple_birth", "gene_sex_determination"], "daysAtLowStrength": 2, "daysAtHighStrength": 15}
+    {"id": "nutrition", "genes": ["gene_nutrition"], "daysAtLowStrength": -1, "daysAtHighStrength": -4},
+    {"id": "autotrophy", "genes": ["gene_photosynthesis", "gene_mineral_autotrophy"], "stateMatches": [{"gene": "gene_nutrition", "states": ["photo", "chemo"]}], "daysAtLowStrength": -4, "daysAtHighStrength": -8},
+    {"id": "locomotion", "genes": ["gene_locomotion", "gene_swimming"], "daysAtLowStrength": 3, "daysAtHighStrength": 9},
+    {"id": "nervous", "genes": ["gene_nervous_system"], "daysAtLowStrength": 1, "daysAtHighStrength": 3},
+    {"id": "social", "genes": ["gene_territory", "gene_population"], "daysAtLowStrength": 2, "daysAtHighStrength": 6},
+    {"id": "sensing", "genes": ["gene_observation"], "daysAtLowStrength": 0.5, "daysAtHighStrength": 2},
+    {"id": "specialized_reproduction", "genes": ["gene_multiple_birth", "gene_sex_determination"], "daysAtLowStrength": 1, "daysAtHighStrength": 5}
   ]
 }

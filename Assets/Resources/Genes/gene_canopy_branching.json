@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_canopy_branching",
+  "displayName": "树冠分枝基因",
+  "category": "Nutrition",
+  "parentGeneId": "gene_woody_trunk",
+  "isBaseGene": false,
+  "tier": 3,
+  "logicScriptId": "WoodyPlantGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "absorbEfficiency", "minValue": 2, "maxValue": 9 },
+    { "attributeId": "canopyDensity", "minValue": 0.4, "maxValue": 1.0 },
+    { "attributeId": "shadeIntensity", "minValue": 0.15, "maxValue": 0.55 }
+  ],
+  "states": [
+    {
+      "stateId": "open_crown",
+      "displayName": "疏朗树冠",
+      "center": 30,
+      "color": [0.34, 0.64, 0.26]
+    },
+    {
+      "stateId": "dense_crown",
+      "displayName": "致密树冠",
+      "center": 72,
+      "color": [0.16, 0.46, 0.18]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_woody_trunk"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

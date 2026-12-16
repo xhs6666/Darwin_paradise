@@ -66,6 +66,95 @@
       "minValue": 0,
       "maxValue": 100,
       "requiredGenes": []
+    },
+    {
+      "source": "gene_nutrition",
+      "target": "gene_photosynthesis",
+      "kind": "evolution",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": [],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_nutrition",
+      "target": "gene_mineral_autotrophy",
+      "kind": "evolution",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": [],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_photosynthesis",
+      "target": "gene_aquatic_autotrophy",
+      "kind": "error",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": [],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_mineral_autotrophy",
+      "target": "gene_aquatic_autotrophy",
+      "kind": "error",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": [],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_locomotion",
+      "target": "gene_skin_color",
+      "kind": "error",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": ["gene_locomotion", "gene_environment"],
+      "duplicateErrorChance": 0.25
+    },
+    {
+      "source": "gene_environment",
+      "target": "gene_skin_color",
+      "kind": "error",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": ["gene_locomotion", "gene_environment"],
+      "duplicateErrorChance": 0.25
+    },
+    {
+      "source": "gene_photosynthesis",
+      "target": "gene_woody_trunk",
+      "kind": "evolution",
+      "minValue": 45,
+      "maxValue": 100,
+      "requiredGenes": ["gene_photosynthesis"],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_woody_trunk",
+      "target": "gene_canopy_branching",
+      "kind": "evolution",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": ["gene_woody_trunk"],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_woody_trunk",
+      "target": "gene_fruit_seed",
+      "kind": "evolution",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": ["gene_woody_trunk", "gene_reproduction"],
+      "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_repair",
+      "target": "gene_immune",
+      "kind": "evolution",
+      "minValue": 35,
+      "maxValue": 100,
+      "requiredGenes": ["gene_repair"]
     }
   ]
 }

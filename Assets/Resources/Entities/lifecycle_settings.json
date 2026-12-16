@@ -10,7 +10,7 @@
   "maximumGestationDays": 360,
   "baseGestationDays": 180,
   "cooldownDays": 15,
-  "nutrientCost": 20,
+  "nutrientCost": 14,
   "mateSearchRadius": 20,
   "gestationNutrientDrain": 3,
   "stationaryBirthMinRadius": 2,

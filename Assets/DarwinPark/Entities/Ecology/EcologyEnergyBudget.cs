@@ -15,13 +15,13 @@ namespace DarwinPark.Entities.Ecology
         public static bool IsStarving(EntityStats stats)=>stats!=null&&
             stats.TryGet(EcologyBalanceSettings.Current.nutrientAttribute,out float food)&&food<=0;
 
-        // ★ 修复（防Bug回归）：繁殖预算不足时提前储粮；储备充足后只在饥饿时觅食，避免吃光植物却堆满无用仓储。
+        // ★ 修复（防Bug回归）：繁殖预算不足时允许满饱食继续进食溢出入库（原 food >= 9.0 提前返回导致无法越过 10.0 饱食上限向 storedNutrient 溢出，消费者长期储粮不足无法增长）；储备充足后只在饥饿时觅食。
         public static bool WantsFood(EntityGeneController genes,EntityStats stats,float hungerThreshold)
         {
             var settings=EcologyBalanceSettings.Current;
             if(!stats.TryGet(settings.nutrientAttribute,out float food))return false;
             if(food<hungerThreshold)return true;
-            if(genes.CurrentAge==AgeState.Elder||food>=settings.reserveFeedingThreshold||!stats.TryGet(settings.reserveAttribute,out float reserve))return false;
+            if(genes.CurrentAge==AgeState.Elder||!stats.TryGet(settings.reserveAttribute,out float reserve))return false;
             if(!stats.TryGet(settings.sizeAttribute,out float size))return false;
             if(reserve>=MultipleBirthPolicy.RequiredReserve(genes, LifeCycleSettings.Load().nutrientCost, Mathf.Max(settings.minimumReproductionSize,size)))return false;
             return genes.Evaluation.Genes.Exists(g=>g.IsActive&&genes.GetLogic(g.Gene) is ReproductionGeneLogic);
@@ -57,6 +57,14 @@ namespace DarwinPark.Entities.Ecology
             }
             else if(state==settings.chemicalState&&PlanetOreSystem.Instance!=null)
                 stats.Feed(PlanetOreSystem.Instance.ConsumeOre(genes.transform.position,efficiency*settings.mineralExtractionRate*dt*GameplayTuning.Current.nutritionGainMultiplier));
+            else if(state=="aquatic_photo")
+            {
+                // ★ 新增：水中自养仅在水体浸没环境下生效，吸收水下散射光与溶解养分产粮。
+                var hazard=ActiveSimulationBatch.Read<Vitals.EntityEnvironmentHazard>(genes);
+                if(hazard==null||!hazard.IsSubmerged)return;
+                float light=Mathf.Max(0.25f,Vector3.Dot(EcologyQueries.Up(genes.transform.position),SunSystem.LightDirection));
+                stats.Feed(efficiency*settings.photoProductionRate*dt*light*GameplayTuning.Current.nutritionGainMultiplier/EntityNeighborhood.ProductionCompetition(genes));
+            }
         }
         public static float Consumption(EntityGeneController genes,float baseRate,float movementRate)
         {

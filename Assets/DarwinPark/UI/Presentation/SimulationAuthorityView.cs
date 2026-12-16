@@ -8,19 +8,21 @@ namespace DarwinPark.UI
     internal sealed class SimulationAuthorityView
     {
         private readonly Button _play;
-        private readonly Transform _spawning,_parameters;
+        private readonly EntitySpawnPanel _spawnPanel;
+        private readonly Transform _parameters;
         public SimulationAuthorityView(Transform bottom,Transform page2)
         {
-            _spawning=page2!=null?page2.Find("EntitySpawnPanel"):null;
+            _spawnPanel=page2!=null?page2.Find("EntitySpawnPanel")?.GetComponent<EntitySpawnPanel>():null;
             _play=bottom!=null?bottom.Find("ContentArea/Page1/TimeSec/PlayBtn")?.GetComponent<Button>():null;
             _parameters=bottom!=null?bottom.Find("ContentArea/Page1/ParamSec"):null;
         }
-        public void Apply(bool canEdit,Action closeMenus)
+        public void Apply(bool canEdit,bool canSandboxEdit,Action closeMenus)
         {
             if(!canEdit)closeMenus();
-            if(_spawning!=null)_spawning.gameObject.SetActive(canEdit);
+            // ★ 适配：仅隐藏沙盒生成/模板/维持控件，保留收藏列表按钮可见。
+            _spawnPanel?.SetSandboxVisible(canSandboxEdit);
             if(_play!=null)_play.interactable=canEdit;
-            if(_parameters!=null)_parameters.gameObject.SetActive(canEdit);
+            if(_parameters!=null)_parameters.gameObject.SetActive(canSandboxEdit);
         }
     }
 }

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_immune",
+  "displayName": "免疫防御基因",
+  "category": "Growth",
+  "parentGeneId": "gene_repair",
+  "isBaseGene": false,
+  "tier": 2,
+  "logicScriptId": "ImmuneGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "immuneResistance", "minValue": 0.15, "maxValue": 0.78 },
+    { "attributeId": "immuneClearRate", "minValue": 0.4, "maxValue": 2.4 },
+    { "attributeId": "antibodyMemoryDays", "minValue": 30, "maxValue": 240 }
+  ],
+  "states": [
+    {
+      "stateId": "innate_defense",
+      "displayName": "先天免疫",
+      "center": 22,
+      "color": [0.30, 0.78, 0.72]
+    },
+    {
+      "stateId": "adaptive_immunity",
+      "displayName": "适应性免疫",
+      "center": 55,
+      "color": [0.28, 0.62, 0.94]
+    },
+    {
+      "stateId": "fever_response",
+      "displayName": "发热清除",
+      "center": 85,
+      "color": [0.92, 0.48, 0.24]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_repair"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

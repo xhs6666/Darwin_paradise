@@ -11,6 +11,7 @@ namespace DarwinPark.UI
     public sealed class GeneTreeWorkbench : MonoBehaviour
     {
         public bool Visible {get;private set;}
+        public string LastError => _status;
         private GeneTreeDocument _doc;
         private Dictionary<string,string> _catalog;
         private string _folder="",_status="",_selected,_linkFrom,_dragId,_catalogDrag;
@@ -37,9 +38,12 @@ namespace DarwinPark.UI
         }
         public void Open()
         {
-            if(!WorldAuthority.CanEdit)return;
+            if(!WorldAuthority.CanEdit){_status="当前联机副本无编辑权限";return;}
             try
             {
+                // ★ 修复（防Bug回归）：打开基因树工具前刷新注册表配置，避免上个世界的旧状态快照阻塞校验。
+                EntityStateRegistry.ReloadConfigured();
+                DiseaseEntityStateRegistry.ReloadConfigured();
                 var catalog=GeneTreeStorage.ReadCatalog();
                 var document=GeneTreeStorage.LoadFrom(GeneTreeStorage.Folder);
                 GeneTreeStorage.Validate(document,catalog);

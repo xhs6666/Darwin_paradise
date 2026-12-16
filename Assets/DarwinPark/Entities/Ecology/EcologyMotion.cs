@@ -8,16 +8,20 @@ namespace DarwinPark.Entities.Ecology
     // ★ 修复（防Bug回归）：逃离 > 群体命令 > 领地边界 > 配置的实体状态；领地不再无条件抢占觅食。
     public static class EcologyMotion
     {
-        public static bool Immobilized(EntityGeneController genes)=>ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null||ActiveSimulationBatch.Read<ParasiteBehavior>(genes)?.Active==true||genes?.IsIncubating==true||AntColonyWorker.IsCarried(ActiveSimulationBatch.Read<DarwinEntity>(genes));
+        public static bool Immobilized(EntityGeneController genes)=>ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null||ActiveSimulationBatch.Read<HostParasitismBehavior>(genes)?.Host!=null||ActiveSimulationBatch.Read<ParasiteBehavior>(genes)?.Active==true||genes?.IsIncubating==true||AntColonyWorker.IsCarried(ActiveSimulationBatch.Read<DarwinEntity>(genes));
         public static bool Directive(EntityGeneController genes,out Vector3 point,out DarwinEntity target,out float multiplier)
             =>Directive(genes,out point,out target,out multiplier,false);
 
         internal static bool Directive(EntityGeneController genes,out Vector3 point,out DarwinEntity target,out float multiplier,bool starving)
         {
             target=null;point=genes.transform.position;multiplier=1;
+            // ★ 新增：控制寄生接管宿主行动决策，优先于原有领地、群体与巡逻行为。
+            if(ActiveSimulationBatch.Read<EntityDiseaseHost>(genes)?.IsControlParasitized==true&&EntityStateMotion.Directive(genes,out point,out target,out multiplier))return true;
             // ★ 适配：补给插队先维持生命，原反击/运输命令仍保留，完成后恢复。
             var supplyMember=ActiveSimulationBatch.Read<AntColonyMember>(genes);
             if(supplyMember!=null&&supplyMember.Active&&supplyMember.TrySupplyDestination(out point))return true;
+            // ★ 新增：幼体遇险避让与成年重伤（<35% HP）撤退本能，优先于主动缠斗以降低非自然死亡与幼体夭折率。
+            if(AnimalSurvivalInstinct.TryGetFleeDestination(genes,out point,out multiplier))return true;
             if(OverrideDirective(genes,out point,out target))return true;
             var population=ActiveSimulationBatch.Read<PopulationBehavior>(genes);
             if(supplyMember!=null&&supplyMember.Destination(out point,out target,out multiplier,false))return true;
@@ -25,6 +29,7 @@ namespace DarwinPark.Entities.Ecology
             var energy=ActiveSimulationBatch.Read<EnergyBlockMetabolism>(genes);if(energy!=null&&energy.Destination(out point))return true;
             // ★ 适配：食性选择食物目标，行动基因仍是唯一移动写入者；无行动能力时只能在接触范围吸收。
             if(ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Destination(out point)==true)return true;
+            if(ActiveSimulationBatch.Read<HostParasitismBehavior>(genes)?.Destination(out point)==true)return true;
             if(ActiveSimulationBatch.Read<CorpseFeeding>(genes)?.Destination(out point)==true)return true;
             var territory=ActiveSimulationBatch.Read<TerritoryBehavior>(genes);
             if(territory!=null&&territory.Active&&territory.EvictionRemaining>0)return territory.Destination(out point,out multiplier);
@@ -39,6 +44,10 @@ namespace DarwinPark.Entities.Ecology
                 return true;
             }
             if(PatrolRhythm.Resting(genes)){point=genes.transform.position;return true;}
+            // ★ 新增：成年有性动物储粮充足时主动寻找并走向同类异性配偶，打破低密度阿利效应。
+            if(AnimalMateSeeking.TryGetMateDestination(genes,out point))return true;
+            // ★ 适配：局部竞争激烈时触发迁徙（冰期可渡海前往新大陆）。
+            if(EntityMigrationSystem.TryGetDestination(genes,out point))return true;
             // ★ 适配：仅巡逻实体状态生成巡逻点，捕猎实体状态交给同一行动器追击。
             return EntityStateMotion.Directive(genes,out point,out target,out multiplier);
         }
@@ -54,7 +63,8 @@ namespace DarwinPark.Entities.Ecology
         }
         public static bool CanHunt(EntityGeneController genes,DarwinEntity target)
         {
-            // ★ 适配：统一实际体型限制，所有自主捕猎路径共用同一判断。
+            // ★ 适配：统一实际体型限制，所有自主捕猎路径共用同一判断；无实体微生物不被普通捕食锁定。
+            if(target==null||MicroorganismGeneLogic.IsMicroorganism(target.Genes))return false;
             if(!PredationSizePolicy.Allows(genes,target)||!AntColonyCombat.CanAttack(ActiveSimulationBatch.Read<DarwinEntity>(genes),target)||AntColonyWorker.IsCarried(target))return false;
             if(ActiveSimulationBatch.Read<PopulationBehavior>(genes)?.SameGroup(target)==true)return false;
             // ★ 修复（防Bug回归）：士兵以王后种群范围巡猎，不能被尚未初始化或留在出生位置的个人领地拒绝合法目标。
@@ -67,7 +77,7 @@ namespace DarwinPark.Entities.Ecology
             // ★ 修复（防Bug回归）：移动/攻击后续均为乘法修饰，零基础值无需解析所有群体/附着组件。
             if(value==0&&(id=="moveSpeed"||id=="attack"))return 0;
             // ★ 适配：附着期间不能攻击、跳跃或自行移动，移动只随宿主。
-            if((id=="moveSpeed"||id=="attack"||id=="jumpAbility")&&ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null)return 0;
+            if((id=="moveSpeed"||id=="attack"||id=="jumpAbility")&&(ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null||ActiveSimulationBatch.Read<HostParasitismBehavior>(genes)?.Host!=null))return 0;
             // ★ 修复（防Bug回归）：群体和角色只修饰移动/攻击；成长、营养、光环等属性不能绕一遍群体关系，尤其避免光环查询嵌套放大。
             if(id=="jumpAbility")return EntityMovementLimits.Attribute(genes,id,value);
             if(id!="moveSpeed"&&id!="attack")return value;
@@ -86,7 +96,8 @@ namespace DarwinPark.Entities.Ecology
             if(genes.Evaluation==null||!genes.Evaluation.Attributes.TryGetValue("moveSpeed",out float value)||value<=0)return 0;
             value=AntColonyMember.Attribute(genes,"moveSpeed",value);
             var population=ActiveSimulationBatch.Read<PopulationBehavior>(genes);
-            return EntityMovementLimits.Speed(value*(population?.MoveMultiplier??1));
+            float diseaseMult=EntityDiseaseHost.Read(genes) is {IsDiseased:true} disease?disease.MoveMultiplier:1f;
+            return EntityMovementLimits.Speed(value*(population?.MoveMultiplier??1)*diseaseMult);
         }
         internal static float CurrentMobileSpeed(EntityGeneController genes,float landSpeed)
             => landSpeed<=0?0:EntityMovementLimits.Attribute(genes,"moveSpeed",landSpeed);
@@ -98,6 +109,8 @@ namespace DarwinPark.Entities.Ecology
             var population=ActiveSimulationBatch.Read<PopulationBehavior>(genes);
             if(id=="moveSpeed"&&population!=null)value*=population.MoveMultiplier;
             if(id=="attack"&&population!=null)value*=population.AttackMultiplier;
+            if(ActiveSimulationBatch.Read<EntityDiseaseHost>(genes) is {IsDiseased:true} disease)
+                value*=id=="moveSpeed"?disease.MoveMultiplier:disease.AttackMultiplier;
             return EntityMovementLimits.Attribute(genes,id,value);
         }
         public static bool Detectable(DarwinEntity target,Vector3 observer,float range,DarwinEntity observerEntity=null)

@@ -12,7 +12,9 @@ namespace DarwinPark.Entities
     // ★ 新增：实体快照保留遗传实例、生命周期与孕育，而非读档时重新出生。
     [Serializable] public class EntitySaveState
     {
-        public string name,maternalName,ecologySourceId;public Vector3 position,scale;public Quaternion rotation;
+        public string name,maternalName,ecologySourceId,entityHexId,founderEntityHexId,founderTemplateName,parentEntityHexId;
+        public int generation;
+        public Vector3 position,scale;public Quaternion rotation;
         public Genome genome;public AgeState age;public float lifeProgress,mutationChance,energy;
         public float pendingSimulationTime;
         public int mutatedStages,stageChecks;public bool gestating,favorite,lineageNameSaved;
@@ -22,7 +24,7 @@ namespace DarwinPark.Entities
         [NonSerialized] public SavedBodyComposition BodyComposition;
         public static EntitySaveState Capture(DarwinEntity entity)
         {
-            var genes=entity.Genes;var state=new EntitySaveState{name=entity.DisplayName,maternalName=entity.MaternalName,lineageNameSaved=true,ecologySourceId=genes.EcologySourceId,position=entity.transform.position,rotation=entity.transform.rotation,scale=entity.transform.localScale,
+            var genes=entity.Genes;var state=new EntitySaveState{name=entity.DisplayName,maternalName=entity.MaternalName,lineageNameSaved=true,ecologySourceId=genes.EcologySourceId,entityHexId=entity.EnsureEntityHexId(),founderEntityHexId=entity.FounderEntityHexId,founderTemplateName=entity.FounderTemplateName,parentEntityHexId=entity.ParentEntityHexId,generation=entity.Generation,position=entity.transform.position,rotation=entity.transform.rotation,scale=entity.transform.localScale,
                 genome=Genome.Snapshot(genes.Genome),age=genes.CurrentAge,lifeProgress=entity.GetComponent<EntityLifeCycle>()?.Progress??0,
                 pendingSimulationTime=genes.PendingSimulationTime,mutationChance=genes.mutationChance,mutatedStages=genes.MutatedStageMask,stageChecks=genes.StageMutationChecks,gestating=genes.IsGestating,energy=entity.Energy,
                 traits=new List<string>(entity.Traits),stats=entity.GetComponent<EntityStats>().CaptureValues()};
@@ -41,6 +43,9 @@ namespace DarwinPark.Entities
             bool migrateName=!lineageNameSaved&&!DarwinPark.Core.WorldAuthority.IsReplica;
             entity.DisplayName=migrateName?EntityGeneController.RestoreLegacyName(name,ecology?.id):name;
             entity.MaternalName=maternalName;
+            entity.ParentEntityHexId=parentEntityHexId;
+            if(!string.IsNullOrEmpty(entityHexId)&&entityHexId.Length==8)entity.EntityHexId=entityHexId;else entity.EnsureEntityHexId();
+            entity.AssignFounder(string.IsNullOrEmpty(founderEntityHexId)?entity.EntityHexId:founderEntityHexId,founderTemplateName,generation);
             // ★ 适配：先恢复个体名与母名，随后由成员资格覆盖种群后缀。
             if(migrateName&&entity.DisplayName!=name)entity.ApplyLineageName();
             var genes=entity.Genes;genes.EcologySourceId=ecologySourceId;genes.PendingSimulationTime=pendingSimulationTime;genes.mutationChance=mutationChance;genes.IsGestating=gestating;genes.RestoreStageState(age,mutatedStages,stageChecks);

@@ -29,9 +29,10 @@ namespace DarwinPark.Entities
             float tangentSquared=tangent.sqrMagnitude;
             if(material!=null){var settings=LocomotionSettings.Load();bool moving=moveSpeed>0&&tangentSquared>settings.frictionMotionThreshold*settings.frictionMotionThreshold;probe.Friction(material,moving?settings.movingFriction:settings.stationaryFriction);}
             float ratio=owner.planetRadius/Mathf.Max(ground.distance,owner.planetRadius);float multiplier=Mathf.Clamp(ratio*ratio,.45f,1),assist=!ground.underwater&&ground.distance>owner.planetRadius+60?Mathf.Min(20,(ground.distance-owner.planetRadius-60)*.25f):0;
-            // ★ 新增：游泳维持入水深度并保留切向推进，不能被旧的溺水下沉路径清掉全部行动速度。
-            // ★ 修复（防Bug回归）：同一物理步只解析一次游泳表达，供入水与岸边处理共用。
-            float swimSpeed=genes!=null?genes.GetAttribute("swimSpeed"):0;
+            // ★ 适配：使用强类型能力快照跳过无游泳能力实体的字典查表。
+            float swimSpeed=0;
+            if(genes!=null&&genes.Capabilities.BaseSwimSpeed>0)
+                swimSpeed=genes.GetAttribute("swimSpeed");
             if(swimSpeed<=0&&owner.ManualControl!=null)swimSpeed=owner.ManualControl.SwimmingSpeed;
             owner.ShoreBlocked=false;
             bool swimming=ground.underwater&&swimSpeed>0;
@@ -41,11 +42,47 @@ namespace DarwinPark.Entities
                 EntityGroundProbe.Velocity(body,velocity,tangent+ground.up*swimRadialSpeed);
             }
             else body.AddForce(inward*(owner.baseGravity*multiplier+assist),ForceMode.Acceleration);
-            if(ground.underwater&&!swimming)EntityGroundProbe.Velocity(body,velocity,inward*Mathf.Max(0,-radialSpeed));
+            if(ground.underwater&&!swimming)
+            {
+                // ★ 适配：冰期或海面结冰时形成海冰陆桥，陆生生物可直接在冰面行走渡海迁徙而不下沉。
+                if(IceAgeSystem.IsSeaFrozenAt(ground.position))
+                {
+                    if(ground.immersion>0.05f)
+                        body.position+=ground.up*Mathf.Min(ground.immersion,0.6f);
+                    EntityGroundProbe.Velocity(body,velocity,tangent+ground.up*Mathf.Max(0,radialSpeed));
+                    return ground;
+                }
+                if(owner.ManualControl?.IsControlled==true)
+                {
+                    EntityGroundProbe.Velocity(body,velocity,tangent+inward*Mathf.Max(0,-radialSpeed));
+                }
+                else
+                {
+                    // ★ 修复（防Bug回归）：非游泳陆生实体落水后，先尝试浅滩瞬间回退；若无缓存干点或水稍深，只要具备移动能力且附近有干地，则施加朝岸挣扎速度与轻浮力脱困，避免原地清零溺亡。
+                    if(SimulationOptimization.Current.shoreEscapeGuard&&
+                        probe.TryRecoverShallowShore(in ground,body.position,out var dryPos))
+                    {
+                        body.position=dryPos;
+                        var recover=(dryPos-ground.position);
+                        recover-=ground.up*Vector3.Dot(recover,ground.up);
+                        EntityGroundProbe.Velocity(body,velocity,recover.sqrMagnitude>1e-6f?recover.normalized*Mathf.Min(1.5f,tangent.magnitude+.5f):inward*Mathf.Max(0,-radialSpeed));
+                        return ground;
+                    }
+                    if(moveSpeed>0&&Ecology.EntityWaterNavigation.TryFindNearestDryWorldDirection(probe.Builder,ground.position,out var escapeDir))
+                    {
+                        float scrambleSpeed=Mathf.Clamp(moveSpeed*0.65f,1.6f,4.5f);
+                        float lift=Mathf.Clamp(ground.immersion*1.2f,0f,0.9f);
+                        EntityGroundProbe.Velocity(body,velocity,escapeDir*scrambleSpeed+ground.up*lift);
+                        return ground;
+                    }
+                    EntityGroundProbe.Velocity(body,velocity,inward*Mathf.Max(0,-radialSpeed));
+                }
+            }
             else if(genes != null && swimSpeed <= 0)
             {
-                // ✦ 修复（Bug回归）：最终物理速度也检查海岸，碰撞推挤不能绕过寻路守卫。
-                if(tangentSquared>=1e-8f)
+                probe.RecordDryPosition(in ground);
+                // ✦ 修复：玩家手动操控不施加海岸空气墙阻挡；AI 实体继续保留海岸防误入水守卫。
+                if(owner.ManualControl?.IsControlled!=true&&tangentSquared>=1e-8f)
                 {
                     Bounds? bounds=collider!=null?collider.bounds:null;
                     contactExtents=bounds?.extents;

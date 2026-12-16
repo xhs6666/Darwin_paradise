@@ -316,8 +316,9 @@ namespace DarwinPark.Planet
             // 避免“分类是草原、颜色却是沙漠黄”的观感错位。
             float arid = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(38f, 14f, humidity))
                 * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(4f, 18f, temperature));
+            float effectiveIceTemp = EarthClimateRules.PolarIceTemp(_cfg);
             float cold = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(_cfg.tundraTemp + 6f, _cfg.tundraTemp - 6f, temperature));
-            float ice = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(_cfg.polarIceTemp + 6f, _cfg.polarIceTemp - 6f, temperature));
+            float ice = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(effectiveIceTemp + 5f, effectiveIceTemp - 4f, temperature));
 
             Color color = Color.Lerp(_cfg.savanna, _cfg.grassland, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.25f, 0.55f, wet)));
             color = Color.Lerp(color, _cfg.forest, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.45f, 0.72f, wet)));

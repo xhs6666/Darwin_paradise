@@ -93,8 +93,8 @@ namespace DarwinPark.Planet
         public float altitudePrecipitationPenalty = 10f;
 
         [Header("气候分类阈值")]
-        public float polarIceTemp = -22f;
-        public float tundraTemp = -12f;
+        public float polarIceTemp = -11f;
+        public float tundraTemp = -6f;
         public float tropicalTemp = 23f;
         public float desertTemp = 12f;
         public float desertHumidity = 32f;
@@ -105,7 +105,8 @@ namespace DarwinPark.Planet
         public Color oceanWarm = new Color(0.10f, 0.32f, 0.55f);
         public Color oceanCold = new Color(0.20f, 0.42f, 0.62f);
         public Color polarIce = new Color(0.91f, 0.93f, 0.97f);
-        public Color tundra = new Color(0.47f, 0.50f, 0.43f);
+        // ★ 修复（防Bug回归）：苔原改为亚极地苔藓绿，避免高纬大陆大面积呈现死灰色块。
+        public Color tundra = new Color(0.36f, 0.50f, 0.31f);
         public Color desert = new Color(0.79f, 0.68f, 0.44f);
         public Color savanna = new Color(0.49f, 0.54f, 0.29f);
         public Color grassland = new Color(0.38f, 0.53f, 0.27f);

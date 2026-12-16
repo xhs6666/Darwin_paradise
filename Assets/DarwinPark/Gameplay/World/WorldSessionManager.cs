@@ -42,7 +42,7 @@ namespace DarwinPark.UI
             _initialEnvironment=JsonUtility.ToJson(ServiceLocator.Get<EnvironmentSystem>());
             defaultLand=_builder.continentRatio;var environment=ServiceLocator.Get<EnvironmentSystem>();defaultTemperature=environment.BaseTemperature;defaultHumidity=environment.BaseHumidity;
         }
-        public void Create(string name,int seed,float land,float temperature,float humidity,string atmosphere=null)
+        public void Create(string name,int seed,float land,float temperature,float humidity,string atmosphere=null,WorldGameMode gameMode=WorldGameMode.Free)
         {
             if(Busy)return;
             if(!string.IsNullOrWhiteSpace(atmosphere))AtmospherePalette.Parse(atmosphere);
@@ -59,9 +59,16 @@ namespace DarwinPark.UI
                 definitions=definitions.Select(d=>new SavedGeneDefinition{id=d.Key,json=d.Value}).ToList(),tree=tree,entityStateRegistry=EntityStateRegistry.ReadConfiguredJson(),ecologyBalanceSettings=DarwinPark.Entities.Ecology.EcologyBalanceSettings.ReadConfiguredJson()};
             // ★ 适配：新世界保存自己使用的蚁群参数，不受之后 mods 修改影响。
             data.colony=new DarwinPark.Entities.Ecology.ColonyWorldState{settings=DarwinPark.Entities.Ecology.AntColonySettings.ReadConfiguredJson(),ecologyDefaults=DarwinPark.Entities.Ecology.EcologyDefaults.ReadConfiguredJson()};
-            // ★ 适配：只给新世界启用默认生态；读取旧档继续恢复其原有规则。
-            data.maintenance=DarwinPark.Entities.Ecology.EcologyDefaults.CreateRules(data.colony.ecologyDefaults);
+            // ★ 适配：只给新世界启用默认生态；生存模式强制启用默认生态维持比例规则。
+            bool survival=gameMode==WorldGameMode.Survival;
+            data.maintenance=DarwinPark.Entities.Ecology.EcologyDefaults.CreateRules(data.colony.ecologyDefaults,force:survival);
+            if(survival)
+            {
+                data.maintenance.ecology=EcologyRatioProfile.Default();
+                data.maintenance.ecology.enabled=true;
+            }
             data.gameSettings=WorldGameSettings.Normalize(null);
+            data.gameSettings.gameMode=gameMode;
             data.atmospherePalette=atmosphere;
             Begin(data,true);
         }
@@ -69,7 +76,7 @@ namespace DarwinPark.UI
         {
             if(Busy)return;
             EnsureInitialized();WorldSaveStore.Validate(data);
-            // ★ 适配：旧地貌只允许从详情页离线迁移，开世界前完成版本检查。
+            // ★ 适配：旧地貌只允许从详情页离线迁移，开世界前完成版本检查；游戏模式严格沿用存档绑定值。
             if(LandformSaveCompatibility.ReadVersion(data.terrainParameters)<LandformSettings.CurrentVersion)
                 throw new InvalidOperationException("请先在存档详情页升级地貌");
             Begin(data,false);
@@ -80,6 +87,10 @@ namespace DarwinPark.UI
             WorldSaveStore.Validate(data);
             Busy=true;WorldRuntimeGate.Ready=false;WorldRuntimeGate.Loading=true;Progress=0;Status="准备世界";ServiceLocator.Get<SimulationClock>().Pause();
             WeatherDisasters.Restore(null,0);
+            CatastrophicDisasters.Clear();
+            DarwinPark.Entities.Ecology.DisasterEventSystem.Clear();
+            WorldAuthority.SetSurvivalCheat(false);
+            DarwinPark.Entities.Ecology.PlayerLineageTracker.Clear();
             // ★ 新增：只记录世界边界与保存结果，不逐帧打印地形进度或实体数值。
             Debug.Log("[世界] 开始加载 id="+data.id+"，seed="+data.seed+"，新建="+isNew+"，联机副本="+WorldAuthority.IsReplica+"，实体="+data.entities.Count);
             StartCoroutine(SafeLoad(Load(data,isNew)));
@@ -131,8 +142,23 @@ namespace DarwinPark.UI
             var ore=PlanetOreSystem.Instance;if(data.ore!=null){ore.RestoreAmounts(data.ore,data.oreResolution);ore.RegenTimer=data.oreTimer;}else ore.ResetWorld();
             FindFirstObjectByType<SunSystem>().OrbitAngle=data.sunAngle;
             Progress=.9f;Status="恢复实体、基因与生命周期";yield return null;
-            // ★ 适配：先恢复上限，但已有实体恢复不受上限裁剪。
+            // ★ 适配：先恢复上限与游戏模式，但已有实体恢复不受上限裁剪；生存模式自动启用比例维持。
             EntityPopulationLimit.UseSnapshot(data.gameSettings);
+            if(WorldAuthority.IsSurvival)PopulationMaintenance.EnsureSurvivalEcologyEnabled();
+            // ★ 新增：大种群读档生成实体前并发预热分片基因表达缓存，消除主线程集中冷求值卡顿。
+            var opt=SimulationOptimization.Current;
+            if(opt.multicoreGeneEvaluation&&opt.expressionCache&&data.entities.Count>=opt.geneParallelBatchThreshold)
+            {
+                GeneDatabase.EnsureLoaded();
+                SexTraits.Warmup();
+                var savedEntities=data.entities;
+                Parallel.For(0,savedEntities.Count,i=>
+                {
+                    var s=savedEntities[i];
+                    if(s?.genome!=null&&s.genome.Genes.Count>0)
+                        GeneValueResolver.Resolve(s.genome,s.gestating,0f);
+                });
+            }
             var restored=new Dictionary<string,DarwinEntity>();
             for(int i=0;i<data.entities.Count;i++)
             {
@@ -152,7 +178,14 @@ namespace DarwinPark.UI
             // ★ 适配：恢复资源后再恢复清理名单，不重抽或丢失计时。
             DarwinPark.Entities.Simulation.CorpseCleanupController.Ensure(ServiceLocator.Get<SimulationClock>().gameObject);
             DarwinPark.Entities.Simulation.CorpseCleanupController.Restore(data.corpseCleanup);
+            DarwinPark.Entities.Ecology.GlobalGeneOriginArchive.Restore(data.geneOriginArchive);
+            DarwinPark.Entities.Ecology.GlobalGeneTrendHistory.Clear();
             WeatherDisasters.Restore(data.weatherDisasters,data.gameTime);
+            CatastrophicDisasters.Restore(data.catastrophicDisasters,data.gameTime);
+            // ★ 适配：新建世界载入默认灾害规则预设，同时切档重置生存作弊状态。
+            WorldAuthority.SetSurvivalCheat(false);
+            DarwinPark.Entities.Ecology.DisasterEventSystem.Restore(data.disasterEvents, isNew);
+            DarwinPark.Entities.Ecology.PlayerLineageTracker.Restore(data.playerLineage);
             // ★ 适配：旧长孕育必须与新的生长表达同时迁移，否则读档后可能在生产前衰老死亡。
 
             GameplayPresentation.RestoreCamera?.Invoke(data,isNew,_builder);
@@ -167,7 +200,9 @@ namespace DarwinPark.UI
             Busy=false;WorldRuntimeGate.Loading=false;WorldRuntimeGate.Ready=true;
             // ★ 适配：读档实体全部就绪后建立检测基线，先于首轮模拟和自然投放。
             PopulationMaintenance.PollDetection(data.gameTime);
-            _autoSave=0;Debug.Log("[世界] 加载完成 id="+data.id+"，实体="+EntityRegistry.All.Count);Loaded?.Invoke();if(isNew)NaturalWorldSeeder.Begin(this);
+            _autoSave=0;Debug.Log("[世界] 加载完成 id="+data.id+"，模式="+WorldAuthority.GameMode+"，实体="+EntityRegistry.All.Count);Loaded?.Invoke();
+            if(isNew||(WorldAuthority.IsSurvival&&EntityRegistry.All.Count==0))NaturalWorldSeeder.Begin(this);
+            else if(WorldAuthority.IsSurvival)NaturalWorldSeeder.NotifySurvivalReady();
         }
         // ★ 新增：返回主界面先完成保存；失败直接抛回菜单，禁止先清场再丢失玩家进度。
         public void ReturnToMenu(bool running)
@@ -180,6 +215,10 @@ namespace DarwinPark.UI
             WorldRuntimeGate.Ready=false;WorldRuntimeGate.Loading=false;GameInputGate.Blocked=true;
             GameplayPresentation.ClearWorld?.Invoke();_favoriteIds.Clear();
             WeatherDisasters.Restore(null,0);
+            CatastrophicDisasters.Clear();
+            DarwinPark.Entities.Ecology.DisasterEventSystem.Clear();
+            WorldAuthority.SetSurvivalCheat(false);
+            DarwinPark.Entities.Ecology.PlayerLineageTracker.Clear();
             foreach(var entity in EntityRegistry.All.ToArray()){entity.gameObject.SetActive(false);Destroy(entity.gameObject);}
             GeneRuntimeProfile.Clear();GeneDatabase.Reload();
             // ★ 适配：返回菜单清理资源和范围线，下一世界不能继承旧种群的物件。
@@ -190,6 +229,8 @@ namespace DarwinPark.UI
             EntityPopulationLimit.Clear();
             DarwinPark.Entities.Simulation.MutationRoundController.Restore(null);
             DarwinPark.Entities.Simulation.CorpseCleanupController.Restore(null);
+            DarwinPark.Entities.Ecology.GlobalGeneOriginArchive.Clear();
+            DarwinPark.Entities.Ecology.GlobalGeneTrendHistory.Clear();
             PopulationMaintenance.Restore(null);FindFirstObjectByType<RandomPlanetSpawner>()?.ResetWorld();
             Current=null;_autoSave=0;Progress=0;Status="";SaveStatus="";
             EntityTemplateManager.UseWorld(null);
@@ -230,7 +271,11 @@ namespace DarwinPark.UI
             Current.maintenance=PopulationMaintenance.Capture();
             Current.mutationRounds=DarwinPark.Entities.Simulation.MutationRoundController.Capture();
             Current.corpseCleanup=DarwinPark.Entities.Simulation.CorpseCleanupController.Capture();
+            Current.geneOriginArchive=DarwinPark.Entities.Ecology.GlobalGeneOriginArchive.Capture();
             Current.weatherDisasters=WeatherDisasters.Capture();
+            Current.catastrophicDisasters=CatastrophicDisasters.Capture();
+            Current.disasterEvents=DarwinPark.Entities.Ecology.DisasterEventSystem.Capture();
+            Current.playerLineage=DarwinPark.Entities.Ecology.PlayerLineageTracker.Capture();
         }
 
         private string SaveDetails()
@@ -267,6 +312,7 @@ namespace DarwinPark.UI
             bool idle=FinishAutomaticWrite(false);
             if(Busy||WorldRuntimeGate.Loading||WorldRuntimeGate.Recording||!WorldRuntimeGate.Ready||
                 Current==null||WorldAuthority.IsReplica)return;
+            DarwinPark.Entities.Ecology.DisasterEventSystem.Tick();
             _autoSave+=Time.unscaledDeltaTime;
             if(!idle||_autoSave<autoSaveInterval)return;
             _autoSave=0;

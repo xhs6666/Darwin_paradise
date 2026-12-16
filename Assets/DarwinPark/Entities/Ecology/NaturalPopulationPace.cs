@@ -9,11 +9,12 @@ namespace DarwinPark.Entities.Ecology
     [Serializable]public sealed class NaturalPopulationSettings
     {
         public int version=1,initialPopulation=10;public bool enabled=true;
-        public float maturityYears=5,elderYears=35,lifespanYears=45,referenceGrowthSpeed=1.8f,referenceAgingSpeed=1.8f;
-        public float minimumGestationDays=15,maximumGestationDays=360,producerGestationDays=180,consumerGestationDays=270,queenGestationDays=90;
-        public float postpartumYears=9,queenCooldownDays=180,workerMaturityDays=30;
+        public float maturityYears=0.3f,elderYears=2.5f,lifespanYears=3.5f,referenceGrowthSpeed=1.8f,referenceAgingSpeed=1.8f;
+        public float minimumGestationDays=6,maximumGestationDays=90,producerGestationDays=15,consumerGestationDays=14,queenGestationDays=15;
+        public float postpartumYears=0.12f,producerPostpartumDays=15,consumerPostpartumDays=16,queenCooldownDays=30,workerMaturityDays=12,consumerMaturityDays=45;
         public float chronicStressReferenceSecondsPerDay=1;
-        public string producerTemplate="producer",mobileTemplate="pioneer_mobile";
+        // ★ 修复（防Bug回归）：默认移动种源改用异养移动模板，避免会行动类实体自带自养基因。
+        public string producerTemplate="producer",mobileTemplate="mobile";
     }
     public static class NaturalPopulationPace
     {
@@ -56,7 +57,10 @@ namespace DarwinPark.Entities.Ecology
                 return (life.deathProgress-life.elderProgress)/((cfg.lifespanYears-cfg.elderYears)*year)*aging;
             }
             var member=ActiveSimulationBatch.Read<AntColonyMember>(genes);
-            float mature=member!=null&&member.Active&&member.Role==AntRole.Worker?cfg.workerMaturityDays/365:cfg.maturityYears;
+            bool isMobileConsumer=!EcologyEnergyBudget.IsProducer(genes)&&genes.Capabilities.BaseMoveSpeed>0f;
+            float mature=member!=null&&member.Active&&member.Role==AntRole.Worker
+                ? cfg.workerMaturityDays/365f
+                : (isMobileConsumer?cfg.consumerMaturityDays/365f:cfg.maturityYears);
             if(age==AgeState.Infant)
             {
                 float growth=Mathf.Max(0,genes.GetAttribute("growthSpeed"))/cfg.referenceGrowthSpeed;

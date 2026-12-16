@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_aquatic_autotrophy",
+  "displayName": "水中自养基因",
+  "category": "Nutrition",
+  "parentGeneId": "gene_photosynthesis",
+  "isBaseGene": false,
+  "tier": 2,
+  "logicScriptId": "AutotrophyGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    {
+      "attributeId": "absorbEfficiency",
+      "minValue": 3,
+      "maxValue": 10
+    },
+    {
+      "attributeId": "waterBreathing",
+      "minValue": 1,
+      "maxValue": 1
+    }
+  ],
+  "states": [
+    {
+      "stateId": "aquatic_photo",
+      "displayName": "水中自养",
+      "center": 50,
+      "color": [
+        0.15,
+        0.72,
+        0.78
+      ]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [
+    {
+      "slotId": "leaf_left",
+      "partId": "leaf_basic"
+    },
+    {
+      "slotId": "leaf_right",
+      "partId": "leaf_basic"
+    }
+  ],
+  "partModifiers": [],
+  "requiresGenes": [
+    "gene_nutrition"
+  ],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

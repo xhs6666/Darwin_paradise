@@ -20,6 +20,7 @@ namespace DarwinPark.Entities
         internal bool ShoreBlocked;
         internal int BatchIndex = -1;
         internal bool HasDynamicBody => _rb != null && !_rb.isKinematic;
+        internal Vector3 RawPosition => _rb != null ? _rb.position : transform.position;
         public EntityGroundProbe Grounding=>_grounding??=new EntityGroundProbe(GetComponent<Rigidbody>());
 
         void Start()

@@ -34,7 +34,9 @@ namespace DarwinPark.UI
         private EntityFirstPersonCamera _firstPerson;
         private void Awake() { Instance = this; _input = GetComponent<EntityPossessionInput>(); _firstPerson = gameObject.AddComponent<EntityFirstPersonCamera>();
             // ★ 适配：无界面的Q输入独立接入，不再安装免费生成补给的按钮工具。
-            if(GetComponent<EnergyBlockInput>()==null)gameObject.AddComponent<EnergyBlockInput>(); }
+            if(GetComponent<EnergyBlockInput>()==null)gameObject.AddComponent<EnergyBlockInput>();
+            // ★ 适配：控制模式下在屏幕右下方显示快捷键图标提示列。
+            if(GetComponent<PossessionHotkeyHUD>()==null)gameObject.AddComponent<PossessionHotkeyHUD>(); }
         private void Update()
         {
             if (_active && (Target == null || !Target.isActiveAndEnabled ||
@@ -74,6 +76,12 @@ namespace DarwinPark.UI
             if (entity == null || !entity.isActiveAndEnabled) return false;
             // ★ 适配：联机选择先经服务端分配，成员不能借双击切换到其他玩家实体。
             if(LanSession.Instance?.AllowView(entity)==false)return false;
+            // ★ 新增：生存模式限制只能控制本种群实体或当前主控实体三代以内的实体。
+            if(!DarwinPark.Entities.Ecology.PlayerLineageTracker.CanControlInSurvival(entity,out string denyReason))
+            {
+                SurvivalModeHUD.NotifyDenied(denyReason);
+                return false;
+            }
             var camera = Camera.main; var orbit = camera != null ? camera.GetComponent<OrbitCamera>() : null;
             if (orbit == null || orbit.target == null) { Log.Error(Log.Tag.UI,"实体视角需要主相机与星球轨道目标"); return false; }
             if (entity.GetComponent<Rigidbody>() == null || entity.GetComponent<EntityGeneController>() == null) return false;
@@ -85,6 +93,7 @@ namespace DarwinPark.UI
             _distance = followDistance; _height = followHeight;
             Target = entity; _manual = entity.GetComponent<EntityManualControl>() ?? entity.gameObject.AddComponent<EntityManualControl>();
             _manual.BeginControl(_planet); _active = true; _orbit.EntityViewActive = true;
+            DarwinPark.Entities.Ecology.PlayerLineageTracker.EnsureInitial(entity);
             // ★ 适配：清理旧输入框焦点，进入时立即锁鼠标并生成准星。
             EventSystem.current?.SetSelectedGameObject(null);
             _input.Begin(_manual,_planet,_height,_distance);

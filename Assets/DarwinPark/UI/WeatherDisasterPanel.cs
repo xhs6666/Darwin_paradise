@@ -16,8 +16,9 @@ namespace DarwinPark.UI
         private readonly Vector3[] _outline=new Vector3[65];
         private WeatherDisasterSettings _settings;
         private DisasterWeather? _placement;
+        private CatastrophicDisasterKind? _catastrophicPlacement;
         private bool _drawingPath,_pathFixed;
-        private Button _rain,_snow,_confirm;
+        private Button _rain,_snow,_meteor,_volcano,_heatwave,_coldSnap,_confirm;
         private Button _sizeButton,_shapeButton,_durationButton;
         private RectTransform _popup;
         private Button _popupOwner;
@@ -29,8 +30,8 @@ namespace DarwinPark.UI
         private PlanetTerrainMeshBuilder _planet;
         private Texture2D _penCursor;
         private bool _penVisible;
-        private int _shownCount=-1;
-        private bool _shownOnline;
+        private int _shownCount=-1,_shownCatCount=-1;
+        private bool _shownOnline,_shownSandbox=true;
 
         public void Build()
         {
@@ -42,19 +43,23 @@ namespace DarwinPark.UI
             UIFactory.CreateDivider(transform,105);
             _durationButton=ButtonAt("DisasterDuration","",123,84,ChooseDuration);
             UIFactory.CreateDivider(transform,210);
-            _rain=ButtonAt("DisasterRain","暴雨",229,107,()=>Begin(DisasterWeather.Rain));
-            _snow=ButtonAt("DisasterSnow","降雪",309,107,()=>Begin(DisasterWeather.Snow));
-            _confirm=ButtonAt("DisasterConfirmPath","闭合路径",389,107,Confirm);
-            _status=UIFactory.NewText("DisasterStatus",transform,"",14);
-            Place(_status.rectTransform,229,30,480,40);
+            _rain=ButtonAt("DisasterRain","暴雨",229,132,()=>Begin(DisasterWeather.Rain),70,56);
+            _snow=ButtonAt("DisasterSnow","降雪",309,132,()=>Begin(DisasterWeather.Snow),70,56);
+            _meteor=ButtonAt("DisasterMeteor","陨石",389,132,()=>BeginCatastrophic(CatastrophicDisasterKind.Meteor),70,56);
+            _volcano=ButtonAt("DisasterVolcano","火山\n喷发",469,132,()=>BeginCatastrophic(CatastrophicDisasterKind.Volcano),70,56);
+            _heatwave=ButtonAt("DisasterHeatwave","气温\n骤升",229,70,()=>TriggerGlobalTemp(CatastrophicDisasterKind.Heatwave),70,56);
+            _coldSnap=ButtonAt("DisasterColdSnap","气温\n骤降",309,70,()=>TriggerGlobalTemp(CatastrophicDisasterKind.ColdSnap),70,56);
+            _confirm=ButtonAt("DisasterConfirmPath","闭合路径",389,70,Confirm,70,56);
+            _status=UIFactory.NewText("DisasterStatus",transform,"",13);
+            Place(_status.rectTransform,229,18,320,26);
             UpdateLabels();
             ReadyText();
         }
 
-        private Button ButtonAt(string id,string label,float x,float y,System.Action action)
+        private Button ButtonAt(string id,string label,float x,float y,System.Action action,float width=70,float height=70)
         {
-            var button=UIFactory.NewButton(id,transform,"",action,new Vector2(70,70));
-            Place((RectTransform)button.transform,x,y,70,70);
+            var button=UIFactory.NewButton(id,transform,"",action,new Vector2(width,height));
+            Place((RectTransform)button.transform,x,y,width,height);
             var text=UIFactory.NewText("Label",button.transform,label,14,TextAnchor.MiddleCenter);
             UIFactory.Stretch(text.rectTransform,4,4);
             return button;
@@ -177,7 +182,7 @@ namespace DarwinPark.UI
         internal bool DismissActiveControls()
         {
             if(_popup!=null){CloseList();return true;}
-            if(!_placement.HasValue&&!_drawingPath&&!_pathFixed)return false;
+            if(!_placement.HasValue&&!_catastrophicPlacement.HasValue&&!_drawingPath&&!_pathFixed)return false;
             Cancel();
             return true;
         }
@@ -190,12 +195,13 @@ namespace DarwinPark.UI
             rect.sizeDelta=new Vector2(width,height);
         }
 
-        private bool CanEdit=>WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading&&WorldAuthority.CanEdit&&!WorldAuthority.Online;
+        private bool CanEdit=>WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading&&WorldAuthority.CanSandboxEdit&&!WorldAuthority.Online;
 
         private void Begin(DisasterWeather weather)
         {
             if(!CanEdit||GameInputGate.Blocked)return;
             CloseList();
+            _catastrophicPlacement=null;
             if(_shape==(int)DisasterShape.Path)
             {
                 if(_pathFixed)
@@ -215,6 +221,26 @@ namespace DarwinPark.UI
             _placement=weather;
             StartPicking();
             _status.text="在星球上点击投放。右键或 Esc 取消。";
+        }
+
+        private void BeginCatastrophic(CatastrophicDisasterKind kind)
+        {
+            if(!CanEdit||GameInputGate.Blocked)return;
+            Cancel();
+            _catastrophicPlacement=kind;
+            StartPicking();
+            string label=CatastrophicDisasters.KindLabel(kind);
+            _status.text=$"在星球表面点击投放「{label}」。右键或 Esc 取消。";
+        }
+
+        private void TriggerGlobalTemp(CatastrophicDisasterKind kind)
+        {
+            if(!CanEdit||GameInputGate.Blocked)return;
+            Cancel();
+            bool ok=CatastrophicDisasters.TryStart(kind,Vector3.up,_settings.areaPercent[_radius],_days,CatastrophicDisasters.DefaultTempDelta,isGlobal:true);
+            string label=CatastrophicDisasters.KindLabel(kind);
+            _status.text=ok?$"已触发全球「{label}」（持续 {_days:0.##} 天）。":"无法触发，当前灾变数量已达上限。";
+            _shownCatCount=-1;
         }
 
         private void StartPath()
@@ -239,7 +265,7 @@ namespace DarwinPark.UI
             // ★ 修复：菜单已消费 Esc 时，不继续取消刚关闭选项列表下方的路径。
             if(GameInputGate.Blocked&&Input.GetKeyDown(KeyCode.Escape))return;
             bool available=CanEdit&&!GameInputGate.Blocked;
-            _rain.interactable=_snow.interactable=available;
+            _rain.interactable=_snow.interactable=_meteor.interactable=_volcano.interactable=_heatwave.interactable=_coldSnap.interactable=available;
             _sizeButton.interactable=available&&_shape!=(int)DisasterShape.Path;
             _confirm.interactable=available&&_drawingPath&&_points.Count>=3;
             if(_popup!=null)
@@ -254,7 +280,7 @@ namespace DarwinPark.UI
                 CloseList();
                 return;
             }
-            if(!_placement.HasValue&&!_drawingPath&&!_pathFixed)
+            if(!_placement.HasValue&&!_catastrophicPlacement.HasValue&&!_drawingPath&&!_pathFixed)
             {
                 ReadyText();
                 return;
@@ -276,6 +302,14 @@ namespace DarwinPark.UI
             var direction=_planet.transform.InverseTransformPoint(point).normalized;
             DrawPreview(direction);
             if(!Input.GetMouseButtonDown(0))return;
+            if(_catastrophicPlacement.HasValue)
+            {
+                var cat=_catastrophicPlacement.Value;
+                bool ok=CatastrophicDisasters.TryStart(cat,direction,_settings.areaPercent[_radius],_days);
+                Cancel();
+                if(!ok)_status.text="无法投放灾变，当前活跃灾变已达上限。";
+                return;
+            }
             if(_shape!=(int)DisasterShape.Path)
             {
                 _points.Add(direction);
@@ -318,12 +352,17 @@ namespace DarwinPark.UI
         private void ReadyText()
         {
             int count=WeatherDisasters.Current.Count;
+            int catCount=CatastrophicDisasters.Current.Count;
             bool online=WorldAuthority.Online;
-            if(_shownCount==count&&_shownOnline==online)return;
+            bool sandbox=WorldAuthority.CanSandboxEdit;
+            if(_shownCount==count&&_shownCatCount==catCount&&_shownOnline==online&&_shownSandbox==sandbox)return;
             _shownCount=count;
+            _shownCatCount=catCount;
             _shownOnline=online;
+            _shownSandbox=sandbox;
             _status.text=online?"联机世界暂不提供灾害投放。":
-                $"选择天气后在地表投放。正在持续 {count} / {WeatherDisasters.Capacity}";
+                !sandbox?$"生存模式已关闭手动灾害投放 · 活跃天气 {count}/{WeatherDisasters.Capacity} · 灾变 {catCount}/{CatastrophicDisasters.Capacity}":
+                $"选择灾害后投放（气温骤升/骤降立即全球生效）。天气 {count}/{WeatherDisasters.Capacity} · 灾变 {catCount}/{CatastrophicDisasters.Capacity}";
         }
 
         private void DrawPreview(Vector3 cursor)
@@ -386,8 +425,9 @@ namespace DarwinPark.UI
 
         public void Cancel()
         {
-            if(_placement.HasValue||_drawingPath)OrbitCamera.IsDraggingUI=false;
+            if(_placement.HasValue||_catastrophicPlacement.HasValue||_drawingPath)OrbitCamera.IsDraggingUI=false;
             _placement=null;
+            _catastrophicPlacement=null;
             _drawingPath=_pathFixed=false;
             SetPenCursor(false);
             CloseList();
@@ -397,6 +437,7 @@ namespace DarwinPark.UI
             _preview=null;
             _previewMaterial=null;
             _shownCount=-1;
+            _shownCatCount=-1;
             if(_status!=null)ReadyText();
         }
 

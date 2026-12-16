@@ -16,7 +16,7 @@ namespace DarwinPark.UI
         public static string CategoryName(GeneCategory category)=>category switch{GeneCategory.Reproduction=>"生殖",GeneCategory.Nutrition=>"营养",GeneCategory.Locomotion=>"行动",GeneCategory.Growth=>"生长与修复",GeneCategory.Adaptation=>"环境适应",GeneCategory.Perception=>"探测",GeneCategory.Control=>"中枢",GeneCategory.Social=>"社会",_=>"其他"};
         private void ShowAddGeneMenu()
         {
-            if(_currentEntity==null||!WorldAuthority.CanEdit)return;
+            if(_currentEntity==null||!WorldAuthority.CanSandboxEdit)return;
             if(_addGenePanel.activeSelf){_addGenePanel.SetActive(false);return;}
             _addGenePanel.SetActive(true);_addGenePanel.transform.SetAsLastSibling();
             if(_geneCategory==null)
@@ -38,7 +38,7 @@ namespace DarwinPark.UI
             _addGenePanel.transform.Find("Title").GetComponent<Text>().text=$"添加 / 复制基因（{definitions.Length}/{all.Length}）";_addGeneListParent.GetComponentInParent<ScrollRect>().verticalNormalizedPosition=1;
             foreach(var definition in definitions)
             {
-                var gene=definition;var button=UIFactory.NewButton("Btn_"+gene.Id,_addGeneListParent,gene.DisplayName+" · T"+gene.Tier,()=>{if(_currentEntity==null||!WorldAuthority.CanEdit)return;LanEditActions.AddGene(_currentEntity,gene.Id);_addGenePanel.SetActive(false);ShowEntityInfo(_currentEntity);},new Vector2(300,32));
+                var gene=definition;var button=UIFactory.NewButton("Btn_"+gene.Id,_addGeneListParent,gene.DisplayName+" · T"+gene.Tier,()=>{if(_currentEntity==null||!WorldAuthority.CanSandboxEdit)return;LanEditActions.AddGene(_currentEntity,gene.Id);_addGenePanel.SetActive(false);ShowEntityInfo(_currentEntity);},new Vector2(300,32));
                 var label=button.GetComponentInChildren<Text>();label.alignment=TextAnchor.MiddleLeft;label.rectTransform.offsetMin=new Vector2(38,0);label.rectTransform.offsetMax=new Vector2(-24,0);
                 UIVisualTheme.AddIcon(button.transform,UIVisualTheme.GeneIcon(gene.Id),new Vector2(24,24),new Vector2(19,0),new Vector2(0,.5f));var plus=UIFactory.NewText("Plus",button.transform,"+",20,TextAnchor.MiddleCenter);plus.rectTransform.anchorMin=plus.rectTransform.anchorMax=new Vector2(1,.5f);plus.rectTransform.anchoredPosition=new Vector2(-16,0);plus.rectTransform.sizeDelta=new Vector2(22,26);
             }

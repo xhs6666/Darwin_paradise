@@ -23,8 +23,26 @@ namespace DarwinPark.Entities
         private LandNavigationGraph _sweepGraph;
         private Vector3 _sweepCenter;
         private float _sweepRadius,_sweepClearance,_sweepWaterUpper;
-        private bool _exactWater;
+        private bool _exactWater,_hasLastDry;
+        private Vector3 _lastDryPosition;
         internal bool NearWater(float distance)=>_sample.underwater||_shoreClearance<=distance;
+        // ★ 新增：记录非游泳陆生个体最近一次确认干爽的坐标；若在相邻移动中被碰撞推入浅水，可瞬间回退岸上避免原地溺死锁。
+        internal void RecordDryPosition(in EntityGroundSample sample)
+        {
+            if(sample.hasSurface&&!sample.underwater&&_shoreClearance>.25f)
+            {
+                _hasLastDry=true;
+                _lastDryPosition=sample.position;
+            }
+        }
+        internal bool TryRecoverShallowShore(in EntityGroundSample sample,Vector3 current,out Vector3 dryPosition)
+        {
+            dryPosition=default;
+            if(!_hasLastDry||!sample.underwater||sample.immersion>.75f)return false;
+            if((current-_lastDryPosition).sqrMagnitude>16f){_hasLastDry=false;return false;}
+            dryPosition=_lastDryPosition;
+            return true;
+        }
         public EntityGroundProbe(Rigidbody body){_body=body;}
         private bool SameTerrain(in PlanetGroundFrame frame) =>
             ReferenceEquals(_planet,frame.planet)&&ReferenceEquals(_builder,frame.builder)&&
@@ -98,6 +116,79 @@ namespace DarwinPark.Entities
             {ReusedSamples++;return _sample;}
             return Read(planet);
         }
+        // ★ 新增：多线程纯数值预解直接地形与水位采样，不触碰 Unity 组件或共享写缓存，随后在主线程落盘并填充三角形平面补丁。
+        internal static void ComputeDirectSampleParallel(
+            in PlanetGroundFrame frame,
+            Vector3 position,
+            out EntityGroundSample sample,
+            out Vector3 localPosition,
+            out RadialSurfaceHit surface,
+            out float localWater,
+            out bool found)
+        {
+            var offset = position - frame.center;
+            float distance = offset.magnitude;
+            Vector3 up = distance > 0 ? offset / distance : Vector3.up;
+            localPosition = frame.toLocal.MultiplyPoint3x4(position);
+            float localRadius = localPosition.magnitude;
+            Vector3 direction = localRadius > 1e-6f ? localPosition / localRadius : Vector3.up;
+            localWater = frame.data != null
+                ? PlanetCoordinate.WaterSurfaceRadius(frame.data, direction)
+                : 0f;
+
+            Vector3 point = default, normal = up;
+            found = RadialTerrainSurface.TrySampleLocal(frame.data, localPosition, out surface);
+            if (found)
+            {
+                point = frame.toWorld.MultiplyPoint3x4(surface.point);
+                normal = (frame.rotation * surface.normal).normalized;
+            }
+            float immersion = frame.data != null ? localWater - localRadius : frame.water - distance;
+            sample = new EntityGroundSample(position, frame.center, up, point, normal, distance, found, immersion > 0, frame.ground, immersion);
+        }
+
+        internal void CommitParallelDirectSample(
+            in PlanetGroundFrame frame,
+            Vector3 position,
+            in EntityGroundSample sample,
+            Vector3 localPosition,
+            in RadialSurfaceHit surface,
+            float localWater,
+            bool found)
+        {
+            Steps++;
+            LocalPosition = localPosition;
+            if (found)
+            {
+                DirectSamples++;
+                _patch.Capture(frame.data, frame.toWorld, frame.center, surface.triangle);
+                _next = frame.fixedTime + frame.options.groundProbeSeconds;
+                _samplePosition = position;
+            }
+            else
+            {
+                _patch.Clear();
+            }
+            _planet = frame.planet;
+            _builder = frame.builder;
+            _ground = frame.ground;
+            _position = position;
+            _matrix = frame.toWorld;
+            _data = frame.data;
+            _mesh = frame.mesh;
+            _radius = frame.radius;
+            _height = frame.height;
+            _water = frame.water;
+            _enabled = frame.enabled;
+            _direct = frame.direct;
+            _stamp = frame.fixedTime;
+            _exactWater = true;
+            _shoreClearance = found && frame.data != null
+                ? frame.toLocal.MultiplyPoint3x4(sample.point).magnitude - localWater
+                : float.PositiveInfinity;
+            _sample = sample;
+        }
+
         public EntityGroundSample Read(Transform planet)
             => planet == null ? default : Read(new PlanetGroundFrame(planet,SimulationOptimization.Current));
 

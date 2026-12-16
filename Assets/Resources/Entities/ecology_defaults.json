@@ -3,8 +3,8 @@
   "version": 2,
   "enableNewWorldRules": true,
   "minimumPopulation": 10,
-  "producerRatio": 0.7,
-  "mobileRatio": 0.3,
+  "producerRatio": 0.8,
+  "mobileRatio": 0.2,
   "producerTemplate": "producer",
   "mobileTemplate": "mobile",
   "_建群": "每只新王后一生仅领取一次有限育幼储粮；前两胎优先工匠，工匠成年前王后临时采集；不免除寿命、饥饿、环境或上限。",
@@ -393,6 +393,47 @@
           "id": "gene_aquatic_respiration",
           "value": 50,
           "tier": 1
+        }
+      ]
+    },
+    {
+      "id": "microbe",
+      "name": "无实体微生物 · 寄生繁衍",
+      "genes": [
+        {
+          "id": "gene_microorganism",
+          "value": 60,
+          "tier": 0
+        },
+        {
+          "id": "gene_asexual",
+          "value": 20,
+          "tier": 1
+        },
+        {
+          "id": "gene_reproduction",
+          "value": 20,
+          "tier": 0
+        },
+        {
+          "id": "gene_multiple_birth",
+          "value": 60,
+          "tier": 1
+        },
+        {
+          "id": "gene_host_parasitism",
+          "value": 50,
+          "tier": 1
+        },
+        {
+          "id": "gene_storage",
+          "value": 60,
+          "tier": 0
+        },
+        {
+          "id": "gene_growth",
+          "value": 35,
+          "tier": 0
         }
       ]
     }

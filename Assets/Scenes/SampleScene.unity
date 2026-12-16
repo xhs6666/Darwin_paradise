@@ -852,8 +852,8 @@ MonoBehaviour:
     moistureNoiseAmplitude: 6
     moistureNoiseFrequency: 2.8
     altitudePrecipitationPenalty: 10
-    polarIceTemp: -22
-    tundraTemp: -12
+    polarIceTemp: -11
+    tundraTemp: -6
     tropicalTemp: 23
     desertTemp: 12
     desertHumidity: 32
@@ -862,7 +862,7 @@ MonoBehaviour:
     oceanWarm: {r: 0.1, g: 0.32, b: 0.55, a: 1}
     oceanCold: {r: 0.2, g: 0.42, b: 0.62, a: 1}
     polarIce: {r: 0.91, g: 0.93, b: 0.97, a: 1}
-    tundra: {r: 0.47, g: 0.5, b: 0.43, a: 1}
+    tundra: {r: 0.36, g: 0.5, b: 0.31, a: 1}
     desert: {r: 0.79, g: 0.68, b: 0.44, a: 1}
     savanna: {r: 0.49, g: 0.54, b: 0.29, a: 1}
     grassland: {r: 0.38, g: 0.53, b: 0.27, a: 1}

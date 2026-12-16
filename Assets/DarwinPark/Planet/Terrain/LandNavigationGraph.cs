@@ -6,13 +6,18 @@ namespace DarwinPark.Planet
     [Serializable]public sealed class LandNavigationSettings
     {
         public int longitudeCells=256,latitudeCells=128,expansionsPerFrame=512,routeCacheCount=512;
-        public float shoreClearance=.2f,maximumSlopeDegrees=50,segmentStep=1.5f,pathMilliseconds=1.5f,repathSeconds=.6f,failureRetrySeconds=2,waypointArrival=1.5f;
+        // ★ 修复（防Bug回归）：提高默认岸线余量（0.2m -> 0.55m），避免陆生导航路径紧贴水线被碰撞挤落水溺亡。
+        public float shoreClearance=.55f,maximumSlopeDegrees=50,segmentStep=1.5f,pathMilliseconds=1.5f,repathSeconds=.6f,failureRetrySeconds=2,waypointArrival=1.5f;
         public float routeDeviationTolerance=.25f;
     }
     // ★ 新增：地形装载时一次建立陆地连通图；路径查询只用数组，不反复查询场景和碰撞体。
     public sealed class LandNavigationGraph
     {
         public readonly LandNavigationSettings Settings;public readonly PlanetTerrainData Terrain;public readonly int Width,Height;public readonly Vector3[] Points,Directions;public readonly bool[] Walkable;public readonly int[] Regions;private readonly byte[] _edges;
+        // ★ 新增：预计算海岸有符号距离场（正值=内陆安全距离米数，负值=距岸水域距离）与最近可通行陆地格索引，将近岸缓冲与落水脱困查询降为 O(1)。
+        public readonly float[] ShoreDistance;
+        public readonly int[] NearestDryCell;
+        public readonly float CellSpacingMeters;
         private struct ShoreSample
         {
             public Vector3 direction;
@@ -38,9 +43,84 @@ namespace DarwinPark.Planet
             for(int i=0;i<n;i++){var dir=PlanetTerrainSampler.DirectionFromUV((i%Width+.5f)/Width,(i/Width+.5f)/Height);Directions[i]=dir;float surface=PlanetCoordinate.SurfaceRadius(data,dir);Points[i]=dir*surface;Walkable[i]=HasDryClearance(dir,surface);}
             for(int i=0;i<n;i++)if(Walkable[i])for(int edge=0;edge<8;edge++){int next=Neighbour(i,edge);if(next<0||!Walkable[next])continue;if(Segment(Directions[i],Directions[next]))_edges[i]|=(byte)(1<<edge);}
             int region=0;var queue=new Queue<int>();for(int i=0;i<n;i++)if(Walkable[i]&&Regions[i]==0){Regions[i]=++region;queue.Enqueue(i);while(queue.Count>0){int node=queue.Dequeue();for(int e=0;e<8;e++)if(Linked(node,e)){int next=Neighbour(node,e);if(Regions[next]==0){Regions[next]=region;queue.Enqueue(next);}}}}
+            // ★ 新增：建图时一次多源 BFS 预计算海岸距离场与最近干地索引，避免运行时螺旋搜索与四向岸线探测。
+            CellSpacingMeters=Mathf.Max(0.5f,2f*Mathf.PI*_surfaceRadius/Mathf.Max(1,Width));
+            ShoreDistance=new float[n];
+            NearestDryCell=new int[n];
+            BuildShoreField(n,queue);
             _shoreSamples=new ShoreSample[8192];
             _motionClearance=settings.shoreClearance;
             if(generatedMesh)_motionCorridors=new LandMotionCorridors(data,_surfaceRadius,_slopeLimit,_motionClearance);
+        }
+
+        // ★ 新增：多源 BFS 计算海岸距离场（内陆正值、水域负值）及每个水域格的最近可通行干地格。
+        private void BuildShoreField(int n,Queue<int> queue)
+        {
+            const int MaxWaterDryRings=12;
+            var waterSteps=new int[n];
+            var visited=new bool[n];
+            bool hasWater=false;
+            for(int i=0;i<n;i++)
+            {
+                ShoreDistance[i]=Walkable[i]?9999f:-9999f;
+                NearestDryCell[i]=Walkable[i]?i:-1;
+                if(!Walkable[i])hasWater=true;
+            }
+            if(!hasWater)return;
+
+            // 1) 找出所有紧邻水域的海岸干地格作为多源 BFS 起点
+            queue.Clear();
+            for(int i=0;i<n;i++)
+            {
+                if(!Walkable[i])continue;
+                bool coastal=false;
+                for(int e=0;e<8;e++)
+                {
+                    int nb=Neighbour(i,e);
+                    if(nb>=0&&!Walkable[nb]){coastal=true;break;}
+                }
+                if(coastal)
+                {
+                    ShoreDistance[i]=0f;
+                    visited[i]=true;
+                    queue.Enqueue(i);
+                }
+            }
+
+            // 2) 向内陆传播正距离（使用真实球面点距，极区同样保守准确）
+            var dryQueue=new Queue<int>(queue);
+            while(dryQueue.Count>0)
+            {
+                int node=dryQueue.Dequeue();
+                float baseDist=ShoreDistance[node];
+                for(int e=0;e<8;e++)
+                {
+                    int next=Neighbour(node,e);
+                    if(next<0||!Walkable[next]||visited[next])continue;
+                    visited[next]=true;
+                    ShoreDistance[next]=baseDist+Vector3.Distance(Points[node],Points[next]);
+                    dryQueue.Enqueue(next);
+                }
+            }
+
+            // 3) 向水域传播最近干地索引与负海岸距离（最多 12 圈，覆盖原 6 圈脱困搜索的两倍范围）
+            while(queue.Count>0)
+            {
+                int node=queue.Dequeue();
+                int step=waterSteps[node];
+                if(step>=MaxWaterDryRings)continue;
+                int srcDry=NearestDryCell[node];
+                float baseDist=ShoreDistance[node];
+                for(int e=0;e<8;e++)
+                {
+                    int next=Neighbour(node,e);
+                    if(next<0||Walkable[next]||NearestDryCell[next]>=0)continue;
+                    NearestDryCell[next]=srcDry;
+                    waterSteps[next]=step+1;
+                    ShoreDistance[next]=baseDist-Vector3.Distance(Points[node],Points[next]);
+                    queue.Enqueue(next);
+                }
+            }
         }
 
         public bool ContainsDryMotionSweep(Vector3 start,Vector3 end,float bodyRadius)

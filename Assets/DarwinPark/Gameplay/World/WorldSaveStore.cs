@@ -39,6 +39,12 @@ using UnityEngine;
         public PopulationMaintenanceState maintenance;
         public DarwinPark.Entities.Simulation.MutationRoundSave mutationRounds;
         public DarwinPark.Entities.Simulation.CorpseCleanupSave corpseCleanup;
+        // ★ 新增：始祖与变异基因起源档案随世界持久化，旧档缺省时兼容为空。
+        public DarwinPark.Entities.Ecology.GlobalOriginArchiveSave geneOriginArchive;
+        // ★ 新增：扩展灾变（陨石/火山/极端气温）与灾害事件规则随世界持久化，旧档缺省兼容为空。
+        public DarwinPark.Planet.CatastrophicDisaster[] catastrophicDisasters;
+        public DarwinPark.Entities.Ecology.DisasterEventSave disasterEvents;
+        public DarwinPark.Entities.Ecology.PlayerLineageSave playerLineage;
 
         // ★ 适配：会话每次捕获生成新的实体、资源与规则记录。复制外壳和仍与编辑器共享的树即可冻结该代数据。
         internal WorldSaveData FreezeCapturedState()

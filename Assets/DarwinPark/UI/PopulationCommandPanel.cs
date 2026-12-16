@@ -32,6 +32,9 @@ namespace DarwinPark.UI
         private void Refresh()
         {
             if(_entity==null||_status==null)return;var population=_entity.GetComponent<PopulationBehavior>();if(population==null)return;
+            // ★ 新增：宿主处于控制寄生状态时，种群状态显示与指令被寄生控制取代。
+            if(EntityDiseaseHost.Read(_entity) is {ReplacesPopulationState:true} diseaseHost)
+            {_status.text=diseaseHost.PopulationOverrideLabel+"（原种群状态已被取代）";foreach(var button in _orders)button.interactable=false;_challenge.interactable=false;return;}
             bool blocked=GameInputGate.Blocked;bool leader=population.IsLeader;
             // ★ 适配：蚁群固定分工不再显示可用的狼群决斗/全群采集按钮。
             if(_entity.GetComponent<AntColonyMember>()?.Active==true)

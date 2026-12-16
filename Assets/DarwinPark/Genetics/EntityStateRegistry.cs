@@ -7,7 +7,7 @@ using UnityEngine;
 namespace DarwinPark.Genetics
 {
     // ★ 新增：注册的是行为类型接口，具体状态 ID、名称、阈值和关系全部来自 JSON。
-    public enum EntityStateBehavior { None,TerritoryPatrol,Hunt }
+    public enum EntityStateBehavior { None,TerritoryPatrol,Hunt,Diseased,ParasiteControl }
     [Serializable] public sealed class EntityStateCondition
     {
         public string kind,attributeId,comparison,geneId,geneStateId,rangeAttributeId;

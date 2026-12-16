@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using DarwinPark.Core;
 using DarwinPark.Entities.Ecology;
+using DarwinPark.Genetics;
 using DarwinPark.Genetics.Mutation;
 using UnityEngine;
 
@@ -19,6 +21,14 @@ namespace DarwinPark.Entities.Simulation
     {
         private static MutationRoundController _instance;private static MutationRoundSave _state=new();
         private static readonly List<DarwinEntity> Candidates=new();private static readonly Queue<string> Pending=new();
+        private static readonly List<EntityGeneController> BatchGenes=new();
+        private static readonly HashSet<EntityGeneController> BatchSeen=new();
+        private static GeneMutationSettings[] _batchSettings=Array.Empty<GeneMutationSettings>();
+        private static EntityGeneController.PureEvaluationInput[] _batchInputs=Array.Empty<EntityGeneController.PureEvaluationInput>();
+        private static EntityGeneController.PureEvaluationResult[] _batchResults=Array.Empty<EntityGeneController.PureEvaluationResult>();
+        private static bool[] _batchSucceeded=Array.Empty<bool>();
+        private static ulong[] _batchSeeds=Array.Empty<ulong>();
+        private static string[] _batchEntityHexIds=Array.Empty<string>();
         public static long Rounds=>_state.rounds;public static long Attempts=>_state.attempts;public static long Successes=>_state.successes;
         public static int LastPopulation=>_state.population;public static int LastSelected=>_state.selected;public static int Queued=>Pending.Count;
         public static void Ensure(GameObject owner)
@@ -45,12 +55,122 @@ namespace DarwinPark.Entities.Simulation
                 Candidates.Clear();
             }
             int budget=Mathf.FloorToInt(tuning.mutationAttemptsPerFrame);
+            if(budget<=0||Pending.Count==0)return;
+
+            var opt=SimulationOptimization.Current;
+            if(!opt.multicoreGeneEvaluation||budget<opt.geneParallelBatchThreshold||Pending.Count<opt.geneParallelBatchThreshold)
+            {
+                while(budget-->0&&Pending.Count>0)
+                {
+                    var entity=EcologyIdentity.Find(Pending.Dequeue());if(!Eligible(entity))continue;
+                    // ★ 新增：生存模式主控三代以内实体变异交由玩家干预弹窗决策，不静默结算。
+                    if(SurvivalMutationIntervention.TryInterceptMutation(entity))continue;
+                    var genes=entity.Genes;var settings=GeneMutationSettings.CreateDefault();AdaptiveMutationPressure.Apply(entity,settings);
+                    _state.attempts++;var result=GeneMutator.Mutate(genes.Genome,settings,entity.EnsureEntityHexId());
+                    if(result.Success){_state.successes++;GlobalGeneOriginArchive.ObserveEntityGenes(entity,result.Type.ToString());if(WorldAuthority.IsSurvival&&entity.HasTrait("survival_lineage"))PlayerUnlockedGeneArchive.ObserveEntity(entity,"谱系自然变异");}
+                    genes.Recalculate();
+                }
+                return;
+            }
+
+            // ★ 新增：达到并行阈值时分批收集 -> 多核并行突变与纯求值 -> 主线程按序提交，保持独立确定性随机数序列。
+            ParallelGeneEvaluator.WarmupCatalogs();
+            GeneEvolutionRules.Warmup();
+            GeneMutationSettings.Warmup();
+
+            BatchGenes.Clear();
+            BatchSeen.Clear();
+            int cap=Mathf.Min(budget,Pending.Count);
+            if(_batchSettings.Length<cap)
+            {
+                _batchSettings=new GeneMutationSettings[cap];
+                _batchInputs=new EntityGeneController.PureEvaluationInput[cap];
+                _batchResults=new EntityGeneController.PureEvaluationResult[cap];
+                _batchSucceeded=new bool[cap];
+                _batchSeeds=new ulong[cap];
+                _batchEntityHexIds=new string[cap];
+            }
+
+            ulong batchBaseSeed=DeterministicRng.Mix((ulong)_state.rounds+1UL,(ulong)_state.attempts+1UL);
+            int count=0;
             while(budget-->0&&Pending.Count>0)
             {
-                var entity=EcologyIdentity.Find(Pending.Dequeue());if(!Eligible(entity))continue;
-                var genes=entity.Genes;var settings=GeneMutationSettings.CreateDefault();settings.AdaptationGeneId=genes.EnvironmentGeneId;settings.AdaptationMutationChance=genes.EnvironmentMutationChance;settings.AdaptationTargetValue=genes.EnvironmentAdaptationTarget;
-                _state.attempts++;var result=GeneMutator.Mutate(genes.Genome,settings);if(result.Success)_state.successes++;genes.Recalculate();
+                var entity=EcologyIdentity.Find(Pending.Dequeue());
+                if(!Eligible(entity))continue;
+                // ★ 新增：生存模式主控三代以内实体变异交由玩家干预弹窗决策。
+                if(SurvivalMutationIntervention.TryInterceptMutation(entity))continue;
+                var genes=entity.Genes;
+                // 防御重复个体引用同一 Genome 造成并行竞态
+                if(!BatchSeen.Add(genes))
+                {
+                    var fallbackSettings=GeneMutationSettings.CreateDefault();
+                    AdaptiveMutationPressure.Apply(entity,fallbackSettings);
+                    _state.attempts++;
+                    var res=GeneMutator.Mutate(genes.Genome,fallbackSettings,entity.EnsureEntityHexId());
+                    if(res.Success)_state.successes++;
+                    genes.Recalculate();
+                    continue;
+                }
+
+                ulong seed=DeterministicRng.Mix(batchBaseSeed,(uint)count+1UL);
+                if(!genes.TryBeginGather(true,DeterministicRng.Mix(seed,0x9E3779B97F4A7C15UL),out var evalInput))
+                    continue;
+
+                var settings=GeneMutationSettings.CreateDefault();
+                AdaptiveMutationPressure.Apply(entity,settings);
+
+                _batchSettings[count]=settings;
+                _batchInputs[count]=evalInput;
+                _batchSeeds[count]=seed;
+                _batchEntityHexIds[count]=entity.EnsureEntityHexId();
+                BatchGenes.Add(genes);
+                count++;
             }
+            BatchSeen.Clear();
+
+            if(count==0)return;
+
+            var bSettings=_batchSettings;
+            var bInputs=_batchInputs;
+            var bResults=_batchResults;
+            var bSucceeded=_batchSucceeded;
+            var bSeeds=_batchSeeds;
+            var bHexIds=_batchEntityHexIds;
+
+            if(count<opt.geneParallelBatchThreshold)
+            {
+                for(int i=0;i<count;i++)
+                {
+                    var rng=new DeterministicRng(bSeeds[i]);
+                    bSucceeded[i]=GeneMutator.Mutate(bInputs[i].Genome,bSettings[i],ref rng,bHexIds[i]).Success;
+                    bResults[i]=EntityGeneController.EvaluatePure(in bInputs[i]);
+                }
+            }
+            else
+            {
+                Parallel.For(0,count,i=>
+                {
+                    var rng=new DeterministicRng(bSeeds[i]);
+                    bSucceeded[i]=GeneMutator.Mutate(bInputs[i].Genome,bSettings[i],ref rng,bHexIds[i]).Success;
+                    bResults[i]=EntityGeneController.EvaluatePure(in bInputs[i]);
+                });
+            }
+
+            for(int i=0;i<count;i++)
+            {
+                _state.attempts++;
+                if(bSucceeded[i])
+                {
+                    _state.successes++;
+                    var batchEntity=BatchGenes[i].GetComponent<DarwinEntity>();
+                    GlobalGeneOriginArchive.ObserveEntityGenes(batchEntity,"Mutation");
+                    if(WorldAuthority.IsSurvival&&batchEntity!=null&&batchEntity.HasTrait("survival_lineage"))
+                        PlayerUnlockedGeneArchive.ObserveEntity(batchEntity,"谱系自然变异");
+                }
+                BatchGenes[i].ApplyEvaluated(in bResults[i],in bInputs[i]);
+                bSettings[i]=null;
+            }
+            BatchGenes.Clear();
         }
         public static MutationRoundSave Capture()
         {var save=JsonUtility.FromJson<MutationRoundSave>(JsonUtility.ToJson(_state));save.pending=new List<string>(Pending);return save;}

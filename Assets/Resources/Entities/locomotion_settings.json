@@ -1,10 +1,10 @@
 {
   "hungerThreshold": 4,
   "attackReach": 0.5,
-  "attackInterval": 1,
+  "attackInterval": 1.6,
   "contactSenseRadius": 2,
-  "grazeDamage": 20,
-  "biteNutrition": 0.65,
+  "grazeDamage": 4.5,
+  "biteNutrition": 4.5,
   "killNutrition": 12,
   "wanderInterval": 6,
   "wanderDistance": 20,

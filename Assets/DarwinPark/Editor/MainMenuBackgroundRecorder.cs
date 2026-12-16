@@ -15,7 +15,7 @@ namespace DarwinPark.EditorTools
     [InitializeOnLoad] public sealed class MainMenuBackgroundRecorder
     {
         private static MainMenuBackgroundRecorder _active;
-        public int width=1920,height=1080,fps=24,seconds=12;
+        public int width=1920,height=1080,fps=30,seconds=12;
         private const string BatchKey="DarwinPark.MainMenuRecording";
         private static double _loadDeadline;
         private static bool _creating;

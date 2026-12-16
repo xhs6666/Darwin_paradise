@@ -28,7 +28,7 @@ namespace DarwinPark.UI
         private void Awake(){Instance=this;}
         public void Open(RandomSpawnPanel owner,bool rules=false)
         {
-            if(!WorldAuthority.CanEdit||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||GameInputGate.Blocked&&!Visible)return;
+            if(!WorldAuthority.CanSandboxEdit||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||GameInputGate.Blocked&&!Visible)return;
             if(!Visible)
             {
                 RuntimeDropdownDismissal.CloseOpenPopups();_running=ServiceLocator.Get<SimulationClock>().IsRunning;_blocked=GameInputGate.Blocked;

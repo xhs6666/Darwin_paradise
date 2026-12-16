@@ -1,14 +1,53 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using DarwinPark.Core;
 using UnityEngine;
 
 namespace DarwinPark.Genetics
 {
     public static class MorphologyExpression
     {
+        private static readonly ThreadLocal<Resolver> ThreadResolvers = new ThreadLocal<Resolver>(() => new Resolver());
+
         public static List<ExpressedPart> Resolve(Genome genome, GenomeEvaluation evaluation) =>
             new Resolver().Resolve(genome, evaluation, null);
+
+        // ★ 新增：工作线程本地复用形态解析器，允许安全地跨核心批量预解析部位组成。
+        public static List<ExpressedPart> ResolveThreadSafe(Genome genome, GenomeEvaluation evaluation, bool measureTiming = false) =>
+            ThreadResolvers.Value.Resolve(genome, evaluation, null, null, measureTiming);
+
+        public static void ResolveBatch(IReadOnlyList<Genome> genomes, IReadOnlyList<GenomeEvaluation> evaluations, List<ExpressedPart>[] outputs)
+        {
+            if (genomes == null || evaluations == null || outputs == null) return;
+            int count = Math.Min(genomes.Count, Math.Min(evaluations.Count, outputs.Length));
+            if (count == 0) return;
+
+            var opt = SimulationOptimization.Current;
+            if (!opt.multicoreGeneEvaluation || count < opt.geneParallelBatchThreshold)
+            {
+                var resolver = ThreadResolvers.Value;
+                for (int i = 0; i < count; i++)
+                    outputs[i] = genomes[i] != null && evaluations[i] != null
+                        ? resolver.Resolve(genomes[i], evaluations[i], null, null, true)
+                        : null;
+                return;
+            }
+
+            MorphologyRegistry.Warmup();
+            // 预暖 CatalogStamps 避免首批多线程并发写入 Capture 字符串表
+            _ = MorphologyRegistry.Capture();
+
+            Parallel.For(0, count, i =>
+            {
+                var g = genomes[i];
+                var e = evaluations[i];
+                outputs[i] = g != null && e != null ? ThreadResolvers.Value.Resolve(g, e, null, null, false) : null;
+            });
+        }
 
         // Each view retains the inputs and result of its last successful expression.
         public sealed class Cache
@@ -34,6 +73,9 @@ namespace DarwinPark.Genetics
             private readonly Stack<List<(PartModifier rule, float factor)>> _modifierLists = new();
 
             public List<ExpressedPart> Resolve(Genome genome, GenomeEvaluation evaluation, Cache cache, SavedBodyComposition saved = null)
+                => Resolve(genome, evaluation, cache, saved, true);
+
+            internal List<ExpressedPart> Resolve(Genome genome, GenomeEvaluation evaluation, Cache cache, SavedBodyComposition saved, bool measureTiming)
             {
                 var catalog = MorphologyRegistry.Settings;
                 var body=MorphologyRegistry.Body(genome.BodyPlanId);
@@ -42,6 +84,11 @@ namespace DarwinPark.Genetics
                 _overrides.Clear();
                 foreach (var gene in evaluation.Genes)
                     if (gene.IsActive) _active.Add(gene.Definition.Id);
+                // ★ 修复：纯自养实体（具备光合/矿质/水中自养且无异养基因）不表达眼睛、口器、动物头部等异养感官部位。
+                bool isPureAutotroph = (_active.Contains("gene_photosynthesis") ||
+                                        _active.Contains("gene_mineral_autotrophy") ||
+                                        _active.Contains("gene_aquatic_autotrophy")) &&
+                                       !_active.Contains("gene_heterotrophy");
                 foreach(var slot in body.ConditionalSlots)
                     if(MorphologyRegistry.IsActive(slot.activation,evaluation))_inputs.Add((slot,0,0));
                 if(body.stateModifiers!=null)
@@ -53,6 +100,7 @@ namespace DarwinPark.Genetics
                     if (!gene.IsActive) continue;
                     foreach (var binding in gene.Definition.PartBindings)
                     {
+                        if (isPureAutotroph && IsAnimalFacialSlot(binding.slotId)) continue;
                         if ((!string.IsNullOrEmpty(binding.stateId) && binding.stateId != gene.State?.StateId) ||
                             !Applies(binding.requireGene, binding.forbidGene)||
                             body.SlotsById.TryGetValue(binding.slotId,out var slot)&&
@@ -66,12 +114,28 @@ namespace DarwinPark.Genetics
                     }
                     if (gene.Definition.BodyColorWeight > 0 && gene.State != null)
                         _inputs.Add((gene.State, gene.EffectiveStrength, gene.Definition.BodyColorWeight * gene.Gene.CopyStrength));
+                    // ★ 新增：多值肤色基因的各部件 RGB 数值纳入形态缓存键，任一通道变化均触发网格重建。
+                    if (SkinColorGene.IsMultiPartColor(gene.Definition) && gene.Gene?.PartColorValues != null)
+                    {
+                        var colorValues = gene.Gene.PartColorValues;
+                        for (int ci = 0; ci < colorValues.Count; ci++)
+                        {
+                            var cv = colorValues[ci];
+                            _inputs.Add((gene.Gene, cv.r, cv.g));
+                            _inputs.Add((cv.slotId ?? string.Empty, cv.b, ci));
+                        }
+                    }
                 }
                 foreach (string attribute in catalog.EfficiencyAttributes)
                 {
                     evaluation.Attributes.TryGetValue(attribute, out float value);
                     _inputs.Add((attribute, value, 0));
                 }
+                // ★ 新增：将实体表达体型按 0.1 量化分桶纳入形态缓存键，既让各部位尺寸随个体体型动态变化，又保持高网格复用率。
+                evaluation.Attributes.TryGetValue("sys_size", out float rawSysSize);
+                if (rawSysSize <= 0f) rawSysSize = 1f;
+                float sizePartFactor = Mathf.Clamp(Mathf.Round(Mathf.Pow(rawSysSize, 0.45f) * 10f) / 10f, 0.7f, 1.4f);
+                _inputs.Add(("sys_size_bucket", sizePartFactor, 0));
                 foreach (var change in genome.BodyOverrides)
                     _overrides.Add((change.slotId, change.scale, change.position, change.rotation));
 
@@ -80,7 +144,7 @@ namespace DarwinPark.Genetics
                     return cache.Parts;
 
                 var parts = saved?.Parts != null && saved.Key == CompositionKey(genome.BodyPlanId)
-                    ? saved.Parts : Assemble(body, evaluation);
+                    ? saved.Parts : Assemble(body, evaluation, measureTiming);
                 if (cache != null)
                 {
                     cache.Catalog = catalog;
@@ -142,6 +206,20 @@ namespace DarwinPark.Genetics
                             Number(color.r);Number(color.g);Number(color.b);Number(color.a);Number(input.second);
                             break;
                         case string attribute: Add(4);Text(attribute);Number(input.first);break;
+                        case GeneInstance skinGene:
+                            Add(7);
+                            if (skinGene.PartColorValues != null)
+                            {
+                                Add(skinGene.PartColorValues.Count);
+                                foreach (var cv in skinGene.PartColorValues)
+                                {
+                                    Text(cv.slotId);
+                                    Number(cv.r);
+                                    Number(cv.g);
+                                    Number(cv.b);
+                                }
+                            }
+                            break;
                     }
                 }
                 Add(5);
@@ -149,6 +227,9 @@ namespace DarwinPark.Genetics
                 {Text(change.slot);Vector(change.scale);Vector(change.position);Vector(change.rotation);}
                 return unchecked((long)hash);
             }
+
+            private static bool IsAnimalFacialSlot(string slotId) =>
+                slotId == "eye_left" || slotId == "eye_right" || slotId == "head" || slotId == "mouth";
 
             private bool Applies(string required, string forbidden) =>
                 (string.IsNullOrEmpty(required) || _active.Contains(required)) &&
@@ -162,9 +243,9 @@ namespace DarwinPark.Genetics
                 return true;
             }
 
-            private List<ExpressedPart> Assemble(BodyDefinition body, GenomeEvaluation evaluation)
+            private List<ExpressedPart> Assemble(BodyDefinition body, GenomeEvaluation evaluation, bool measureTiming)
             {
-                using var performance = Core.PerformanceTimings.Measure(Core.PerformanceTimings.Area.BodyResolve);
+                using var performance = measureTiming ? Core.PerformanceTimings.Measure(Core.PerformanceTimings.Area.BodyResolve) : default;
                 _requested.Clear();
                 _placed.Clear();
                 foreach (var list in _modifiers.Values)
@@ -176,6 +257,15 @@ namespace DarwinPark.Genetics
                 _requested.Add("body", body.SlotsById["body"].partId);
                 Color mixed = Color.clear;
                 float weight = 0;
+                GeneInstance activeSkinColorGene = null;
+                foreach (var geneEval in evaluation.Genes)
+                {
+                    if (geneEval.IsActive && SkinColorGene.IsMultiPartColor(geneEval.Definition))
+                    {
+                        activeSkinColorGene = geneEval.Gene;
+                        break;
+                    }
+                }
                 foreach (var input in _inputs)
                 {
                     switch (input.source)
@@ -216,13 +306,16 @@ namespace DarwinPark.Genetics
                             _requested.TryAdd(slot.parent,parent.partId);
                     }
                 }
+                evaluation.Attributes.TryGetValue("sys_size", out float assembleSize);
+                if (assembleSize <= 0f) assembleSize = 1f;
+                float partSizeScale = Mathf.Clamp(Mathf.Round(Mathf.Pow(assembleSize, 0.45f) * 10f) / 10f, 0.7f, 1.4f);
                 var result = new List<ExpressedPart>(_requested.Count);
                 foreach (var slot in body.slots)
                 {
                     if (!_requested.TryGetValue(slot.id, out string id)) continue;
                     if(!string.IsNullOrEmpty(slot.parent)&&!_placed.ContainsKey(slot.parent))continue;
                     var definition = MorphologyRegistry.Part(id);
-                    Vector3 scale = slot.scale;
+                    Vector3 scale = slot.scale * partSizeScale;
                     if (_modifiers.TryGetValue(slot.id, out var modifiers))
                     {
                         foreach (var (rule, factor) in modifiers)
@@ -246,6 +339,9 @@ namespace DarwinPark.Genetics
                         color = Color.Lerp(color, definition.ParsedEfficientColor, Mathf.Clamp01(efficiency / definition.efficiencyMaximum));
                     }
                     if (slot.id == "body" && weight > 0) color = mixed / weight;
+                    // ★ 新增：多值肤色基因按部件槽位覆盖对应的 RGB 颜色。
+                    if (activeSkinColorGene != null && SkinColorGene.TryGetPartColor(activeSkinColorGene, slot.id, out Color skinColor))
+                        color = skinColor;
                     if(modifiers!=null)foreach(var (rule,factor) in modifiers)
                         if(rule.parameter=="colorBrightness")color=new Color(color.r*factor,color.g*factor,color.b*factor,color.a);
 
@@ -281,6 +377,26 @@ namespace DarwinPark.Genetics
                     }
                     _placed.Add(slot.id, part);
                     result.Add(part);
+                }
+                // ★ 适配：木本植物优先使用树木形态；其余纯自养固着实体使用草本植物形态。
+                if (WoodyPlantMorphology.IsWoodyPlant(_active))
+                    WoodyPlantMorphology.Apply(result, evaluation, activeSkinColorGene);
+                else if (HerbaceousPlantMorphology.IsSessileAutotroph(_active))
+                    HerbaceousPlantMorphology.Apply(result, evaluation, activeSkinColorGene);
+                // ★ 新增：在主线程形态解析时同步肤色基因的部件列表，使基因值数量严格等于 3 * 可见部件数。
+                if (activeSkinColorGene != null && measureTiming)
+                {
+                    var visibleSlots = new List<string>(result.Count);
+                    var partIds = new Dictionary<string, string>(result.Count, StringComparer.Ordinal);
+                    for (int i = 0; i < result.Count; i++)
+                    {
+                        var p = result[i];
+                        var partDef = MorphologyRegistry.Part(p.partId);
+                        if (partDef != null && partDef.hidden) continue;
+                        visibleSlots.Add(p.slotId);
+                        partIds[p.slotId] = p.partId;
+                    }
+                    SkinColorGene.SyncWithSlots(activeSkinColorGene, visibleSlots, partIds, randomizeNew: false);
                 }
                 return result;
             }

@@ -6,26 +6,30 @@
   // 仅新建世界投放一次；不对读档、灭绝或比例不足自动补员。
   "initialPopulation": 10,
   // 以下三个年限为参考基因的游戏年；365游戏天为1年，默认1天=10模拟秒。
-  "maturityYears": 5,
-  "elderYears": 35,
-  "lifespanYears": 45,
+  // ★ 适配：统一繁殖成长与实时生态交互的时间尺度，让新生代可在单局 30~60 分钟内成年并完成代际更替。
+  "maturityYears": 0.3,
+  "elderYears": 2.5,
+  "lifespanYears": 3.5,
   // 实际有效成长/衰老属性相对此基准缩放，个体与合并结算采用同一速度。
   "referenceGrowthSpeed": 1.8,
   "referenceAgingSpeed": 1.8,
-  // 以下孕育值为游戏天；最小/最大值限制新孕育，15到360天。
-  "minimumGestationDays": 15,
-  "maximumGestationDays": 360,
-  "producerGestationDays": 180,
-  "consumerGestationDays": 270,
-  "queenGestationDays": 90,
-  // 孕育15～360游戏天，产后间隔以游戏年计；不凭空补充实体。
-  "postpartumYears": 9,
-  // 王后产后间隔和工匠成年时间使用游戏天，普通实体产后间隔使用游戏年。
-  "queenCooldownDays": 180,
-  "workerMaturityDays": 30,
+  // 以下孕育值为游戏天；最小/最大值限制新孕育，6到90天。
+  "minimumGestationDays": 6,
+  "maximumGestationDays": 90,
+  "producerGestationDays": 15,
+  "consumerGestationDays": 14,
+  "queenGestationDays": 15,
+  // 产后冷却区分生产者（15天）与消费者（16天），配合双向生态调节使消费者稳态维持在健康比例。
+  "postpartumYears": 0.12,
+  "producerPostpartumDays": 15,
+  "consumerPostpartumDays": 16,
+  // 王后产后间隔、工匠与移动消费者幼年成年时间使用游戏天。
+  "queenCooldownDays": 30,
+  "workerMaturityDays": 12,
+  "consumerMaturityDays": 45,
   // 自然年限下按此参考日长换算慢性失血，饥饿与温度伤害随日长调整，溺水和战斗仍实时结算。
   "chronicStressReferenceSecondsPerDay": 1,
-  // 种源模板ID，来自生态模板库；移动先驱也能自养，避免初始没有猎物时断粮。
+  // 种源模板ID，来自生态模板库；移动先驱使用默认异养移动模板，避免会行动类实体携带自养基因。
   "producerTemplate": "producer",
-  "mobileTemplate": "pioneer_mobile"
+  "mobileTemplate": "mobile"
 }

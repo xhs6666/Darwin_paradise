@@ -141,14 +141,28 @@ namespace DarwinPark.Genetics
         public static void ApplyInfluences(GeneDefinition definition)
         {
             foreach(var edge in Active.edges.Where(e=>e.from==definition.Id&&(e.kind=="suppress"||e.kind=="promote")))
-                definition.SuppressionRules.Add(new GeneSuppressionRule{TargetGeneId=edge.to,Coefficient=(edge.kind=="promote"?-1:1)*edge.value});
+            {
+                float coefficient=(edge.kind=="promote"?-1:1)*edge.value;
+                // ★ 适配：若 JSON 与基因树同有对同一目标的抑制/促进边，以基因树配置覆盖而不重复累加。
+                int existing=definition.SuppressionRules.FindIndex(r=>r.TargetGeneId==edge.to);
+                if(existing>=0)definition.SuppressionRules[existing]=new GeneSuppressionRule{TargetGeneId=edge.to,Coefficient=coefficient};
+                else definition.SuppressionRules.Add(new GeneSuppressionRule{TargetGeneId=edge.to,Coefficient=coefficient});
+            }
         }
+        // ★ 适配：按基因优先级决定冲突时的变异顺序。
         public static string Successor(string id,string kind,float sourceValue=float.NaN,Genome genome=null)
-        {
-            var edges=Active.edges.Where(e=>e.from==id&&e.kind==kind&&e.value>0&&GeneEvolutionRules.Allows(id,e.to,kind,sourceValue,genome)).ToArray();
-            float sum=edges.Sum(e=>e.value); if(sum<=0)return null;
-            float roll=UnityEngine.Random.value*sum;
-            foreach(var edge in edges){roll-=edge.value;if(roll<=0)return edge.to;}return edges.Last().to;
-        }
+            => PriorityMutationResolver.SelectByPriority(Active.edges, id, kind, sourceValue, genome);
+
+        // ★ 新增：多线程确定性后继边采样重载，不调用 UnityEngine.Random 且消除数组/LINQ 分配。
+        // ★ 适配：按基因优先级决定冲突时的变异顺序。
+        public static string Successor(string id, string kind, ref DeterministicRng rng, float sourceValue = float.NaN, Genome genome = null)
+            => PriorityMutationResolver.SelectByPriority(Active.edges, id, kind, sourceValue, genome, ref rng);
+
+        // ★ 适配：复制变异出更多基因时，同时按优先级判定共同下级出错分支与正常进化分支。
+        public static string DuplicateSuccessor(string id, float sourceValue = float.NaN, Genome genome = null)
+            => PriorityMutationResolver.SelectDuplicateTarget(Active.edges, id, sourceValue, genome);
+
+        public static string DuplicateSuccessor(string id, ref DeterministicRng rng, float sourceValue = float.NaN, Genome genome = null)
+            => PriorityMutationResolver.SelectDuplicateTarget(Active.edges, id, sourceValue, genome, ref rng);
     }
 }

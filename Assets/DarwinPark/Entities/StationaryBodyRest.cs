@@ -44,7 +44,7 @@ namespace DarwinPark.Entities
             if(!Contacts.TryGetValue(body,out var record)){record=new Contact();Contacts.Add(body,record);}
             // ★ 适配：地形重建或星球参数变化后也须唤醒，不能让旧休眠实体悬在新地表上方。
             record.builder=builder;record.data=builder.Data;record.radius=builder.radius;record.heightScale=builder.heightScale;
-            record.position=body.position;record.planet=planet;record.matrix=planet.localToWorldMatrix;record.ground=ground as MeshCollider;record.mesh=record.ground!=null?record.ground.sharedMesh:null;record.genes=genes;record.revision=genes.LogicRevision;record.zeroBaseSpeed=genes.Evaluation==null||!genes.Evaluation.Attributes.TryGetValue("moveSpeed",out float basic)||basic<=0;body.Sleep();
+            record.position=body.position;record.planet=planet;record.matrix=planet.localToWorldMatrix;record.ground=ground as MeshCollider;record.mesh=record.ground!=null?record.ground.sharedMesh:null;record.genes=genes;record.revision=genes.LogicRevision;record.zeroBaseSpeed=genes.Capabilities.BaseMoveSpeed<=0;body.Sleep();
         }
         public static void Remove(Rigidbody body){if(body!=null)Contacts.Remove(body);}
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] public static void Clear()=>Contacts.Clear();

@@ -26,6 +26,8 @@ namespace DarwinPark.Entities.Logic
         private bool _wantedFood, _wasStarving;
         private ForagingActivity _foragingActivity;
         private float _speed;
+        private float _attackDamage;
+        private int _attackRevision = -1;
         private float _wanderTimer;
         private Vector3 _wanderPoint;
         // ★ 适配：自主追逐经全局陆地路线，不改变玩家手动输入。
@@ -231,6 +233,8 @@ namespace DarwinPark.Entities.Logic
         private void TryBite(EntityStats stats, bool graze)
         {
             if (_target == null || _controller.AttackCooldown > 0) return;
+            if(_attackRevision!=_controller.LogicRevision){_attackRevision=_controller.LogicRevision;_attackDamage=_controller.GetAttribute("attack");}
+            if(_attackDamage<=0)return;
             // ★ 修复（防Bug回归）：手动攻击、群体命令和缓存猎物同样不得捕食更大体型。
             if(!PredationSizePolicy.Allows(_controller,_target)){_target=null;return;}
             var otherStats = _target.GetComponent<EntityStats>();
@@ -238,7 +242,7 @@ namespace DarwinPark.Entities.Logic
             float gap = EntityCombat.Gap(_controller.transform.position,_target.transform.position,a,b);
             float reach=_settings.attackReach;
             if (gap > reach || otherStats == null || !otherStats.TryGet("health",out float health) || health <= 0) return;
-            float damage = graze ? Mathf.Min(_settings.grazeDamage,_controller.GetAttribute("attack")) : _controller.GetAttribute("attack");
+            float damage = graze ? Mathf.Min(_settings.grazeDamage,_attackDamage) : _attackDamage;
             if (damage <= 0) return;
             _controller.AttackCooldown = _settings.attackInterval;
             // ★ 适配：仅致死结算产生可吸收营养，非致死伤害不会凭空增加食物。

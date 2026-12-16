@@ -30,12 +30,24 @@ namespace DarwinPark.UI
                 case "gene":
                     if(!EcologyQueries.Alive(entity)||!LanSession.Finite(command.value))return false;
                     var gene=entity.Genes.Genome.Find(command.gene);if(gene==null)return false;
-                    gene.Value=Mathf.Clamp(command.value,0,100);
+                    if(!string.IsNullOrEmpty(command.parameter))
+                    {
+                        int sep=command.parameter.LastIndexOf(':');
+                        if(sep<=0||!int.TryParse(command.parameter.Substring(sep+1),out int channel))return false;
+                        if(!SkinColorGene.SetChannel(gene,command.parameter.Substring(0,sep),channel,command.value))return false;
+                    }
+                    else
+                    {
+                        gene.Value=Mathf.Clamp(command.value,0,100);
+                        if(SkinColorGene.IsMultiPartColor(gene.DefinitionId))SkinColorGene.SyncHeadRedFromValue(gene);
+                    }
                     OptionalComponent.Read<AntColonyMember>(entity)?.AcceptManualGeneEdit();
                     entity.Genes.Recalculate();return true;
                 case "addGene":
                     if(!EcologyQueries.Alive(entity)||entity.Genes.Genome.Genes.Count>=LanSettings.Current.maximumGenomeGenes)return false;var definition=GeneDatabase.All.FirstOrDefault(g=>g.Id==command.gene);if(definition==null)return false;
-                    entity.Genes.Genome.Add(GeneInstance.Create(definition.Id,50,definition.Tier));entity.Genes.Recalculate();return true;
+                    var createdGene=GeneInstance.Create(definition.Id,50,definition.Tier);
+                    if(SkinColorGene.IsMultiPartColor(definition))SkinColorGene.InitializeForGenome(createdGene,entity.Genes.Genome,true);
+                    entity.Genes.Genome.Add(createdGene);entity.Genes.Recalculate();return true;
                 case "rename":
                     if(!EcologyQueries.Alive(entity))return false;entity.Rename(string.IsNullOrWhiteSpace(command.name)?entity.Genes.GetRandomName():command.name.Trim().Substring(0,Mathf.Min(command.name.Trim().Length,64)));return true;
                 case "populationFavorite":

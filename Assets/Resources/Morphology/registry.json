@@ -19,7 +19,11 @@
     "exchange_basic",
     "parasite_basic",
     "gill_basic",
-    "uterus_internal"
+    "uterus_internal",
+    "herb_stem_basic",
+    "tree_trunk_basic",
+    "canopy_cone_basic",
+    "canopy_cluster_basic"
   ],
   "bodies": [
     "organism_basic"

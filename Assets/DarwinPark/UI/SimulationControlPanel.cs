@@ -210,6 +210,9 @@ namespace DarwinPark.UI
             _page3Container=UIFactory.NewRect("Page3",contentArea.transform);
             UIFactory.Stretch((RectTransform)_page3Container.transform);
             _page3Container.AddComponent<WeatherDisasterPanel>().Build();
+            // ★ 新增：灾害页独立「灾害事件系统」卡片。
+            var disasterEvents=UIFactory.NewRect("DisasterEventCard",_page3Container.transform);
+            disasterEvents.AddComponent<DisasterEventCardUI>();
             _page3Container.SetActive(false);
 
             // ★ 新增：全地图统计是只读公共信息，独立于两页创造/管理权限，成员也可筛选查看。
@@ -217,6 +220,8 @@ namespace DarwinPark.UI
             statistics.AddComponent<MapEntityStatisticsUI>();
             // ★ 适配：规则独立卡片位于第一页，不改变统计/筛选和第二页种群档案布局。
             var rules=UIFactory.NewRect("SimulationRules",_page1Container.transform);rules.AddComponent<SimulationRulesPanel>();
+            // ★ 新增：第一页独立「全局统计」卡片，自由/生存模式统一可见。
+            var globalStats=UIFactory.NewRect("GlobalEntityStatisticsCard",_page1Container.transform);globalStats.AddComponent<GlobalEntityStatisticsCardUI>();
             // ★ 新增：地图独占第一页右侧，原控件路径不变；统计/规则继续在剩余宽度中自适应。
             var globe=UIFactory.NewRect("GlobeMinimap",contentArea.transform,typeof(Image));_minimap=globe.AddComponent<PlanetGlobeMinimap>();
             _page1Container.GetComponent<RectTransform>().offsetMax=new Vector2(-_minimap.ReservedWidth,0);
@@ -228,7 +233,8 @@ namespace DarwinPark.UI
         {
             // ★ 修复（防Bug回归）：分页必须同时结束根 Canvas 上的弹窗和投放模式。
             PlacementQuantityPopup.CloseAll();EntityPlacementTool.Instance?.CancelPlacement();DestroyMenus();
-            // ★ 适配：页面切换与创造权限分离，创造控件单独屏蔽。
+            // ★ 适配：页面切换与创造权限分离，生存模式关闭灾害页。
+            if(targetPage==2&&!WorldAuthority.CanSandboxEdit)targetPage=0;
             _currentPage = Mathf.Clamp(targetPage, 0, 2);
             _page1Container.SetActive(_currentPage == 0);
             _page2Container.SetActive(_currentPage == 1);
@@ -337,8 +343,17 @@ namespace DarwinPark.UI
                     FindFirstObjectByType<PlanetWeatherVisuals>()?.ToggleCameraFill();
             }
             if(_currentSelectedLayer=="layer_population"&&!PopulationRangeLayer.Visible)SetLayer("default");
-            // ★ 适配：普通成员看不到创造页，作弊权限撤回后立即关闭修改弹窗。
-            if(_uiBuilt)_authorityView?.Apply(WorldAuthority.CanEdit,DestroyMenus);
+            // ★ 适配：普通成员与生存模式看不到沙盒放置/参数编辑控件，且生存模式隐藏灾害页签。
+            if(_uiBuilt)
+            {
+                _authorityView?.Apply(WorldAuthority.CanEdit,WorldAuthority.CanSandboxEdit,DestroyMenus);
+                if(_pageTabs.Length>2&&_pageTabs[2]!=null)
+                {
+                    bool allowDisaster=WorldAuthority.CanSandboxEdit;
+                    if(_pageTabs[2].gameObject.activeSelf!=allowDisaster)_pageTabs[2].gameObject.SetActive(allowDisaster);
+                    if(!allowDisaster&&_currentPage==2)SwitchPage(0);
+                }
+            }
             if(Input.GetKeyDown(KeyCode.Escape))DestroyMenus();
             // ★ 修复：万一底部栏被外部脚本/场景切换销毁，自动重建，而不是永久消失。
             if (_uiBuilt && _bottomPanel == null && _uiRoot != null)

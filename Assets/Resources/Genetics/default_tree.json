@@ -1,221 +1,202 @@
 {
   "version": 1,
   "nutritionVersion": 1,
+  "parthenogenesisVersion": 1,
+  "multipleBirthVersion": 1,
+  "observationVersion": 1,
+  "contentEpoch": 2,
   "nodes": [
-    {"id":"gene_swimming","position":{"x":480,"y":960},"error":true},
     {
-      "id": "gene_nutrient_utilization",
-      "position": {
-        "x": 250,
-        "y": 810
-      },
+      "id": "gene_locomotion",
+      "position": { "x": 40, "y": 40 },
+      "error": false
+    },
+    {
+      "id": "gene_swimming",
+      "position": { "x": 300, "y": 40 },
       "error": true
     },
     {
-      "id": "gene_growth",
-      "position": {
-        "x": 30,
-        "y": 620
-      },
-      "error": false
-    },
-    {
-      "id": "gene_nutrition",
-      "position": {
-        "x": 250,
-        "y": 620
-      },
-      "error": false
-    },
-    {
-      "id": "gene_environment",
-      "position": {
-        "x": 470,
-        "y": 620
-      },
-      "error": false
-    },
-    {
-      "id": "gene_storage",
-      "position": {
-        "x": 30,
-        "y": 710
-      },
-      "error": false
-    },
-    {
-      "id": "gene_repair",
-      "position": {
-        "x": 250,
-        "y": 710
-      },
-      "error": false
-    },
-    {
-      "id": "gene_locomotion",
-      "position": {
-        "x": 30,
-        "y": 30
-      },
-      "error": false
-    },
-    {
       "id": "gene_territory",
-      "position": {
-        "x": 250,
-        "y": 30
-      },
+      "position": { "x": 300, "y": 170 },
       "error": true
     },
     {
       "id": "gene_population",
-      "position": {
-        "x": 480,
-        "y": 30
-      },
+      "position": { "x": 300, "y": 320 },
+      "error": false
+    },
+    {
+      "id": "gene_observation",
+      "position": { "x": 40, "y": 180 },
+      "error": false
+    },
+    {
+      "id": "gene_nervous_system",
+      "position": { "x": 40, "y": 320 },
+      "error": false
+    },
+    {
+      "id": "gene_growth",
+      "position": { "x": 640, "y": 40 },
+      "error": false
+    },
+    {
+      "id": "gene_repair",
+      "position": { "x": 640, "y": 180 },
       "error": false
     },
     {
       "id": "gene_reproduction",
-      "position": {
-        "x": 30,
-        "y": 260
-      },
+      "position": { "x": 980, "y": 40 },
       "error": false
     },
     {
+      "id": "gene_multiple_birth",
+      "position": { "x": 1320, "y": 40 },
+      "error": true
+    },
+    {
       "id": "gene_asexual",
-      "position": {
-        "x": 250,
-        "y": 200
-      },
+      "position": { "x": 850, "y": 180 },
       "error": false
     },
     {
       "id": "gene_sexual",
-      "position": {
-        "x": 250,
-        "y": 320
-      },
+      "position": { "x": 1100, "y": 180 },
       "error": false
     },
     {
-      "id": "gene_sex_determination",
-      "position": {"x": 440, "y": 420},
-      "error": false
+      "id": "gene_parthenogenesis",
+      "position": { "x": 1360, "y": 180 },
+      "error": true
+    },
+    {
+      "id": "gene_parasitic",
+      "position": { "x": 640, "y": 320 },
+      "error": true
     },
     {
       "id": "gene_oviparous",
-      "position": {
-        "x": 480,
-        "y": 300
-      },
+      "position": { "x": 890, "y": 320 },
       "error": false
     },
     {
       "id": "gene_viviparous",
-      "position": {
-        "x": 480,
-        "y": 420
-      },
+      "position": { "x": 1120, "y": 320 },
       "error": false
     },
     {
-      "id": "gene_parasitic",
-      "position": {
-        "x": 710,
-        "y": 300
-      },
-      "error": true
-    },
-    {
-      "id": "gene_heterotrophy",
-      "position": {
-        "x": 710,
-        "y": 620
-      },
+      "id": "gene_sex_determination",
+      "position": { "x": 1350, "y": 320 },
       "error": false
     },
     {
-      "id": "gene_scavenging",
-      "position": {
-        "x": 950,
-        "y": 620
-      },
+      "id": "gene_microorganism",
+      "position": { "x": 1620, "y": 40 },
+      "error": false
+    },
+    {
+      "id": "gene_host_parasitism",
+      "position": { "x": 1620, "y": 180 },
+      "error": false
+    },
+    {
+      "id": "gene_storage",
+      "position": { "x": 40, "y": 490 },
+      "error": false
+    },
+    {
+      "id": "gene_nutrient_utilization",
+      "position": { "x": 300, "y": 490 },
       "error": true
     },
     {
-      "id": "gene_parthenogenesis",
-      "position": {
-        "x": 710,
-        "y": 420
-      },
-      "error": true
+      "id": "gene_environment",
+      "position": { "x": 40, "y": 630 },
+      "error": false
     },
     {
-      "id": "gene_multiple_birth",
-      "position": {
-        "x": 270,
-        "y": 380
-      },
-      "error": true
+      "id": "gene_aquatic_respiration",
+      "position": { "x": 40, "y": 770 },
+      "error": false
     },
     {
-      "id": "gene_observation",
-      "position": {
-        "x": 30,
-        "y": 430
-      },
+      "id": "gene_nutrition",
+      "position": { "x": 660, "y": 490 },
       "error": false
     },
     {
       "id": "gene_photosynthesis",
-      "position": {
-        "x": 400,
-        "y": 500
-      }
+      "position": { "x": 420, "y": 630 },
+      "error": false
     },
     {
       "id": "gene_mineral_autotrophy",
-      "position": {
-        "x": 560,
-        "y": 500
-      }
+      "position": { "x": 660, "y": 630 },
+      "error": false
     },
     {
-      "id": "gene_nervous_system",
-      "position": {
-        "x": 720,
-        "y": 500
-      }
+      "id": "gene_heterotrophy",
+      "position": { "x": 920, "y": 630 },
+      "error": false
+    },
+    {
+      "id": "gene_scavenging",
+      "position": { "x": 1180, "y": 630 },
+      "error": true
     },
     {
       "id": "gene_feeding_preference",
-      "position": {
-        "x": 880,
-        "y": 500
-      }
+      "position": { "x": 760, "y": 770 },
+      "error": false
     },
     {
       "id": "gene_nutrient_parasitism",
-      "position": {
-        "x": 1040,
-        "y": 500
-      }
+      "position": { "x": 1000, "y": 770 },
+      "error": false
     },
     {
-      "id": "gene_aquatic_respiration",
-      "position": {
-        "x": 1200,
-        "y": 500
-      }
+      "id": "gene_aquatic_autotrophy",
+      "position": { "x": 420, "y": 770 },
+      "error": true
+    },
+    {
+      "id": "gene_skin_color",
+      "position": { "x": -220, "y": 340 },
+      "error": true
+    },
+    {
+      "id": "gene_woody_trunk",
+      "position": { "x": 180, "y": 920 },
+      "error": false
+    },
+    {
+      "id": "gene_canopy_branching",
+      "position": { "x": 40, "y": 1060 },
+      "error": false
+    },
+    {
+      "id": "gene_fruit_seed",
+      "position": { "x": 320, "y": 1060 },
+      "error": false
+    },
+    {
+      "id": "gene_immune",
+      "position": { "x": 460, "y": 180 },
+      "error": false
     }
   ],
   "edges": [
-    {"from":"gene_locomotion","to":"gene_swimming","kind":"error","value":100},
     {
-      "from": "gene_storage",
-      "to": "gene_nutrient_utilization",
+      "from": "gene_locomotion",
+      "to": "gene_swimming",
+      "kind": "error",
+      "value": 100
+    },
+    {
+      "from": "gene_locomotion",
+      "to": "gene_territory",
       "kind": "error",
       "value": 100
     },
@@ -224,6 +205,30 @@
       "to": "gene_population",
       "kind": "evolution",
       "value": 100
+    },
+    {
+      "from": "gene_storage",
+      "to": "gene_nutrient_utilization",
+      "kind": "error",
+      "value": 100
+    },
+    {
+      "from": "gene_environment",
+      "to": "gene_aquatic_respiration",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_locomotion",
+      "to": "gene_skin_color",
+      "kind": "error",
+      "value": 30
+    },
+    {
+      "from": "gene_environment",
+      "to": "gene_skin_color",
+      "kind": "error",
+      "value": 30
     },
     {
       "from": "gene_reproduction",
@@ -238,9 +243,9 @@
       "value": 100
     },
     {
-      "from": "gene_sexual",
-      "to": "gene_sex_determination",
-      "kind": "evolution",
+      "from": "gene_reproduction",
+      "to": "gene_multiple_birth",
+      "kind": "error",
       "value": 100
     },
     {
@@ -256,21 +261,9 @@
       "value": 100
     },
     {
-      "from": "gene_oviparous",
-      "to": "gene_parasitic",
-      "kind": "error",
-      "value": 100
-    },
-    {
-      "from": "gene_nutrition",
-      "to": "gene_heterotrophy",
+      "from": "gene_sexual",
+      "to": "gene_sex_determination",
       "kind": "evolution",
-      "value": 100
-    },
-    {
-      "from": "gene_heterotrophy",
-      "to": "gene_scavenging",
-      "kind": "error",
       "value": 100
     },
     {
@@ -280,8 +273,8 @@
       "value": 100
     },
     {
-      "from": "gene_reproduction",
-      "to": "gene_multiple_birth",
+      "from": "gene_oviparous",
+      "to": "gene_parasitic",
       "kind": "error",
       "value": 100
     },
@@ -298,6 +291,24 @@
       "value": 100
     },
     {
+      "from": "gene_photosynthesis",
+      "to": "gene_aquatic_autotrophy",
+      "kind": "error",
+      "value": 100
+    },
+    {
+      "from": "gene_mineral_autotrophy",
+      "to": "gene_aquatic_autotrophy",
+      "kind": "error",
+      "value": 100
+    },
+    {
+      "from": "gene_nutrition",
+      "to": "gene_heterotrophy",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
       "from": "gene_heterotrophy",
       "to": "gene_feeding_preference",
       "kind": "evolution",
@@ -310,14 +321,88 @@
       "value": 100
     },
     {
-      "from": "gene_environment",
-      "to": "gene_aquatic_respiration",
+      "from": "gene_heterotrophy",
+      "to": "gene_scavenging",
+      "kind": "error",
+      "value": 100
+    },
+    {
+      "from": "gene_microorganism",
+      "to": "gene_host_parasitism",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_growth",
+      "to": "gene_reproduction",
+      "kind": "suppress",
+      "value": 150
+    },
+    {
+      "from": "gene_reproduction",
+      "to": "gene_growth",
+      "kind": "suppress",
+      "value": 600
+    },
+    {
+      "from": "gene_reproduction",
+      "to": "gene_repair",
+      "kind": "suppress",
+      "value": 1000
+    },
+    {
+      "from": "gene_multiple_birth",
+      "to": "gene_growth",
+      "kind": "suppress",
+      "value": 600
+    },
+    {
+      "from": "gene_multiple_birth",
+      "to": "gene_repair",
+      "kind": "suppress",
+      "value": 1000
+    },
+    {
+      "from": "gene_population",
+      "to": "gene_territory",
+      "kind": "suppress",
+      "value": 1000
+    },
+    {
+      "from": "gene_host_parasitism",
+      "to": "gene_multiple_birth",
+      "kind": "promote",
+      "value": 350
+    },
+    {
+      "from": "gene_photosynthesis",
+      "to": "gene_woody_trunk",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_woody_trunk",
+      "to": "gene_canopy_branching",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_woody_trunk",
+      "to": "gene_fruit_seed",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_woody_trunk",
+      "to": "gene_locomotion",
+      "kind": "suppress",
+      "value": 1000
+    },
+    {
+      "from": "gene_repair",
+      "to": "gene_immune",
       "kind": "evolution",
       "value": 100
     }
-  ],
-  "parthenogenesisVersion": 1,
-  "multipleBirthVersion": 1,
-  "observationVersion": 1,
-  "contentEpoch": 2
+  ]
 }

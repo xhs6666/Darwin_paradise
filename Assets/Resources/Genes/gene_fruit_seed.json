@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_fruit_seed",
+  "displayName": "果实与种子传播基因",
+  "category": "Reproduction",
+  "parentGeneId": "gene_woody_trunk",
+  "isBaseGene": false,
+  "tier": 3,
+  "logicScriptId": "FruitSeedGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "seedSpreadRadius", "minValue": 6, "maxValue": 22 },
+    { "attributeId": "fruitProductionRate", "minValue": 0.2, "maxValue": 1.2 }
+  ],
+  "states": [
+    {
+      "stateId": "wind_seed",
+      "displayName": "风媒播撒",
+      "center": 30,
+      "color": [0.68, 0.72, 0.42]
+    },
+    {
+      "stateId": "fleshy_fruit",
+      "displayName": "肉质果实",
+      "center": 75,
+      "color": [0.88, 0.42, 0.22]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_woody_trunk"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

@@ -1,0 +1,170 @@
+using System.Collections.Generic;
+using DarwinPark.Core;
+using DarwinPark.Entities.Ecology;
+using DarwinPark.Entities.Stats;
+using DarwinPark.Entities.Vitals;
+using UnityEngine;
+
+namespace DarwinPark.Entities.Simulation
+{
+    /// <summary>
+    /// ★ 架构优化：集中式实体核心批处理驱动器。
+    /// 将原本分散在 1000+ 实体上的 EntityVitals.Update()、EntityEnvironmentHazard.Update() 与 EntityStats.LateUpdate()
+    /// 统一收口到单次 Update / LateUpdate 循环：
+    /// 1) 消除每帧 3000+ 次 Unity C++→C# 托管消息跨界调用；
+    /// 2) SimulationClock / dt / WorldAuthority 每帧仅查询一次；
+    /// 3) EntityStats 外观配色仅在种群显示版本或群组版本实际变动时刷新，常规帧 0 遍历。
+    /// </summary>
+    [DefaultExecutionOrder(-50)]
+    public sealed class EntityCoreTickBatch : MonoBehaviour
+    {
+        private static EntityCoreTickBatch _instance;
+        private static readonly List<EntityVitals> Vitals = new(1024);
+        private static readonly Dictionary<EntityVitals, int> VitalsIndex = new(1024);
+        private static readonly List<EntityEnvironmentHazard> Hazards = new(1024);
+        private static readonly Dictionary<EntityEnvironmentHazard, int> HazardsIndex = new(1024);
+        private static readonly List<EntityStats> Stats = new(1024);
+        private static readonly Dictionary<EntityStats, int> StatsIndex = new(1024);
+
+        private static long _lastDisplayRev = -1;
+        private static long _lastGroupRev = -1;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatic()
+        {
+            _instance = null;
+            Vitals.Clear();
+            VitalsIndex.Clear();
+            Hazards.Clear();
+            HazardsIndex.Clear();
+            Stats.Clear();
+            StatsIndex.Clear();
+            _lastDisplayRev = -1;
+            _lastGroupRev = -1;
+        }
+
+        private static void EnsureRunner()
+        {
+            if (_instance != null || !Application.isPlaying) return;
+            var go = new GameObject("EntityCoreTickBatch");
+            DontDestroyOnLoad(go);
+            _instance = go.AddComponent<EntityCoreTickBatch>();
+        }
+
+        public static void Register(EntityVitals item)
+        {
+            if (item == null || VitalsIndex.ContainsKey(item)) return;
+            EnsureRunner();
+            VitalsIndex[item] = Vitals.Count;
+            Vitals.Add(item);
+        }
+
+        public static void Unregister(EntityVitals item)
+        {
+            if (item == null || !VitalsIndex.TryGetValue(item, out int idx)) return;
+            int last = Vitals.Count - 1;
+            if (idx != last)
+            {
+                var moved = Vitals[last];
+                Vitals[idx] = moved;
+                VitalsIndex[moved] = idx;
+            }
+            Vitals.RemoveAt(last);
+            VitalsIndex.Remove(item);
+        }
+
+        public static void Register(EntityEnvironmentHazard item)
+        {
+            if (item == null || HazardsIndex.ContainsKey(item)) return;
+            EnsureRunner();
+            HazardsIndex[item] = Hazards.Count;
+            Hazards.Add(item);
+        }
+
+        public static void Unregister(EntityEnvironmentHazard item)
+        {
+            if (item == null || !HazardsIndex.TryGetValue(item, out int idx)) return;
+            int last = Hazards.Count - 1;
+            if (idx != last)
+            {
+                var moved = Hazards[last];
+                Hazards[idx] = moved;
+                HazardsIndex[moved] = idx;
+            }
+            Hazards.RemoveAt(last);
+            HazardsIndex.Remove(item);
+        }
+
+        public static void Register(EntityStats item)
+        {
+            if (item == null || StatsIndex.ContainsKey(item)) return;
+            EnsureRunner();
+            StatsIndex[item] = Stats.Count;
+            Stats.Add(item);
+        }
+
+        public static void Unregister(EntityStats item)
+        {
+            if (item == null || !StatsIndex.TryGetValue(item, out int idx)) return;
+            int last = Stats.Count - 1;
+            if (idx != last)
+            {
+                var moved = Stats[last];
+                Stats[idx] = moved;
+                StatsIndex[moved] = idx;
+            }
+            Stats.RemoveAt(last);
+            StatsIndex.Remove(item);
+        }
+
+        private void Update()
+        {
+            if (WorldAuthority.IsReplica) return;
+            bool hasClock = ServiceLocator.TryGet<SimulationClock>(out var clock);
+            if (hasClock && !clock.IsRunning) return;
+            float dt = hasClock ? clock.GameDeltaTime : Time.deltaTime;
+            if (dt <= 0f) return;
+
+            // 倒序遍历：允许迭代期间个体因饥饿/环境伤害死亡触发 Unregister 而不跳过元素
+            for (int i = Vitals.Count - 1; i >= 0; i--)
+            {
+                if (i >= Vitals.Count) continue;
+                var v = Vitals[i];
+                if (v != null && v.isActiveAndEnabled)
+                    v.TickFromBatch(dt);
+            }
+
+            for (int i = Hazards.Count - 1; i >= 0; i--)
+            {
+                if (i >= Hazards.Count) continue;
+                var h = Hazards[i];
+                if (h != null && h.isActiveAndEnabled)
+                    h.TickFromBatch(dt);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            long displayRev = PopulationArchive.DisplayRevision;
+            long groupRev = PopulationGroupIndex.Revision;
+            if (displayRev == _lastDisplayRev && groupRev == _lastGroupRev)
+                return;
+
+            _lastDisplayRev = displayRev;
+            _lastGroupRev = groupRev;
+
+            for (int i = Stats.Count - 1; i >= 0; i--)
+            {
+                if (i >= Stats.Count) continue;
+                var s = Stats[i];
+                if (s != null && s.isActiveAndEnabled)
+                    s.RefreshAppearanceIfNeeded(displayRev);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_instance == this) _instance = null;
+        }
+    }
+}

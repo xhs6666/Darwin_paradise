@@ -65,20 +65,39 @@
   "partModifiers": [
     {
       "slotId": "body",
+      "parameter": "scaleX",
+      "attributeId": "growthSpeed",
+      "minimum": 0.82,
+      "maximum": 1.28,
+      "rangeMin": 1.0,
+      "rangeMax": 5.0
+    },
+    {
+      "slotId": "body",
       "parameter": "scaleY",
       "attributeId": "growthSpeed",
-      "minimum": 0.8,
-      "maximum": 1.2,
-      "rangeMin": 0,
-      "rangeMax": 20
+      "minimum": 0.78,
+      "maximum": 1.32,
+      "rangeMin": 1.0,
+      "rangeMax": 5.0
+    },
+    {
+      "slotId": "body",
+      "parameter": "scaleZ",
+      "attributeId": "growthSpeed",
+      "minimum": 0.82,
+      "maximum": 1.28,
+      "rangeMin": 1.0,
+      "rangeMax": 5.0
     },
     {
       "slotId": "head",
       "parameter": "scaleY",
-      "minimum": 0.7,
-      "maximum": 1.1,
-      "rangeMin": 0,
-      "rangeMax": 100
+      "attributeId": "growthSpeed",
+      "minimum": 0.78,
+      "maximum": 1.22,
+      "rangeMin": 1.0,
+      "rangeMax": 5.0
     }
   ]
 }

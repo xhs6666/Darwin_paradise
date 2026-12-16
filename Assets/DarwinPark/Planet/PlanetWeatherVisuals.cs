@@ -212,8 +212,15 @@ namespace DarwinPark.Planet
 
         private void LateUpdate()
         {
-            if(WeatherDisasters.Current.Count>0&&ServiceLocator.TryGet<SimulationClock>(out var weatherClock))
-                WeatherDisasters.Expire(weatherClock.GameTime);
+            if(ServiceLocator.TryGet<SimulationClock>(out var weatherClock))
+            {
+                if(WeatherDisasters.Current.Count>0)WeatherDisasters.Expire(weatherClock.GameTime);
+                if(CatastrophicDisasters.Current.Count>0)CatastrophicDisasters.Expire(weatherClock.GameTime);
+            }
+            if(CatastrophicDisasters.Current.Count>0&&GetComponent<CatastrophicDisasterVisuals>()==null)
+                gameObject.AddComponent<CatastrophicDisasterVisuals>();
+            // ★ 新增：解耦抽帧在跳过渲染帧时免除天气球壳属性、气候采样和云层旋转更新。
+            if (!RenderDecouplingRuntime.WillRenderFrame) return;
             if (_builder == null || _sourceBlock == null) return;
             GetComponent<MeshRenderer>().GetPropertyBlock(_sourceBlock);
             float layer = _sourceBlock.GetFloat("_LayerMode");

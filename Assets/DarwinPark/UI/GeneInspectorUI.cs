@@ -137,7 +137,7 @@ namespace DarwinPark.UI
             // ★ 适配：普通成员只读信息，隐藏添加入口并禁用数值/名称输入；服务端仍会独立校验所有请求。
             if(_nameInput!=null)_nameInput.interactable=WorldAuthority.CanEdit&&_currentCorpse==null;
             foreach(var field in _panel.GetComponentsInChildren<InputField>(true))field.interactable=WorldAuthority.CanEdit&&_currentCorpse==null;
-            var addControl=_panel.transform.Find("ScrollView/Viewport/Content/MutTitleRow/AddBtn");if(addControl!=null)addControl.gameObject.SetActive(WorldAuthority.CanEdit&&_currentCorpse==null);
+            var addControl=_panel.transform.Find("ScrollView/Viewport/Content/MutTitleRow/AddBtn");if(addControl!=null)addControl.gameObject.SetActive(WorldAuthority.CanSandboxEdit&&_currentCorpse==null);
             var templateControl=_panel.transform.Find("TitleBg/SaveTplBtn");if(templateControl!=null)templateControl.gameObject.SetActive(WorldAuthority.CanEdit&&_currentCorpse==null);
             if(!WorldAuthority.CanEdit)_addGenePanel.SetActive(false);
             // ★ 适配：小窗口同时打开两个面板时压缩高度，保持左上/左下且不覆盖底栏。
@@ -291,6 +291,8 @@ namespace DarwinPark.UI
             mutTitle.gameObject.AddComponent<LayoutElement>().preferredWidth = 160;
 
             var addBtn = UIFactory.NewButton("AddBtn", mutTitleRow.transform, "+", () => ShowAddGeneMenu(), new Vector2(30, 20));
+            // ★ 新增：生存模式关闭给实体添加基因功能。
+            addBtn.gameObject.SetActive(WorldAuthority.CanSandboxEdit);
 
             foreach (var eval in inspected)
             {

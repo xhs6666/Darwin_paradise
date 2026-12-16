@@ -1,0 +1,11 @@
+{
+  "id": "canopy_cone_basic",
+  "primitive": "canopy_cone",
+  "modelResource": "",
+  "color": "#21552D",
+  "minimumScale": { "x": 0.03, "y": 0.03, "z": 0.03 },
+  "maximumScale": { "x": 5, "y": 5, "z": 5 },
+  "efficiencyAttribute": "absorbEfficiency",
+  "efficiencyMaximum": 15,
+  "efficientColor": "#123C1E"
+}

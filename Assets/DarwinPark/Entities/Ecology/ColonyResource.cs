@@ -14,6 +14,8 @@ namespace DarwinPark.Entities.Ecology
         public string sourceName;public float sourceSize;
         public CorpseEntityRecord source; // ★ 新增：旧尸体可缺省，新尸体保留生前只读信息。
         public string id,group,claim;public ColonyResourceKind kind;public Vector3 local,scale;public float energy;
+        // ★ 新增：果实/资源防御与营养属性（果实外壳防御与基础营养价值）。
+        public float defense,nutrient;
     }
     // ★ 新增：尸体与能量块是独立世界物件；能量只能由尸体/被搬运植株转换，不能重复领取击杀奖励。
     public sealed class ColonyResource : MonoBehaviour

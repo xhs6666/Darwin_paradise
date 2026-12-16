@@ -8,6 +8,9 @@ namespace DarwinPark.UI
     /// <summary>★ 新增：实体视角专用锁鼠标、准星与按键；退出/失焦时成对释放输入。</summary>
     public sealed class EntityPossessionInput : MonoBehaviour
     {
+        public static EntityPossessionInput Instance { get; private set; }
+        private void Awake() => Instance = this;
+        private void OnDestroy() { if (Instance == this) Instance = null; }
         // ★ 适配：设置中的绑定直接用于输入，不保留另一套Inspector按键导致界面修改无效。
         public KeyCode forwardKey=>ControlBindings.Get(ControlAction.Forward);
         public KeyCode backKey=>ControlBindings.Get(ControlAction.Back);
@@ -28,6 +31,8 @@ namespace DarwinPark.UI
         public float Pitch => _pitch;
         private int _captureFrame;
         private bool _acceptAttack;
+        private string _reproToast;
+        private float _reproToastUntil;
         public void Begin(EntityManualControl manual, Transform planet, float height, float distance)
         {
             _manual = manual;
@@ -81,6 +86,13 @@ namespace DarwinPark.UI
             if(Camera.main!=null)_manual.SetAim(Camera.main.ViewportPointToRay(new Vector3(.5f,.5f,0)));
             _manual.SetInput(forward * y + Vector3.Cross(up, forward) * x, _acceptAttack && ControlBindings.Held(ControlAction.Attack));
             if (running && Input.GetKeyDown(jumpKey)) _jump.TryJump(_manual.CanMove);
+            // ★ 修复（防Bug回归）：R 键已绑定给 RTS 模式（control_bindings.json），手动繁殖改用 F 键避免快捷键冲突。
+            if (running && Input.GetKeyDown(KeyCode.F) && _manual != null)
+            {
+                var genes = _manual.GetComponent<EntityGeneController>();
+                DarwinPark.Entities.Logic.ReproductionGeneLogic.TryManualReproduce(genes, out _reproToast);
+                _reproToastUntil = Time.unscaledTime + 3.5f;
+            }
         }
         public void SetCursorReleased(bool held){if(!_active||CursorReleased==held)return;CursorReleased=held;_manual?.SetInput(Vector3.zero,false);_manual?.ClearAttack();SetCaptured(!held);}
         public void ApplyLook(Vector2 delta,Vector3 up,ref Vector3 forward)
@@ -95,6 +107,12 @@ namespace DarwinPark.UI
             var evt=Event.current;var attack=ControlBindings.Get(ControlAction.Attack);
             if(_active && _acceptAttack && !GameInputGate.Blocked && Application.isFocused && (evt.type==EventType.MouseDown && evt.button==attackMouseButton || evt.type==EventType.KeyDown && evt.keyCode==attack))
                 _manual?.QueueAttack();
+            if(_active && !string.IsNullOrEmpty(_reproToast) && Time.unscaledTime < _reproToastUntil)
+            {
+                RuntimeMenuTheme.Apply();
+                var rect = new Rect((Screen.width - 360f) * 0.5f, Screen.height - 140f, 360f, 32f);
+                GUI.Box(rect, _reproToast);
+            }
         }
         private void SetCaptured(bool captured)
         {

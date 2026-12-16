@@ -19,8 +19,12 @@ namespace DarwinPark.Entities.Simulation
         private void Update()=>Advance(ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.GameDeltaTime:Time.deltaTime);
         public static void Advance(float dt)
         {
-            var tuning=GameplayTuning.Current;if(dt<=0||!tuning.corpseCleanupEnabled||WorldAuthority.IsReplica||WorldRuntimeGate.Managed&&(!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading))return;
-            using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.CorpseCleanup);_state.elapsed+=dt;
+            if(dt<=0||WorldAuthority.IsReplica||WorldRuntimeGate.Managed&&(!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading))return;
+            // ★ 修复（防Bug回归）：尸体与无主果实的自然腐败属于基础生态规律，不受定期批量清尸规则开关（corpseCleanupEnabled）阻断。
+            CorpseDecaySystem.Advance(dt);
+            var tuning=GameplayTuning.Current;if(!tuning.corpseCleanupEnabled)return;
+            using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.CorpseCleanup);
+            _state.elapsed+=dt;
             if(Pending.Count==0&&_state.elapsed>=tuning.corpseCleanupSeconds)
             {
                 _state.elapsed-=tuning.corpseCleanupSeconds;_state.cycles++;

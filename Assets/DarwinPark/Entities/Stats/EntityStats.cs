@@ -21,6 +21,9 @@ namespace DarwinPark.Entities.Stats
         private bool _appliedSync,_appliedFlash;
         private Color _appliedColor;
         private MaterialPropertyBlock _colorBlock;
+        private long _lastAppearanceDisplayRevision = -1;
+        private string _lastAppearanceGroup;
+        private bool _appearanceDirty = true;
 
         private void Awake()
         {
@@ -57,14 +60,26 @@ namespace DarwinPark.Entities.Stats
                     _rendererOriginalColors[r] = colors;
                 }
             }
+            _appearanceDirty=true;
             RefreshAppearance();
         }
 
-        // ★ 新增：在最后渲染前组合受击色和种群配色；出生、读档、换群和暂停时的配置修改都能生效。
-        private void LateUpdate()=>RefreshAppearance();
+        private void OnEnable() => Simulation.EntityCoreTickBatch.Register(this);
+
+        // ★ 架构优化：移出逐实体 LateUpdate()，仅在种群着色版本或群组归属变动时由 EntityCoreTickBatch 统一触发。
+        internal void RefreshAppearanceIfNeeded(long displayRevision)
+        {
+            if(_population==null)_population=DarwinPark.Core.OptionalComponent.Read<Ecology.PopulationBehavior>(this);
+            string group=_population!=null?_population.GroupId:null;
+            if(!_appearanceDirty&&!_isFlashing&&_lastAppearanceDisplayRevision==displayRevision&&string.Equals(_lastAppearanceGroup,group,System.StringComparison.Ordinal))return;
+            RefreshAppearance();
+        }
         private void RefreshAppearance()
         {
             if(_population==null)_population=DarwinPark.Core.OptionalComponent.Read<Ecology.PopulationBehavior>(this);
+            _lastAppearanceDisplayRevision=Ecology.PopulationArchive.DisplayRevision;
+            _lastAppearanceGroup=_population!=null?_population.GroupId:null;
+            _appearanceDirty=false;
             bool sync=_population!=null&&_population.Active&&Ecology.PopulationArchive.Find(_population.GroupId)?.syncEntityColor==true;
             Color color=sync?Ecology.ColonyAppearance.ColorFor(_population.GroupId):Color.white;
             if(sync==_appliedSync&&_isFlashing==_appliedFlash&&(!sync||color==_appliedColor))return;
@@ -93,6 +108,7 @@ namespace DarwinPark.Entities.Stats
         }
         private void OnDisable()
         {
+            Simulation.EntityCoreTickBatch.Unregister(this);
             if(_flashCoroutine!=null)StopCoroutine(_flashCoroutine);_flashCoroutine=null;_isFlashing=false;
             RestoreColor();
         }
@@ -188,6 +204,7 @@ namespace DarwinPark.Entities.Stats
         private IEnumerator FlashRoutine()
         {
             _isFlashing = true;
+            _appearanceDirty = true;
             RefreshAppearance(); // 变红
             yield return new WaitForSeconds(0.15f); // 红0.15秒
             RestoreColor(); // 恢复
@@ -197,7 +214,7 @@ namespace DarwinPark.Entities.Stats
 
         private void RestoreColor()
         {
-            _isFlashing=false;RefreshAppearance();
+            _isFlashing=false;_appearanceDirty=true;RefreshAppearance();
         }
     }
 }

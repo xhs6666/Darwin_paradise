@@ -15,7 +15,21 @@ namespace DarwinPark.UI
         public int SampleCount {get;private set;}
         public string DisplayText {get;private set;}="FPS —";
         private float _elapsed,_simulated;private int _frames;private GUIStyle _style,_fpsStyle,_simulationStyle;private string _simulationText;
-        public Rect DisplayRect=>new Rect(offset,new Vector2(size.x,size.y+(string.IsNullOrEmpty(_simulationText)?0:simulationLineHeight)));
+        // ★ 新增：生存模式连续点击 FPS 区域 7 次切换作弊模式（解锁自由模式全部功能）。
+        private const int CheatRequiredClicks = 7;
+        private const float CheatClickWindowSeconds = 2.5f;
+        private int _cheatClickCount;
+        private float _lastCheatClickTime;
+        private string _cheatNotice;
+        private float _cheatNoticeUntil;
+        public Rect DisplayRect
+        {
+            get
+            {
+                bool hasSecondLine = !string.IsNullOrEmpty(_simulationText) || (Time.unscaledTime < _cheatNoticeUntil && !string.IsNullOrEmpty(_cheatNotice));
+                return new Rect(offset, new Vector2(size.x, size.y + (hasSecondLine ? simulationLineHeight : 0)));
+            }
+        }
         private void Awake()=>Instance=this;
         private void Update()
         {
@@ -46,9 +60,33 @@ namespace DarwinPark.UI
             }
             int depth=GUI.depth;var color=GUI.color;GUI.depth=-2000;GUI.color=Color.white;
             // ★ 修复（防Bug回归）：仅背景半透明，文字保持清晰；0可完全取消背景，不再遮挡世界。
-            var rect=DisplayRect;var background=GUI.backgroundColor;GUI.backgroundColor=new Color(1,1,1,backgroundOpacity);
-            if(backgroundOpacity>0)GUI.Box(rect,GUIContent.none,_style);GUI.backgroundColor=background;GUI.Label(new Rect(offset,size),DisplayText,_fpsStyle);
-            if(!string.IsNullOrEmpty(_simulationText))GUI.Label(new Rect(offset.x,offset.y+size.y-2,size.x,simulationLineHeight),_simulationText,_simulationStyle);
+            var rect=DisplayRect;
+            // ★ 新增：生存模式下左键连续点击 FPS 区域 7 次，开启或关闭作弊模式（开启自由模式功能）。
+            var evt = Event.current;
+            if (WorldAuthority.IsSurvival && WorldRuntimeGate.Ready && !WorldRuntimeGate.Loading &&
+                evt != null && evt.type == EventType.MouseDown && evt.button == 0 && rect.Contains(evt.mousePosition))
+            {
+                float now = Time.unscaledTime;
+                if (now - _lastCheatClickTime > CheatClickWindowSeconds) _cheatClickCount = 0;
+                _lastCheatClickTime = now;
+                _cheatClickCount++;
+                if (_cheatClickCount >= CheatRequiredClicks)
+                {
+                    _cheatClickCount = 0;
+                    bool next = !WorldAuthority.SurvivalCheatMode;
+                    WorldAuthority.SetSurvivalCheat(next);
+                    _cheatNotice = next ? "作弊模式已开启（自由功能）" : "作弊模式已关闭";
+                    _cheatNoticeUntil = now + 3.5f;
+                    Debug.Log("[生存作弊] " + _cheatNotice);
+                }
+                evt.Use();
+            }
+            var background=GUI.backgroundColor;GUI.backgroundColor=new Color(1,1,1,backgroundOpacity);
+            if(backgroundOpacity>0)GUI.Box(rect,GUIContent.none,_style);GUI.backgroundColor=background;
+            string topText = WorldAuthority.IsSurvival && WorldAuthority.SurvivalCheatMode ? DisplayText + " [作弊]" : DisplayText;
+            GUI.Label(new Rect(offset,size),topText,_fpsStyle);
+            string subLine = (Time.unscaledTime < _cheatNoticeUntil && !string.IsNullOrEmpty(_cheatNotice)) ? _cheatNotice : _simulationText;
+            if(!string.IsNullOrEmpty(subLine))GUI.Label(new Rect(offset.x,offset.y+size.y-2,size.x+40,simulationLineHeight),subLine,_simulationStyle);
             GUI.depth=depth;GUI.color=color;
         }
     }

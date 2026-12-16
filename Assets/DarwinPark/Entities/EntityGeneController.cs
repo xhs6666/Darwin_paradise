@@ -18,6 +18,8 @@ namespace DarwinPark.Entities
     {
         public Genome Genome = new();
         public GenomeEvaluation Evaluation { get; private set; }
+        // ★ 适配：强类型热路径能力快照，随评估更新，避免高频字符串字典查询。
+        public EntityCapabilitySnapshot Capabilities { get; private set; }
         public int LogicRevision {get;private set;}
         public string EcologySourceId {get;set;}
         // ★ 适配：孵化组件在 Begin 登记，常见非卵实体在子步中无需反复查找缺失组件。
@@ -153,49 +155,192 @@ namespace DarwinPark.Entities
 
         internal void RefreshMovementState(float dt)=>_state?.Advance(dt);
 
-        public void Recalculate()
+        // ★ 新增：基因纯计算流水线的输入/输出快照，实现工作线程纯数学求值与主线程状态提交解耦。
+        internal readonly struct PureEvaluationInput
         {
-            // ★ 适配：按需区分重算、签名与实际行为成本。
-            using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.GeneRecalculation);
-            if (_isRecalculating) return;
-            // ★ 适配：回调内重算会安装/移除组件，不能让本批后续行为继续读取旧的空组件缓存。
+            public readonly Genome Genome;
+            public readonly bool IsGestating;
+            public readonly float EnvironmentGeneSuppression;
+            public readonly IReadOnlyDictionary<string, float> AdditionalSuppression;
+            public readonly AgeState Age;
+            public readonly float Size;
+            public readonly bool InitializeSex;
+            public readonly bool UseSeededRng;
+            public readonly ulong SexSeed;
+            public readonly int ExpectedRevision;
+
+            public PureEvaluationInput(
+                Genome genome,
+                bool isGestating,
+                float environmentGeneSuppression,
+                IReadOnlyDictionary<string, float> additionalSuppression,
+                AgeState age,
+                float size,
+                bool initializeSex,
+                bool useSeededRng,
+                ulong sexSeed,
+                int expectedRevision)
+            {
+                Genome = genome;
+                IsGestating = isGestating;
+                EnvironmentGeneSuppression = environmentGeneSuppression;
+                AdditionalSuppression = additionalSuppression;
+                Age = age;
+                Size = size;
+                InitializeSex = initializeSex;
+                UseSeededRng = useSeededRng;
+                SexSeed = sexSeed;
+                ExpectedRevision = expectedRevision;
+            }
+        }
+
+        internal readonly struct PureEvaluationResult
+        {
+            public readonly GenomeEvaluation Evaluation;
+            public readonly ulong SignatureHash;
+            public readonly int GeneCount;
+
+            public PureEvaluationResult(GenomeEvaluation evaluation, ulong signatureHash, int geneCount)
+            {
+                Evaluation = evaluation;
+                SignatureHash = signatureHash;
+                GeneCount = geneCount;
+            }
+        }
+
+        internal static ulong ComputeSignatureHash(Genome genome)
+        {
+            ulong h = 14695981039346656037UL;
+            if (genome?.Genes == null) return h;
+            var genes = genome.Genes;
+            for (int i = 0; i < genes.Count; i++)
+            {
+                var g = genes[i];
+                h = MixText(h, g.DefinitionId);
+                h = MixText(h, g.StateId);
+                h = Mix(h, (uint)BitConverter.SingleToInt32Bits(g.Value));
+                h = Mix(h, (uint)g.Tier);
+                h = Mix(h, g.Enabled ? 1UL : 0UL);
+                h = Mix(h, (uint)BitConverter.SingleToInt32Bits(g.CopyStrength));
+                var missing = g.MissingStateIds;
+                int mCount = missing?.Count ?? 0;
+                h = Mix(h, (uint)mCount);
+                for (int m = 0; m < mCount; m++) h = MixText(h, missing[m]);
+            }
+            return h;
+
+            static ulong Mix(ulong hash, ulong val) => unchecked((hash ^ val) * 1099511628211UL);
+            static ulong MixText(ulong hash, string text)
+            {
+                if (text == null) return Mix(hash, 0x9E3779B97F4A7C15UL);
+                hash = Mix(hash, (uint)text.Length);
+                return Mix(hash, (uint)StringComparer.Ordinal.GetHashCode(text));
+            }
+        }
+
+        // ★ 新增：纯 C# 无 Unity API 求值内核，可直接在 ThreadPool/Parallel.For 中并发执行。
+        internal static PureEvaluationResult EvaluatePure(in PureEvaluationInput input)
+        {
+            if (input.InitializeSex)
+            {
+                if (input.UseSeededRng)
+                {
+                    var rng = new DeterministicRng(input.SexSeed);
+                    SexTraits.Initialize(input.Genome, ref rng);
+                }
+                else
+                {
+                    SexTraits.Initialize(input.Genome);
+                }
+            }
+
+            var evaluation = GeneValueResolver.Resolve(
+                input.Genome,
+                input.IsGestating,
+                input.EnvironmentGeneSuppression,
+                additionalSuppression: input.AdditionalSuppression);
+
+            evaluation.Attributes = EntityAttributeProcessor.Process(
+                evaluation.Attributes,
+                evaluation.Genes,
+                input.Age,
+                input.Size,
+                input.IsGestating);
+
+            ulong signatureHash = ComputeSignatureHash(input.Genome);
+            return new PureEvaluationResult(evaluation, signatureHash, input.Genome?.Genes.Count ?? 0);
+        }
+
+        internal bool TryBeginGather(bool useSeededRng, ulong sexSeed, out PureEvaluationInput input)
+        {
+            if (_isRecalculating || Genome == null)
+            {
+                input = default;
+                return false;
+            }
             Simulation.ActiveSimulationBatch.Invalidate(this);
             Simulation.EntityWorkScheduler.Wake(this);
-            // ★ 适配：固定分工还原遗传基线；明确授权的人工编辑会先更新基线。
             DarwinPark.Core.OptionalComponent.Read<Ecology.AntColonyMember>(this)?.EnforceGenome();
-            _isRecalculating = true;
 
+            var stats = GetComponent<EntityStats>();
+            float size = 1f;
+            if (stats != null && stats.TryGet("size", out float s)) size = s;
+
+            input = new PureEvaluationInput(
+                Genome,
+                IsGestating,
+                EnvironmentGeneSuppression,
+                Ecology.AntColonyMember.ExpressionSuppression(this),
+                CurrentAge,
+                size,
+                !WorldAuthority.IsReplica,
+                useSeededRng,
+                sexSeed,
+                LogicRevision);
+            return true;
+        }
+
+        internal void ApplyEvaluated(in PureEvaluationResult output, in PureEvaluationInput expected)
+        {
+            if (_isRecalculating) return;
+            // 若在 Gather 到 Commit 之间其他实体的事件意外改写了本实体输入条件，则退回主线程同步重算一次保证一致。
+            if (Genome == null || Genome.Genes.Count != output.GeneCount ||
+                LogicRevision != expected.ExpectedRevision ||
+                IsGestating != expected.IsGestating ||
+                EnvironmentGeneSuppression != expected.EnvironmentGeneSuppression ||
+                CurrentAge != expected.Age)
+            {
+                Recalculate();
+                return;
+            }
+
+            _isRecalculating = true;
             try
             {
                 // ★ 适配：优化重复计算，重算复用成员表和移除缓冲，不为每次环境表达变动重新分配集合。
-                _genomeMembership.Clear();_genomeMembership.UnionWith(Genome.Genes);
+                _genomeMembership.Clear();
+                _genomeMembership.UnionWith(Genome.Genes);
 
-                // ★ 修复（防Bug回归）：环境不适应时所有基因受抑；突变作用于遗传值，表达受抑仍可变异。
-                var previousEvaluation=Evaluation;
-                if(!WorldAuthority.IsReplica)SexTraits.Initialize(Genome);
-                Evaluation = GeneValueResolver.Resolve(Genome, IsGestating, EnvironmentGeneSuppression,additionalSuppression:Ecology.AntColonyMember.ExpressionSuppression(this));
+                var previousEvaluation = Evaluation;
+                Evaluation = output.Evaluation;
                 // ★ 适配：只有实际生态角色改变才作废当帧统计，基因数值的普通波动沿用同一份计数。
-                PopulationMaintenance.EcologyExpressionChanged(previousEvaluation,Evaluation);
+                PopulationMaintenance.EcologyExpressionChanged(previousEvaluation, Evaluation);
 
                 // ★ 适配：优化重复计算，建立一次实例ID索引，供重算、行动及界面查询；重复/缺省ID保持原Find的首项语义。
-                _evaluations.Clear();_nullIdEvaluation=null;
-                foreach(var evaluation in Evaluation.Genes)
+                _evaluations.Clear();
+                _nullIdEvaluation = null;
+                foreach (var evaluation in Evaluation.Genes)
                 {
-                    var id=evaluation.Gene.InstanceId;if(id==null){if(_nullIdEvaluation==null)_nullIdEvaluation=evaluation;}
-                    else if(!_evaluations.ContainsKey(id))_evaluations.Add(id,evaluation);
+                    var id = evaluation.Gene.InstanceId;
+                    if (id == null)
+                    {
+                        if (_nullIdEvaluation == null) _nullIdEvaluation = evaluation;
+                    }
+                    else if (!_evaluations.ContainsKey(id))
+                    {
+                        _evaluations.Add(id, evaluation);
+                    }
                 }
-
-                var stats = GetComponent<EntityStats>();
-                float size = 1f;
-                if (stats != null && stats.TryGet("size", out float s)) size = s;
-
-                Evaluation.Attributes = EntityAttributeProcessor.Process(
-                    Evaluation.Attributes,
-                    Evaluation.Genes,
-                    CurrentAge,
-                    size,
-                    IsGestating
-                );
 
                 // ★ 2. 清理旧逻辑：如果基因被移除、被禁用，或者因为被抑制而失效，就删掉它的逻辑
                 _removedLogics.Clear();
@@ -211,22 +356,39 @@ namespace DarwinPark.Entities
                     }
                 }
                 // ★ 修复（防Bug回归）：出错变异会原地更换 DefinitionId，旧逻辑必须释放并重建，不能继续执行旧行动/旧事件。
-                foreach (var g in _removedLogics){if(_activeLogics[g] is IDisposable disposable)disposable.Dispose();_activeLogics.Remove(g);}
+                foreach (var g in _removedLogics)
+                {
+                    if (_activeLogics[g] is IDisposable disposable) disposable.Dispose();
+                    _activeLogics.Remove(g);
+                }
 
                 _removedLogics.Clear();
+                Capabilities = EntityCapabilitySnapshot.Build(Evaluation);
+                // ★ 新增：根据基因表达与年龄阶段动态同步实体真实体型与根缩放，解决体型一致/部件固定问题。
+                EntityBodySizeSystem.Sync(this, Evaluation);
                 OnEvaluationChanged?.Invoke(Evaluation);
 
                 // 3. 挂载新逻辑：只挂载有效且还未挂载的基因
-                foreach (var gene in Genome.Genes)
+                // ★ 修复（防Bug回归）：部分逻辑脚本（如微生物/寄生初始化）在 Initialize 中可能增删 Genome.Genes，改用索引遍历避免 foreach 抛出集合已修改异常。
+                var catalog = CompiledGeneCatalog.Current;
+                var genesList = Genome.Genes;
+                for (int gi = 0; gi < genesList.Count; gi++)
                 {
-                    if (!gene.Enabled) continue;
+                    var gene = genesList[gi];
+                    if (gene == null || !gene.Enabled) continue;
 
                     var eval = GetEvaluation(gene);
                     if (eval == null || !eval.IsActive) continue; // 被抑制失效，不挂载
 
                     if (_activeLogics.ContainsKey(gene)) continue;
 
-                    var def = GeneDatabase.Get(gene.DefinitionId);
+                    GeneDefinition def = eval.Definition;
+                    if (def == null)
+                    {
+                        def = catalog != null && catalog.TryGetEntry(gene.DefinitionId, out var entry)
+                            ? entry.Definition
+                            : GeneDatabase.Get(gene.DefinitionId);
+                    }
                     if (def == null || string.IsNullOrEmpty(def.LogicScriptId)) continue;
 
                     var logic = GeneLogicRegistry.CreateLogic(def.LogicScriptId);
@@ -240,14 +402,26 @@ namespace DarwinPark.Entities
             finally
             {
                 // ★ 修复（防Bug回归）：订阅方/逻辑初始化失败后仍释放重算锁，并让下一子步重新捕获可能已变更的逻辑。
-                _isRecalculating=false;_snapshotRevision=-1;
+                _isRecalculating = false;
+                _snapshotRevision = -1;
             }
             // ★ 适配：标签新增/移除、出错换基因或受抑后同步更新实体状态授权。
-            Simulation.ActiveSimulationBatch.Invalidate(this);Ecology.EntityStateController.Rebind(this);
-            _state=DarwinPark.Core.OptionalComponent.Read<Ecology.EntityStateController>(this);LogicRevision++;
-            Plant=Ecology.PlantPhenology.Rebind(this,Plant);
+            Simulation.ActiveSimulationBatch.Invalidate(this);
+            Ecology.EntityStateController.Rebind(this);
+            _state = DarwinPark.Core.OptionalComponent.Read<Ecology.EntityStateController>(this);
+            LogicRevision++;
+            Plant = Ecology.PlantPhenology.Rebind(this, Plant);
             // ★ 适配：必须在新逻辑挂载和状态授权完成后刷新生产者分类，避免使用旧表达。
             Ecology.EntityNeighborhood.Changed(this);
+        }
+
+        public void Recalculate()
+        {
+            // ★ 适配：按需区分重算、签名与实际行为成本。
+            using var performance = DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.GeneRecalculation);
+            if (!TryBeginGather(false, 0, out var input)) return;
+            var result = EvaluatePure(in input);
+            ApplyEvaluated(in result, in input);
         }
 
         /// <summary>

@@ -20,10 +20,36 @@ namespace DarwinPark.Entities.Ecology
             if(efficiency>0)days*=Mathf.Clamp(1/efficiency,timing.minimumEfficiencyMultiplier,timing.maximumEfficiencyMultiplier);
             if(timing.maximumFoodPressureMultiplier>1&&!EcologyEnergyBudget.IsProducer(genes))
                 days*=Mathf.Min(timing.maximumFoodPressureMultiplier,FoodPressure(genes));
-            return Mathf.Clamp(days,timing.minimumDays,timing.maximumDays)*LifeCycleSettings.Load().secondsPerDay;
+            float resultDays=Mathf.Clamp(days,timing.minimumDays,timing.maximumDays);
+            // ★ 新增：无实体微生物与血量寄生可突破普通大型生物最短孕育下限，加快繁殖节奏。
+            float speedMultiplier=1f;
+            if(Logic.MicroorganismGeneLogic.IsMicroorganism(genes))
+                speedMultiplier*=Mathf.Clamp(Genetics.DiseaseEntityStateRegistry.Current.microorganismSettings.microbeGestationMultiplier,0.1f,2f);
+            var parasite=DarwinPark.Core.OptionalComponent.Read<HostParasitismBehavior>(genes);
+            if(parasite!=null&&parasite.IsHealthParasitism&&parasite.ActiveDisease!=null)
+                speedMultiplier*=Mathf.Clamp(parasite.ActiveDisease.gestationTimeMultiplier,0.1f,2f);
+            return Mathf.Max(0.5f,resultDays*speedMultiplier)*LifeCycleSettings.Load().secondsPerDay;
         }
         public static float CooldownSeconds(EntityGeneController genes)
-        {var settings=EcologyBalanceSettings.Current;if(NaturalPopulationPace.Current.enabled)return NaturalPopulationPace.Current.postpartumYears*365*LifeCycleSettings.Load().secondsPerDay;return (EcologyEnergyBudget.IsProducer(genes)?settings.producerCooldownDays:settings.consumerCooldownDays)*LifeCycleSettings.Load().secondsPerDay;}
+        {
+            var settings=EcologyBalanceSettings.Current;
+            var pace=NaturalPopulationPace.Current;
+            bool isProducer=EcologyEnergyBudget.IsProducer(genes);
+            // ★ 适配：自然年限下区分生产者与消费者产后冷却天数，避免 9 年超长冷却锁死种群更替。
+            float baseSeconds=pace.enabled
+                ? (isProducer?pace.producerPostpartumDays:pace.consumerPostpartumDays)*LifeCycleSettings.Load().secondsPerDay
+                : (isProducer?settings.producerCooldownDays:settings.consumerCooldownDays)*LifeCycleSettings.Load().secondsPerDay;
+            float mult=1f;
+            if(Logic.MicroorganismGeneLogic.IsMicroorganism(genes))
+                mult*=Mathf.Clamp(Genetics.DiseaseEntityStateRegistry.Current.microorganismSettings.microbeCooldownMultiplier,0.05f,2f);
+            var parasite=DarwinPark.Core.OptionalComponent.Read<HostParasitismBehavior>(genes);
+            if(parasite!=null&&parasite.IsHealthParasitism&&parasite.ActiveDisease!=null)
+                mult*=Mathf.Clamp(parasite.ActiveDisease.cooldownTimeMultiplier,0.05f,2f);
+            // ★ 适配：生态比例不足时加快自然繁殖恢复节奏（0.45x~0.85x 产后冷却）；消费者幼年后代不足时主动加快求偶复产（0.65x）。
+            mult*=PopulationMaintenance.UnderQuotaRecoveryMultiplier(genes);
+            if(!isProducer&&AnimalMateSeeking.NeedsOffspringReplenishment(genes))mult*=0.65f;
+            return baseSeconds*mult;
+        }
         // ★ 新增：附近可食生产者不足时减慢孕育，避免已有储粮在食物衰退期间继续造成数量过冲；不直接增删实体。
         public static float FoodPressure(EntityGeneController genes)
         {

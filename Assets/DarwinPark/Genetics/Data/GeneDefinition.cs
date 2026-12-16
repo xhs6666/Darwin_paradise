@@ -76,6 +76,10 @@ namespace DarwinPark.Genetics
         public string BaseGeneId;
         public bool IsBaseGene;
         public int Tier;
+        // ★ 新增：基因优先级，决定冲突时的变异顺序。
+        public int Priority;
+        // ★ 新增：是否为多值肤色基因（每个部件 3 个 RGB 基因值）。
+        public bool IsMultiPartColor;
         public string LogicScriptId; // ★ 新增：标识要挂载的逻辑脚本
         public string AiModuleId;
 

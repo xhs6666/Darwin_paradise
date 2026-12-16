@@ -1,0 +1,8 @@
+{
+  "id": "tree_trunk_basic",
+  "primitive": "tree_trunk",
+  "modelResource": "",
+  "color": "#5C4028",
+  "minimumScale": { "x": 0.03, "y": 0.03, "z": 0.03 },
+  "maximumScale": { "x": 4, "y": 6, "z": 4 }
+}

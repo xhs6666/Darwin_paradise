@@ -169,7 +169,42 @@ namespace DarwinPark.Entities
             float target=percent/100f;
             float share=total>0?count/(float)total:0;
             if(share<=target||target>0&&count-target*total<1)return 1;
-            return target==0?0:Mathf.Lerp(1,target/share,pressure);
+            if(target==0)return 0;
+            // ★ 适配：超额强刹——超过目标占比 20% 时保留 0.15x 缓速（不彻底锁死生产者导致后期萎缩）；超过 10% 按指数拉长等待。
+            float excess=share-target;
+            if(excess>0.20f)return 0.15f;
+            float ratio=target/share;
+            if(excess>0.10f)ratio=Mathf.Pow(ratio,2.5f);
+            return Mathf.Lerp(1,ratio,Mathf.Max(pressure,0.65f));
+        }
+
+        // ★ 新增：双向稳态调节——占比低于目标的生态位自动缩短产后冷却（0.50x~0.85x），不凭空补员但显著加快自然恢复。
+        public static float UnderQuotaRecoveryMultiplier(EntityGeneController genes)
+        {
+            if(genes==null||(!GameplayTuning.Current.populationRatioControlEnabled&&!WorldAuthority.IsSurvival))return 1f;
+            if(_ecology==null||!_ecology.enabled)return 1f;
+            var role=EcologyRoles.Classify(genes);
+            if(role==EcologyRole.Unclassified)return 1f;
+            Refresh();
+            if(_classified<20)return 1f;
+            float target=_ecology.Weight(role)/100f;
+            if(target<=0.001f)return 1f;
+            float share=RoleCounts[(int)role]/(float)_classified;
+            if(share>=target*0.90f)return 1f;
+            float minMult=role==EcologyRole.Consumer?0.45f:0.50f;
+            return Mathf.Clamp(Mathf.Lerp(minMult,0.85f,share/target),minMult,0.85f);
+        }
+
+        // ★ 新增：实体上限配额保护——总存活达到上限 85% 时，阻止超额生态位抢占最后 15% 名额，防止植物占满上限挤死消费者。
+        public static bool AllowsQuotaSpawn(EntityGeneController genes)
+        {
+            if(genes==null||EntityPopulationLimit.Maximum<=0)return true;
+            if(!GameplayTuning.Current.populationRatioControlEnabled&&!WorldAuthority.IsSurvival)return true;
+            if(_ecology==null||!_ecology.enabled)return true;
+            int cap=EntityPopulationLimit.Maximum;
+            int alive=EntityRegistry.All.Count;
+            if(alive<Mathf.FloorToInt(cap*0.85f))return true;
+            return BreedingScale(genes)>=0.999f;
         }
 
         private static void PrepareCards()
@@ -222,6 +257,13 @@ namespace DarwinPark.Entities
 
         // ★ 适配：真实世界启用统一生态维持，旧来源行继续随旧档读取，以便兼容已有配置。
         public static void UseEcologyModel(){_ecology??=EcologyRatioProfile.Migrate(Items);_frame=-1;}
+        // ★ 新增：生存模式强制自动启用默认生态维持比例规则，不受本机沙盒关闭开关影响。
+        public static void EnsureSurvivalEcologyEnabled()
+        {
+            UseEcologyModel();
+            if(_ecology!=null&&!_ecology.enabled){_ecology.enabled=true;_frame=-1;}
+            Rebalance();
+        }
         public static bool SetEcology(EcologyRatioProfile profile)
         {
             if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||!EcologyRatioProfile.Present(profile))return false;
@@ -304,8 +346,8 @@ namespace DarwinPark.Entities
             // ★ 适配：把比例规则检查从孕育总项细分出来，正常世界不可在测试中关闭。
             using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.BreedingMaintenance);
             // ★ 适配：优化重复计算，保留停用目标供界面查看，总规则关闭时也不扫描全体实体。
-            // ★ 适配：世界目标配置与本机规则开关分开，旧档不隐式授权繁殖干预。
-            if(!GameplayTuning.Current.populationRatioControlEnabled)return 1;
+            // ★ 适配：世界目标配置与本机规则开关分开，旧档不隐式授权繁殖干预；生存模式自动启用比例维持。
+            if(!GameplayTuning.Current.populationRatioControlEnabled&&!WorldAuthority.IsSurvival)return 1;
             if(_ecology!=null)
             {
                 if(!_ecology.enabled)return 1;

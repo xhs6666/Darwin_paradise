@@ -22,11 +22,13 @@ namespace DarwinPark.UI
         private GraphicRaycaster _raycaster;
         private float _volume = 1, _land = .5f, _temperature = 20, _humidity = 44;
         private string _worldName = "", _seed = "";
+        private WorldGameMode _selectedGameMode = WorldGameMode.Free;
         private string _dayColor="#329AD9",_twilightColor="#FF7138",_nightColor="#02040B";
         private List<WorldSaveEntry> _saves = new List<WorldSaveEntry>();
         private Vector2 _scroll,_createScroll;
         private int _settingsTab;
         private readonly ControlSettingsPage _controls=new ControlSettingsPage();
+        private readonly SoakTestSettingsPage _soakSettings=new SoakTestSettingsPage();
         private Vector2 _settingsScroll;
         private readonly WorldSaveDetailsPage _saveDetails=new WorldSaveDetailsPage();
         private readonly Dictionary<string,Rect> _saveCardRects=new Dictionary<string,Rect>();
@@ -48,6 +50,11 @@ namespace DarwinPark.UI
             LanSession.Ensure(gameObject);
             // ★ 新增：FPS独立于模拟与菜单Canvas，即使暂停或打开菜单也显示实际渲染帧率。
             if(GetComponent<FrameRateDisplay>()==null)gameObject.AddComponent<FrameRateDisplay>();
+            // ★ 新增：生存模式 HUD 与开局随机附身控制器随主菜单常驻，仅在生存模式世界就绪时激活。
+            if(GetComponent<SurvivalModeHUD>()==null)gameObject.AddComponent<SurvivalModeHUD>();
+            // ★ 新增：水中体力条 HUD 与游戏内长时压测控制器随主菜单常驻。
+            if(GetComponent<WaterStaminaBarHUD>()==null)gameObject.AddComponent<WaterStaminaBarHUD>();
+            RuntimeSoakTestRunner.Ensure(gameObject);
             _volume = PlayerPrefs.GetFloat("MasterVolume", 1); AudioListener.volume = _volume;
             // ★ 适配：启动时生成可编辑配置，避免第一次打开设置之前找不到数值文件。
             _=GameplayTuning.Current;
@@ -69,6 +76,7 @@ namespace DarwinPark.UI
         private void Start() { WorldHudInputLifecycle.Ensure(this);Capture(); }
         private void Capture()
         {
+            RenderDecouplingRuntime.SetMenuBlocked(true);
             if (ServiceLocator.TryGet<SimulationClock>(out var clock)) { _wasRunning = clock.IsRunning;if(LanSession.Instance?.Online!=true)clock.Pause(); }
             // ★ 修复（防Bug回归）：暂停保留实体视角，只释放鼠标和攻击输入，返回游戏仍操控原实体。
             GetComponent<EntityPossessionInput>()?.Suspend();
@@ -95,7 +103,7 @@ namespace DarwinPark.UI
             }
             // ★ 修复（防Bug回归）：Esc 由最早更新的菜单消费，同一帧不再触发退出操控或底层工具取消；F10 无动作。
             // ★ 适配：参数进度与存档设置自行处理输入，Esc不能再打开叠加的暂停菜单。
-            if (EntityEditPopup.Instance?.Visible==true || _controls.Waiting.HasValue || !Input.GetKeyDown(KeyCode.Escape) || _session.Busy || WorldRuntimeGate.Loading || WorldGameSettingsPanel.Instance?.Visible==true || PopulationWorkbench.Instance?.Visible==true || RandomSpawnWorkbench.Instance?.Visible==true || WorldRuntimeGate.Recording) return;
+            if (EntityEditPopup.Instance?.Visible==true || _controls.Waiting.HasValue || !Input.GetKeyDown(KeyCode.Escape) || _session.Busy || WorldRuntimeGate.Loading || WorldGameSettingsPanel.Instance?.Visible==true || PopulationWorkbench.Instance?.Visible==true || GlobalEntityStatisticsWorkbench.Instance?.Visible==true || DisasterEventWorkbench.Instance?.Visible==true || RandomSpawnWorkbench.Instance?.Visible==true || WorldRuntimeGate.Recording) return;
             // ★ 修复（防Bug回归）：Esc先收起下拉，不能同帧打开暂停菜单、关闭HUD后留下独立排序的列表。
             if(PlacementQuantityPopup.Visible){PlacementQuantityPopup.CloseAll();GameInputGate.ConsumeEscape();return;}
             if(RuntimeDropdownDismissal.CloseOpenPopups()){GameInputGate.ConsumeEscape();return;}
@@ -124,6 +132,7 @@ namespace DarwinPark.UI
         {
             if (!WorldRuntimeGate.Ready || _session.Busy) return;
             _visible = false; _tools.Close(); GameInputGate.Blocked = false;
+            RenderDecouplingRuntime.SetMenuBlocked(false);
             RestoreHud();
             // ★ 适配：恢复发生在菜单释放遮挡之后，不依赖Loaded事件订阅顺序或等到下一帧才可点击。
             GetComponent<WorldHudInputLifecycle>()?.Recover();
@@ -194,7 +203,7 @@ namespace DarwinPark.UI
             {
                 if (RuntimeMenuTheme.MenuButton("单人游戏 · 存档","play",true)) { RefreshSaves(); _page = "saves"; _message = ""; }
                 if (RuntimeMenuTheme.MenuButton("多人游戏","people")) _page = "multiplayer";
-                if (RuntimeMenuTheme.MenuButton("工具 · 基因树编辑器","dna")) { _tools.Open(); if (_tools.Visible) _page = "tools"; else _message = "基因配置加载失败，请检查 Console"; }
+                if (RuntimeMenuTheme.MenuButton("工具 · 基因树编辑器","dna")) { _tools.Open(); if (_tools.Visible) _page = "tools"; else _message = "基因配置加载失败：" + (string.IsNullOrEmpty(_tools.LastError) ? "请检查 Console" : _tools.LastError); }
                 if (RuntimeMenuTheme.MenuButton("设置","gear")) { _settingsBack = "main"; _page = "settings"; }
                 if (RuntimeMenuTheme.MenuButton("退出游戏","exit")) Quit();
             }
@@ -247,7 +256,8 @@ namespace DarwinPark.UI
             foreach (var entry in _saves)
             {
                 GUILayout.BeginVertical(GUI.skin.box);
-                GUILayout.Label(entry.name,new GUIStyle(GUI.skin.label){fontSize=18,fontStyle=FontStyle.Bold,padding=new RectOffset(30,0,0,0)});
+                string savedModeTag = entry.data?.gameSettings?.gameMode == WorldGameMode.Survival ? "  [生存模式]" : "  [自由模式]";
+                GUILayout.Label(entry.name + (entry.error == null ? savedModeTag : ""),new GUIStyle(GUI.skin.label){fontSize=18,fontStyle=FontStyle.Bold,padding=new RectOffset(30,0,0,0)});
                 var nameRect=GUILayoutUtility.GetLastRect();RuntimeMenuTheme.Icon(new Rect(nameRect.x,nameRect.y,24,24),"planet",UIVisualTheme.Accent);
                 if (entry.error != null) GUILayout.Label("无法读取：" + entry.error);
                 else
@@ -258,7 +268,7 @@ namespace DarwinPark.UI
                     var metadataRect=GUILayoutUtility.GetLastRect();RuntimeMenuTheme.Icon(new Rect(metadataRect.x,metadataRect.y,20,20),"leaf",UIVisualTheme.Accent);
                     float clockX=metadataRect.x+new GUIStyle(RuntimeMenuTheme.Muted).CalcSize(new GUIContent(seedText)).x+32;
                     RuntimeMenuTheme.Icon(new Rect(clockX,metadataRect.y,20,20),"clock",UIVisualTheme.Muted);
-                    // ★ 适配：旧档从列表进入详情升级，不会触发旧地貌加载。
+                    // ★ 适配：旧档从列表进入详情升级，不会触发旧地貌加载；游戏模式与存档永久绑定，读取时不可更改。
                     if (entry.RequiresTerrainUpgrade)
                     {
                         if(RuntimeMenuTheme.Button("需要升级 · 查看详情","save",true,38)){_saveDetails.Open(entry);_page="savedetails";_scroll=Vector2.zero;}
@@ -287,8 +297,26 @@ namespace DarwinPark.UI
             if(RuntimeMenuTheme.Button("创建并进入","play",true,46))TryStart(CreateWorldFromForm);
             Back("saves");
         }
+        private void DrawGameModeSelector()
+        {
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("游戏模式", GUILayout.Width(72));
+            bool free = _selectedGameMode == WorldGameMode.Free;
+            if (GUILayout.Button(free ? "● 自由模式" : "○ 自由模式", free ? RuntimeMenuTheme.Selected : GUI.skin.button, GUILayout.Height(30)))
+                _selectedGameMode = WorldGameMode.Free;
+            if (GUILayout.Button(!free ? "● 生存模式" : "○ 生存模式", !free ? RuntimeMenuTheme.Selected : GUI.skin.button, GUILayout.Height(30)))
+                _selectedGameMode = WorldGameMode.Survival;
+            GUILayout.EndHorizontal();
+            string desc = free
+                ? "自由模式：开放放置实体、添加基因、编辑实体状态与参数调节（创建后与存档永久绑定）。"
+                : "生存模式：开局默认100生态实体并随机分配操控；关闭放置/加基因/编辑状态，自动启用比例维持，目标提高操控谱系占比（创建后与存档永久绑定）。";
+            GUILayout.Label(desc, new GUIStyle(RuntimeMenuTheme.Muted) { wordWrap = true });
+            GUILayout.EndVertical();
+        }
         private void DrawCreate()
         {
+            DrawGameModeSelector();
             GUILayout.Label("世界参数",RuntimeMenuTheme.Muted); GUILayout.Label("世界种子（整数或文字）"); _seed = GUILayout.TextField(_seed, 128);
             if (RuntimeMenuTheme.Button("随机种子","dice",false,32)) _seed = UnityEngine.Random.Range(1, int.MaxValue).ToString();
             GUILayout.Label("世界名字（留空使用默认名字）"); _worldName = GUILayout.TextField(_worldName, 128);
@@ -306,7 +334,7 @@ namespace DarwinPark.UI
 
         }
         private void CreateWorldFromForm()=>_session.Create(_worldName,WorldSaveStore.SeedFromText(_seed),_land,_temperature,_humidity,
-            AtmospherePalette.CreateSnapshot(_dayColor,_twilightColor,_nightColor));
+            AtmospherePalette.CreateSnapshot(_dayColor,_twilightColor,_nightColor),_selectedGameMode);
         private void ResetAtmosphereColors()
         {
             var palette=AtmospherePalette.Configured;
@@ -338,12 +366,12 @@ namespace DarwinPark.UI
             GUILayout.BeginArea(new Rect(rect.x+8,rect.y+18,rect.width-16,86));DrawPageHeading();GUILayout.EndArea();
             float navWidth=Mathf.Min(104,rect.width*.25f),bodyHeight=Mathf.Max(100,rect.height-174);
             GUILayout.BeginArea(new Rect(rect.x+8,rect.y+112,navWidth,bodyHeight));
-            string[] tabs={"声音与画面","按键控制","日志与诊断"};
+            string[] tabs={"声音与画面","按键控制","日志与诊断","长时压测"};
             for(int i=0;i<tabs.Length;i++)if(GUILayout.Button(tabs[i],i==_settingsTab?RuntimeMenuTheme.Primary:GUI.skin.button,GUILayout.Height(36))){_settingsTab=i;_settingsScroll=Vector2.zero;_controls.Cancel();}
             GUILayout.EndArea();
             GUILayout.BeginArea(new Rect(rect.x+navWidth+18,rect.y+112,rect.width-navWidth-26,bodyHeight));
             _settingsScroll=GUILayout.BeginScrollView(_settingsScroll);
-            if(_settingsTab==1)_controls.Draw();else if(_settingsTab==0)DrawDisplaySettings();else DrawDiagnosticSettings();
+            if(_settingsTab==1)_controls.Draw();else if(_settingsTab==0)DrawDisplaySettings();else if(_settingsTab==2)DrawDiagnosticSettings();else _soakSettings.Draw(_session,Resume);
             if(!string.IsNullOrEmpty(_message))GUILayout.Label(_message,new GUIStyle(GUI.skin.label){wordWrap=true});
             GUILayout.EndScrollView();GUILayout.EndArea();
             if(GUI.Button(SettingsReturnRect,"←       返回",GUI.skin.button))ReturnFromSettings();
@@ -358,9 +386,27 @@ namespace DarwinPark.UI
             GUILayout.BeginHorizontal();for(int i=0;i<names.Length;i++)if(GUILayout.Button(names[i],i==quality?RuntimeMenuTheme.Primary:GUI.skin.button,GUILayout.Height(36)))quality=i;GUILayout.EndHorizontal();
             if (quality != QualitySettings.GetQualityLevel()){QualitySettings.SetQualityLevel(quality,true);FramePacingSettings.Apply();}
             FramePacingSettings.Draw();
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("解耦画面渲染与计算");
+            GUILayout.FlexibleSpace();
+            bool decoupled = RenderDecouplingRuntime.Enabled;
+            if (GUILayout.Button(decoupled ? "●  开" : "○  关", decoupled ? RuntimeMenuTheme.Primary : GUI.skin.button, GUILayout.Width(80), GUILayout.Height(30)))
+                RenderDecouplingRuntime.SetEnabled(!decoupled);
+            GUILayout.EndHorizontal();
+            if (RenderDecouplingRuntime.Enabled)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("渲染抽帧间隔");
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("‹", GUILayout.Width(32), GUILayout.Height(28))) RenderDecouplingRuntime.CycleInterval(-1);
+                if (GUILayout.Button($"每 {RenderDecouplingRuntime.RenderInterval} 帧渲染", GUILayout.Width(104), GUILayout.Height(28))) RenderDecouplingRuntime.CycleInterval(1);
+                if (GUILayout.Button("›", GUILayout.Width(32), GUILayout.Height(28))) RenderDecouplingRuntime.CycleInterval(1);
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Label("开启后模拟持续推进，静止观察时按间隔抽帧提交 3D 渲染；操作镜头或菜单时自动恢复满帧。", new GUIStyle(RuntimeMenuTheme.Muted) { wordWrap = true });
             GUILayout.Label($"视角移动速度 {Mathf.RoundToInt(OrbitCamera.MovementSpeed*100)}%");
             OrbitCamera.MovementSpeed=RuntimeMenuTheme.Slider(OrbitCamera.MovementSpeed,.25f,3f);
-            if (RuntimeMenuTheme.Button("保存设置","save",true,40)) { FramePacingSettings.Save(); OrbitCamera.SaveMovementSpeed(); PlayerPrefs.SetFloat("MasterVolume", _volume); PlayerPrefs.SetInt("FullScreen", Screen.fullScreen ? 1 : 0); PlayerPrefs.SetInt("QualityLevel", QualitySettings.GetQualityLevel()); PlayerPrefs.Save(); _message = "设置已保存"; }
+            if (RuntimeMenuTheme.Button("保存设置","save",true,40)) { FramePacingSettings.Save(); RenderDecouplingRuntime.Save(); OrbitCamera.SaveMovementSpeed(); PlayerPrefs.SetFloat("MasterVolume", _volume); PlayerPrefs.SetInt("FullScreen", Screen.fullScreen ? 1 : 0); PlayerPrefs.SetInt("QualityLevel", QualitySettings.GetQualityLevel()); PlayerPrefs.Save(); _message = "设置已保存"; }
             GUILayout.Label("游戏数值配置："+GameplayTuning.FilePath,new GUIStyle(RuntimeMenuTheme.Muted){wordWrap=true});
             if(RuntimeMenuTheme.Button("重新载入数值配置",null,false,32)){GameplayTuning.Reload();_message="已载入有效配置；外部修改也会自动生效";}
         }

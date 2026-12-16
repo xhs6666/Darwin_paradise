@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_skin_color",
+  "displayName": "肤色基因",
+  "category": "Adaptation",
+  "parentGeneId": "gene_environment",
+  "isBaseGene": false,
+  "tier": 1,
+  "priority": 10,
+  "isMultiPartColor": true,
+  "logicScriptId": "",
+  "aiModuleId": "",
+  "attributeCurves": [],
+  "states": [
+    {
+      "stateId": "skin_color",
+      "displayName": "肤色",
+      "center": 50,
+      "color": [
+        0.85,
+        0.55,
+        0.45
+      ]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": [
+    "gene_locomotion",
+    "gene_environment"
+  ],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

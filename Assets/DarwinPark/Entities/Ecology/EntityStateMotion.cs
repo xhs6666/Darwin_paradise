@@ -25,6 +25,19 @@ namespace DarwinPark.Entities.Ecology
                     target=state.HuntTarget;
                     if(target==null)return false;
                     return true;
+                case EntityStateBehavior.ParasiteControl:
+                    // ★ 新增：控制寄生驱动宿主前往附近未受控生物聚集区以扩散寄生源。
+                    var host=EntityDiseaseHost.Read(genes);
+                    if(host!=null&&host.SpreadTarget!=null&&EcologyQueries.Alive(host.SpreadTarget))
+                    {
+                        point=host.SpreadTarget.transform.position;
+                        return true;
+                    }
+                    Vector3 up=EcologyQueries.Up(genes.transform.position);
+                    Vector3 tangent=Vector3.Cross(up,genes.transform.forward);
+                    if(tangent.sqrMagnitude<0.1f)tangent=Vector3.Cross(up,Vector3.right);
+                    point=EcologyQueries.Surface(genes.transform.position+tangent.normalized*4f);
+                    return true;
                 default:return false;
             }
         }

@@ -150,9 +150,14 @@ namespace DarwinPark.UI
         }
         // ★ 适配：来源窗口内的范围选择应用后同步到底栏，不能显示全部地表却仍按仅陆地生成。
         public void SetLandOnly(bool value){_landOnly=value;if(_range!=null)_range.GetComponentInChildren<Text>().text=value?"范围：仅陆地":"范围：全部地表";}
+        public void SetSandboxVisible(bool visible)
+        {
+            if(gameObject.activeSelf!=visible)gameObject.SetActive(visible);
+            if(_maintenanceCard!=null&&_maintenanceCard.gameObject.activeSelf!=visible)_maintenanceCard.gameObject.SetActive(visible);
+        }
         public void Generate()
         {
-            if(!WorldAuthority.CanEdit)return;
+            if(!WorldAuthority.CanSandboxEdit)return;
             RefreshSavedCombination();
             if(_spawner==null)return;int count=int.TryParse(_count.text,out var parsed)?Mathf.Clamp(parsed,1,_spawner.maxCount):defaultCount;_count.text=count.ToString();_spawner.StartRecipe(Recipe,count,_landOnly);
         }

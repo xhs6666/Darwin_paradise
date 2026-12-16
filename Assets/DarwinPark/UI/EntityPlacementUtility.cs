@@ -40,8 +40,8 @@ namespace DarwinPark.UI
         // ★ 新增：批量投放按球面邻域散开，每个位置重新查询真实地面，避免重叠或落进山体。
         public static int SpawnBatch(Genome genome,Vector3 point,Vector3 outward,float height,int count,float spacing)
         {
-            // ★ 适配：普通成员不能通过拖拽或调用放置入口绕过权限；作弊客户端交给房主生成。
-            if(!WorldAuthority.CanEdit)return 0;
+            // ★ 适配：普通成员与生存模式不能通过拖拽或调用放置入口绕过权限；作弊客户端交给房主生成。
+            if(!WorldAuthority.CanSandboxEdit)return 0;
             if(LanSession.Instance?.IsClient==true)return LanEditActions.Submit(new LanCommand{kind="batch",genome=genome,point=point,value=height,count=count,scale=spacing})?count:0;
             return WorldEntityActions.SpawnBatch(genome,point,outward,height,count,spacing);
         }
@@ -50,7 +50,7 @@ namespace DarwinPark.UI
 
         public static bool Spawn(Genome genome, Vector3 position)
         {
-            if(!WorldAuthority.CanEdit)return false;
+            if(!WorldAuthority.CanSandboxEdit)return false;
             if (DarwinEntity.Spawner == null)
             {
                 Debug.LogError("[EntityPlacement] 生成器未初始化，请检查 GameBootstrap。");

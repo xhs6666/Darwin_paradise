@@ -1,12 +1,15 @@
 {
   // 配置版本请勿修改。支持 // 行注释及 /* 块注释 */；保存后约2秒自动生效，也可在设置页重新载入。
   "version": 1,
-  // 种群比例调节：默认关闭；开启后只延缓超额类别繁殖，不自动生成补足。
-  "populationRatioControlEnabled": false,
+  // 种群比例调节：默认开启；超额类别抑制受孕，不足类别自然缩短繁殖冷却并保留上限配额，不凭空补员。
+  "populationRatioControlEnabled": true,
+  // 世界资源软上限：默认开启（240）；开启后超出上限按超额比例加速无主尸体与果实腐解，关闭则仅按基础速率自然腐败。
+  "resourceSoftCapEnabled": true,
+  "resourceSoftCap": 240,
   // 基础饱食消耗倍率：0关闭，0.5减半，2翻倍。
   "baseMetabolismMultiplier": 0.5,
   // 行动饱食消耗倍率，按实际移动速度及模拟时间结算。
-  "movementMetabolismMultiplier": 0.5,
+  "movementMetabolismMultiplier": 0.35,
   // 每修复1生命所需饱食度，以及饱食耗尽后每模拟秒生命损失。
   "repairFoodPerHealth": 0.5,
   "starvationDamagePerSecond": 1.0,
@@ -22,7 +25,7 @@
   // 种群范围填色不透明度：0完全透明，1完全不透明。
   "populationFillOpacity": 0.22,
   // 孤雌生殖：成年且连续找不到合适配偶多少游戏日后尝试自主孕育；0为立即，仍需营养及数量空位。
-  "parthenogenesisWaitDays": 5,
+  "parthenogenesisWaitDays": 3,
   // 营养获取速度/消化效率倍率；只扣实际吸收的源能量，剩余营养保留。
   "nutritionGainMultiplier": 0.5,
   // 补给开始沿蚁群配置的饥饿线，持续到恢复线后再返回原任务；王后额外储备缓冲。
@@ -37,11 +40,11 @@
   // 错开空间/基因批次，避免每半秒集中补算；1到256批，欠账完整保留。关闭可对照原调度。
   "mergeStaggerBatches": true,
   "mergePhaseBuckets": 16,
-  "mergeRadius": 6,
+  "mergeRadius": 8,
   // 合并组每隔多少模拟秒结算；只冻结行为/感知，生命、营养、成长、繁殖继续。
   "mergeInterval": 0.5,
   "mergeQuietSeconds": 2,
-  "mergeMaximumMembers": 32,
+  "mergeMaximumMembers": 64,
   // 每帧最多共享组数；超预算者保留欠下时间，下帧补算，不丢生命周期。
   "mergeGroupsPerFrame": 128,
   // 轮到组时补算累计时间，每次最多5模拟秒；避免大量组高倍率下始终追不上日历，也限制单次工作量。
@@ -54,7 +57,7 @@
   "stageMutationProbability": 0.3,
   "stageEnvironmentBoost": 0.25,
   // 可选定时清理：模拟秒；分帧删除未领取尸体，保留能量块和工匠货物。
-  "corpseCleanupEnabled": true,
+  "corpseCleanupEnabled": false,
   "corpseCleanupSeconds": 300,
   "corpseCleanupPerFrame": 64,
   "mutationRoundsEnabled": true,

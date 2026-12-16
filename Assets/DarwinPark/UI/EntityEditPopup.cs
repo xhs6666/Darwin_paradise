@@ -18,11 +18,13 @@ namespace DarwinPark.UI
         public static EntityEditPopup Ensure(){var root=ServiceLocator.Get<UIRoot>();return root.GetComponent<EntityEditPopup>()??root.gameObject.AddComponent<EntityEditPopup>();}
         public static void AddEntry(Transform parent,DarwinEntity entity,ColonyResource corpse=null)
         {
+            // ★ 新增：生存模式关闭实体状态编辑入口。
+            if(!WorldAuthority.CanSandboxEdit)return;
             var button=UIFactory.NewButton("EntityEdit",parent,"编辑",()=>Ensure().Open(entity,corpse),new Vector2(124,24));button.GetComponent<Button>().interactable=entity!=null;var rect=button.GetComponent<RectTransform>();rect.anchorMin=rect.anchorMax=new Vector2(1,1);rect.pivot=new Vector2(1,1);rect.anchoredPosition=Vector2.zero;
         }
         public void Open(DarwinEntity entity,ColonyResource corpse=null)
         {
-            if(Visible||!WorldRuntimeGate.Ready||entity==null)return;
+            if(Visible||!WorldRuntimeGate.Ready||!WorldAuthority.CanSandboxEdit||entity==null)return;
             _entity=entity;_status="";_cursor=Cursor.lockState;_cursorVisible=Cursor.visible;Cursor.lockState=CursorLockMode.None;Cursor.visible=true;_scroll=Vector2.zero;_blocked=GameInputGate.Blocked;_running=ServiceLocator.Get<SimulationClock>().IsRunning;if(!WorldAuthority.Online)ServiceLocator.Get<SimulationClock>().Pause();GameInputGate.Blocked=true;
             _overlay=UIFactory.NewRect("EntityEditOverlay",ServiceLocator.Get<UIRoot>().MainCanvas.transform,typeof(Image));UIFactory.Stretch(_overlay.GetComponent<RectTransform>());_overlay.GetComponent<Image>().color=Color.clear;
             for(int i=0;i<StatIds.Length;i++){float value=0;entity?.GetComponent<EntityStats>()?.TryGet(StatIds[i],out value);_values[i]=value.ToString("F2");}
@@ -34,7 +36,7 @@ namespace DarwinPark.UI
         {bool ok=_entity!=null&&LanEditActions.Submit(new LanCommand{kind="entityStat",entity=EcologyIdentity.Of(_entity),parameter=id,value=value});_status=ok?(WorldAuthority.IsReplica?"已提交，等待房主确认":"数值已应用"):"请输入有效范围内的数值，并检查编辑权限";return ok;}
         public void Close()
         {if(!Visible)return;_overlay.SetActive(false);Destroy(_overlay);_overlay=null;GameInputGate.Blocked=WorldRuntimeGate.Ready?_blocked:true;if(_running&&!WorldAuthority.Online&&WorldRuntimeGate.Ready&&!WorldRuntimeGate.Loading)ServiceLocator.Get<SimulationClock>().Play();_entity=null;Cursor.lockState=_cursor;Cursor.visible=_cursorVisible;}
-        private void Update(){if(!Visible)return;if(!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||_entity==null){Close();return;}if(Input.GetKeyDown(KeyCode.Escape)){GameInputGate.ConsumeEscape();Close();}}
+        private void Update(){if(!Visible)return;if(!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||!WorldAuthority.CanSandboxEdit||_entity==null){Close();return;}if(Input.GetKeyDown(KeyCode.Escape)){GameInputGate.ConsumeEscape();Close();}}
         private void OnDisable()=>Close();private void OnDestroy(){if(Instance==this)Instance=null;}
         private void OnGUI()
         {

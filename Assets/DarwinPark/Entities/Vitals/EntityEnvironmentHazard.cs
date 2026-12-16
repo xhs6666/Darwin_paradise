@@ -17,6 +17,8 @@ namespace DarwinPark.Entities.Vitals
     {
         private EntityStats _stats;
         private EntityGeneController _genes;
+        private EntityWaterStamina _waterStamina;
+        private Rigidbody _rb;
         private PlanetTerrainMeshBuilder _planetBuilder;
         private Collider _bodyCollider;
         private PlanetTerrainData _submersionTerrain;
@@ -30,6 +32,9 @@ namespace DarwinPark.Entities.Vitals
         internal bool HasTemperatureReading {get;private set;}
         public float CurrentHumidity { get; private set; }
         public bool IsDrowning { get; private set; }
+        public bool IsStranded { get; private set; }
+        // ★ 适配：直接使用强类型能力快照判断纯水生与水下呼吸，消除高频字符串查表。
+        private bool IsStrictlyAquatic() => _genes != null && _genes.Capabilities.IsStrictlyAquatic;
         // ★ 修复（防Bug回归）：AI 和手动行动共用实时水位判断，不能用上一帧的溺水伤害状态允许水中奔跑。
         public bool IsSubmerged
         {
@@ -62,12 +67,18 @@ namespace DarwinPark.Entities.Vitals
         private GenomeEvaluation _adaptationEvaluation;
         private string _coldAdaptedId,_heatAdaptedId;
         private bool _coldAdapted,_heatAdapted;
+        private bool _hasClimateSample;
+        private PlanetClimateSystem _cachedClimateSystem;
+        private float _climateSampleTime,_cachedTemperature,_cachedHumidity;
+        private Vector3 _climateSamplePos;
 
         private void Awake()
         {
             _stats = GetComponent<EntityStats>();
             _genes = GetComponent<EntityGeneController>();
             _bodyCollider = GetComponent<Collider>();
+            _rb = GetComponent<Rigidbody>();
+            _waterStamina = GetComponent<EntityWaterStamina>() ?? gameObject.AddComponent<EntityWaterStamina>();
         }
 
         private void Start()
@@ -75,19 +86,15 @@ namespace DarwinPark.Entities.Vitals
             FindPlanetBuilder();
         }
 
-        private void Update()
+        private void OnEnable() => Simulation.EntityCoreTickBatch.Register(this);
+        private void OnDisable() => Simulation.EntityCoreTickBatch.Unregister(this);
+
+        // ★ 架构优化：由 EntityCoreTickBatch 集中驱动，消除 1000+ 实体的逐个 Update() 跨界调用与重复时钟查表。
+        internal void TickFromBatch(float dt)
         {
-            // ★ 修复（防Bug回归）：副本仅展示房主快照，不能额外结算本机营养或环境伤害。
-            if(WorldAuthority.IsReplica)return;
-            if (ServiceLocator.TryGet<SimulationClock>(out var clock) && !clock.IsRunning) return;
             if (_stats == null) return;
-
-            // ★ 修复（防Bug回归）：环境损耗随模拟时间推进，暂停时步长归零。
-            float dt = clock != null ? clock.GameDeltaTime : Time.deltaTime;
-            if (dt <= 0f) return;
-
             // ★ 适配：休眠时冻结个体感知，由近邻代表取样；活跃者仍逐帧检查自身环境。
-            if(!Simulation.EntityWorkScheduler.Dormant(_genes))AdvanceShared(dt);
+            if (!Simulation.EntityWorkScheduler.Dormant(_genes)) AdvanceShared(dt);
         }
         public void CopySharedReadings(EntityEnvironmentHazard source)
         {
@@ -118,11 +125,14 @@ namespace DarwinPark.Entities.Vitals
 
             if (_stats.TryGet("health", out float hp) && hp <= _config.deathHealthThreshold)
             {
-                // ★ 适配：记录死亡步的实际暴露，便于区分水体、持续冷热和进入检查前已有的失血。
-                string exposure = IsDrowning
-                    ? (_temperatureDamageScale > 0 ? "溺水、温度压力" : "溺水")
-                    : (_temperatureDamageScale > 0 ? "温度压力" : "无当步环境暴露");
-                Log.Info(Log.Tag.Entity, $"{name} 在环境结算时死亡（{exposure}）");
+                // ★ 优化：高密度（>120 实体）下跳过逐个体死亡日志字符串拼接与堆栈抓取，消除高频 GC 尖峰。
+                if (EntityRegistry.All.Count <= 120)
+                {
+                    string exposure = IsDrowning
+                        ? (_temperatureDamageScale > 0 ? "溺水、温度压力" : "溺水")
+                        : (_temperatureDamageScale > 0 ? "温度压力" : "无当步环境暴露");
+                    Log.Info(Log.Tag.Entity, $"{name} 在环境结算时死亡（{exposure}）");
+                }
                 // ★ 适配：环境死亡与战斗、饥饿共用尸体结算，不直接删除剩余营养。
                 var cause=IsDrowning
                     ?(_temperatureDamageScale>0?Ecology.EntityLossCause.DrowningAndTemperature:Ecology.EntityLossCause.Drowning)
@@ -136,9 +146,30 @@ namespace DarwinPark.Entities.Vitals
             float temperature;
             float humidity;
 
-            if (PlanetClimateSystem.Instance != null)
+            var climateSystem = PlanetClimateSystem.Instance;
+            if (climateSystem != null)
             {
-                PlanetClimateSystem.Instance.GetTemperatureHumidity(transform.position,out temperature,out humidity);
+                // ★ 适配：未发生显著位移（>2m）、气候系统未重建且在采样刷新周期内时复用温湿度，消除千实体每帧重复双线性气候查表。
+                float interval = SimulationOptimization.Current.environmentSampleSeconds;
+                float now = Time.unscaledTime;
+                Vector3 pos = transform.position;
+                if (_hasClimateSample && ReferenceEquals(_cachedClimateSystem, climateSystem) &&
+                    interval > 0 && now - _climateSampleTime < interval &&
+                    (pos - _climateSamplePos).sqrMagnitude <= 4f)
+                {
+                    temperature = _cachedTemperature;
+                    humidity = _cachedHumidity;
+                }
+                else
+                {
+                    climateSystem.GetTemperatureHumidity(pos, out temperature, out humidity);
+                    _cachedClimateSystem = climateSystem;
+                    _hasClimateSample = true;
+                    _climateSampleTime = now;
+                    _climateSamplePos = pos;
+                    _cachedTemperature = temperature;
+                    _cachedHumidity = humidity;
+                }
             }
             else if (ServiceLocator.TryGet<EnvironmentSystem>(out var env))
             {
@@ -223,6 +254,13 @@ namespace DarwinPark.Entities.Vitals
 
         private void UpdateDrowning(float dt)
         {
+            // ★ 适配：直接读取强类型能力快照，无实体微生物不受水体溺水窒息伤害。
+            if (_genes != null && _genes.Capabilities.IsMicrobe)
+            {
+                IsDrowning = false;
+                _lastDrowningSeverity = 0f;
+                return;
+            }
             FindPlanetBuilder();
             if (_planetBuilder == null || _planetBuilder.Data == null)
             {
@@ -233,19 +271,31 @@ namespace DarwinPark.Entities.Vitals
 
             float depth = ImmersionDepth;
 
-            // ★ 新增：游泳与水下呼吸分别授权；只有独立呼吸能力能免于深水窒息。
-            IsDrowning = depth > _config.drowningDepthThreshold&&_genes.GetAttribute("waterBreathing")<=0;
+            // ★ 新增：纯水生实体（具有水下呼吸且非两栖）滞留陆地时同样会离水缺氧扣血。
+            bool stranded = IsStrictlyAquatic() && depth <= _config.drowningDepthThreshold;
+            IsStranded = stranded;
+            // ★ 新增：游泳与水下呼吸分别授权；冰期海冰陆桥上行走不判定为溺水窒息。
+            bool inWater = !stranded && depth > _config.drowningDepthThreshold;
+            bool onSeaIce = inWater && IceAgeSystem.IsSeaFrozenAt(transform.position);
+            // ★ 新增：推进水中体力条；非水下呼吸的移动实体落水后先消耗水中体力，体力耗尽后无法游泳并进入溺水状态。
+            float horizSpeed = _rb != null ? _rb.linearVelocity.magnitude : 0f;
+            if (_waterStamina != null)
+                _waterStamina.Advance(dt, inWater, onSeaIce, depth, horizSpeed);
+            bool staminaProtects = _waterStamina != null && !_waterStamina.IsExempt && !_waterStamina.IsExhausted;
+            IsDrowning = stranded || (inWater && !onSeaIce && _genes.Capabilities.WaterBreathing <= 0 && !staminaProtects);
             if (!IsDrowning)
             {
                 _lastDrowningSeverity = 0f;
                 return;
             }
 
-            // ★ 修复（防Bug回归）：浅层浸没也有明确伤害，避免被自然修复掩盖，深水继续按深度增强。
-            float severity = Mathf.Max(_config.minimumDrowningSeverity,Mathf.Clamp01(depth / Mathf.Max(0.1f, _config.drowningSeverityDepth)));
+            // ★ 修复（防Bug回归）：浅层浸没也有明确伤害，避免被自然修复掩盖，深水继续按深度增强；离水缺氧按稳定重度结算。
+            float severity = stranded
+                ? Mathf.Max(_config.minimumDrowningSeverity, 0.75f)
+                : Mathf.Max(_config.minimumDrowningSeverity, Mathf.Clamp01(depth / Mathf.Max(0.1f, _config.drowningSeverityDepth)));
             _lastDrowningSeverity = severity;
 
-            // ★ 新增：溺水伤害。环境抵抗力不抵消溺水，避免耐热/耐寒基因意外获得水下呼吸。
+            // ★ 新增：溺水/离水缺氧伤害。环境抵抗力不抵消溺水，避免耐热/耐寒基因意外获得水下呼吸。
             _stats.Modify("nutrient", -_config.drowningNutrientDrainPerSecond * severity * dt*GameplayTuning.Current.baseMetabolismMultiplier, false);
             _stats.Modify("health", -_config.drowningHealthDamagePerSecond * severity * dt, false);
         }
@@ -364,7 +414,12 @@ namespace DarwinPark.Entities.Vitals
             float depth = ImmersionDepth;
             var config = _config;
             if (config == null && ServiceLocator.TryGet<EnvironmentSystem>(out var environment)) config = environment.Config;
-            if (config != null && depth > config.drowningDepthThreshold)
+            if (config != null && IsStrictlyAquatic() && depth <= config.drowningDepthThreshold)
+            {
+                float severity = Mathf.Max(config.minimumDrowningSeverity, 0.75f);
+                return $"<color=#FF6B6B>离水缺氧 ({severity * 100f:F0}%) | 温度 {CurrentTemperature:F1}°C</color>{pressure}";
+            }
+            if (config != null && depth > config.drowningDepthThreshold && (_genes == null || _genes.GetAttribute("waterBreathing") <= 0f))
             {
                 float severity = Mathf.Max(config.minimumDrowningSeverity, Mathf.Clamp01(depth / Mathf.Max(0.1f, config.drowningSeverityDepth)));
                 return $"<color=#FF6B6B>溺水 ({severity * 100f:F0}%) | 温度 {CurrentTemperature:F1}°C</color>{pressure}";

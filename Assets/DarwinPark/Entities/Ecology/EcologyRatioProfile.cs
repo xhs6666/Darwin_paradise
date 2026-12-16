@@ -96,18 +96,21 @@ namespace DarwinPark.Entities.Ecology
         private static EcologyRole Evaluate(GenomeEvaluation evaluation)
         {
             var biology=BiologySettings.Current;var nutrition=NutritionEcologySettings.Current;
-            var role=EcologyRole.Unclassified;
+            float scavengeStrength=0f,heteroStrength=0f;
+            bool hasScavenge=false,hasConsumer=false;
             foreach(var item in evaluation.Genes)
             {
                 if(!item.IsActive||item.Definition==null)continue;
                 string id=item.Definition.Id;
-                if(id==biology.photoGene||id==biology.mineralGene)return EcologyRole.Producer;
-                if(id==nutrition.scavengerGene)role=EcologyRole.Decomposer;
-                else if(role==EcologyRole.Unclassified&&
-                    (id==nutrition.heterotrophyGene&&(item.State?.StateId==nutrition.digestState||item.State?.StateId==nutrition.parasiteState)||
-                     id==nutrition.nutrientParasiteGene&&item.State?.StateId==nutrition.parasiteState))role=EcologyRole.Consumer;
+                if(id==biology.photoGene||id==biology.mineralGene||id=="gene_aquatic_autotrophy")return EcologyRole.Producer;
+                if(id==nutrition.scavengerGene){hasScavenge=true;scavengeStrength=Mathf.Max(scavengeStrength,item.Gene?.Value??50f);}
+                else if(id==nutrition.heterotrophyGene&&(item.State?.StateId==nutrition.digestState||item.State?.StateId==nutrition.parasiteState)||
+                        id==nutrition.nutrientParasiteGene&&item.State?.StateId==nutrition.parasiteState)
+                {hasConsumer=true;heteroStrength=Mathf.Max(heteroStrength,item.Gene?.Value??50f);}
             }
-            return role;
+            // ★ 适配：兼容异养与食腐基因时，仅当食腐基因占主导或无异养基因时归为分解者，防止普通消费者因轻微食腐突变被单向转籍。
+            if(hasScavenge&&(!hasConsumer||scavengeStrength>=heteroStrength))return EcologyRole.Decomposer;
+            return hasConsumer?EcologyRole.Consumer:EcologyRole.Unclassified;
         }
     }
 }

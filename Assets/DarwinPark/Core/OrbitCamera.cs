@@ -142,7 +142,7 @@ namespace DarwinPark.Core
             bool alt=Input.GetKey(KeyCode.LeftAlt)||Input.GetKey(KeyCode.RightAlt);
             if(Input.GetMouseButtonDown(1)&&alt&&!pointerOverUI&&!IsDraggingUI){_looking=true;_lookPointer=Input.mousePosition;_leftDragStarted=false;}
             if(!alt||!Input.GetMouseButton(1)||IsDraggingUI)_looking=false;
-            if(_looking&&!pointerOverUI){Vector2 pointer=Input.mousePosition;Vector2 delta=pointer-_lookPointer;_lookPointer=pointer;RotateLook(delta.x*lookDegreesPerPixel*MovementSpeed,-delta.y*lookDegreesPerPixel*MovementSpeed);}
+            if(_looking&&!pointerOverUI){RenderDecouplingRuntime.NotifyInteraction();Vector2 pointer=Input.mousePosition;Vector2 delta=pointer-_lookPointer;_lookPointer=pointer;RotateLook(delta.x*lookDegreesPerPixel*MovementSpeed,-delta.y*lookDegreesPerPixel*MovementSpeed);}
 
             // ★ 修复（防Bug回归）：仅从世界开始的左键拖动旋转；点击和 UI 拖动不抢占相机。
             // ★ 适配：RTS左键属于框选，改用中键旋转，避免选框同时拖动相机。
@@ -153,6 +153,7 @@ namespace DarwinPark.Core
             if (!_looking && _leftDragStarted && !pointerOverUI && Input.GetMouseButton(dragButton) &&
                 Vector2.Distance(_leftDragOrigin,(Vector2)Input.mousePosition)>dragThresholdPixels)
             {
+                RenderDecouplingRuntime.NotifyInteraction();
                 _isFocusing = false; // 打断聚焦动画
 
                 // ★ 核心修复：根据当前距离计算灵敏度
@@ -169,6 +170,7 @@ namespace DarwinPark.Core
             float scroll=WheelZoomDelta(ControlBindings.WheelAmount(Input.mouseScrollDelta),ControlBindings.ShiftHeld,ControlBindings.CtrlHeld);
             if (!IsDraggingUI && !pointerOverUI && Mathf.Abs(scroll) > 0.001f)
             {
+                RenderDecouplingRuntime.NotifyInteraction();
                 _isFocusing = false;
                 // ★ 适配：越近每格越细，远处保留可控的轨道缩放步长。
                 float altitude=Mathf.Max(0,targetDistance-Mathf.Max(minDistance,minimumSurfaceRadius));
@@ -179,6 +181,7 @@ namespace DarwinPark.Core
             // 平滑过渡逻辑
             if (_isFocusing)
             {
+                RenderDecouplingRuntime.NotifyInteraction();
                 // 聚焦飞行逻辑
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.deltaTime * 5f);
                 // ★ 修复（防Bug回归）：对侧聚焦不能沿穿过星球的直线飞行，按旋转圆弧和半径插值。

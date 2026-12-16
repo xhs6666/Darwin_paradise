@@ -101,7 +101,39 @@ namespace DarwinPark.UI
         public void RequestEntity(string id)
         {if(IsClient)SendCommand(new LanCommand{kind="choose",entity=id});else if(_host.AssignLocal(id)&&EcologyIdentity.Find(id) is DarwinEntity entity)GameplayPresentation.EnterView?.Invoke(entity);}
         public bool CanCommand(DarwinEntity entity)
-        {if(CanManage)return true;return QueenControls(OwnedEntityId,entity);}
+        {
+            // ★ 新增：生存模式 RTS 严格限制为只能操控当前主控实体所属种群（Population GroupId）内的成员，与谱系（Lineage）区分。
+            if (WorldAuthority.IsSurvival && !WorldAuthority.SurvivalCheatMode)
+                return CanCommandInSurvivalPopulation(entity);
+            if (CanManage) return true;
+            return QueenControls(OwnedEntityId, entity);
+        }
+
+        private static bool CanCommandInSurvivalPopulation(DarwinEntity entity)
+        {
+            if (entity == null || !EcologyQueries.Alive(entity)) return false;
+            var primary = PlayerLineageTracker.FindAliveEntity(PlayerLineageTracker.PrimaryEntityHexId);
+            if (primary == null) return false;
+
+            string myGroup = GetPopulationGroupId(primary);
+            if (string.IsNullOrEmpty(myGroup))
+                return entity == primary;
+
+            string targetGroup = GetPopulationGroupId(entity);
+            return !string.IsNullOrEmpty(targetGroup) && string.Equals(myGroup, targetGroup, StringComparison.Ordinal);
+        }
+
+        private static string GetPopulationGroupId(DarwinEntity entity)
+        {
+            if (entity == null) return "";
+            var pop = OptionalComponent.Read<PopulationBehavior>(entity);
+            if (pop != null && pop.Active && !string.IsNullOrEmpty(pop.GroupId))
+                return pop.GroupId;
+            var ant = OptionalComponent.Read<AntColonyMember>(entity);
+            if (ant != null && ant.Active && !string.IsNullOrEmpty(ant.GroupId))
+                return ant.GroupId;
+            return "";
+        }
         internal static bool QueenControls(string owned,DarwinEntity entity)
         {
             var queen=EcologyIdentity.Find(owned)?.GetComponent<AntColonyMember>();var ant=entity!=null?entity.GetComponent<AntColonyMember>():null;

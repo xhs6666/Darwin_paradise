@@ -144,7 +144,9 @@ namespace DarwinPark.Planet
             ClimateTexture.wrapModeU = TextureWrapMode.Repeat;
             ClimateTexture.wrapModeV = TextureWrapMode.Clamp;
 
-            ClimateTexture.SetPixels(_pixels);
+            // ★ 修复（防Bug回归）：将陆地生态色向邻近海洋像素外扩填充，避免 sRGB Mipmap 与海岸双线性过滤因混合透明黑(0,0,0,0)在地图上产生灰色/发暗区域。
+            var uploadPixels = DilateLandColors(_pixels, res);
+            ClimateTexture.SetPixels(uploadPixels);
             ClimateTexture.Apply(true, false);
             // ★ 新增：柯本类别是离散数据，独立纹理用点采样以保存类型边界。
             var monthly=_terrainBuilder.Data?.MonthlyClimate;
@@ -187,6 +189,51 @@ namespace DarwinPark.Planet
             // ★ 修复：普通地表始终读取连续色图，柯本的点采样只能用于专题图层。
             if (ClimateTexture != null) block.SetTexture("_BiomeColorMap",ClimateTexture);
             block.SetFloat("_ClimateReady", IsReady && ClimateTexture != null ? 1f : 0f);
+        }
+
+        private static Color[] DilateLandColors(Color[] source, int res)
+        {
+            if (source == null || source.Length != res * res) return source;
+            var curr = (Color[])source.Clone();
+            var next = new Color[curr.Length];
+            for (int pass = 0; pass < 6; pass++)
+            {
+                bool changed = false;
+                for (int y = 0; y < res; y++)
+                {
+                    int row = y * res;
+                    int yUp = y > 0 ? y - 1 : 0;
+                    int yDn = y + 1 < res ? y + 1 : res - 1;
+                    for (int x = 0; x < res; x++)
+                    {
+                        Color c = curr[row + x];
+                        if (c.a > 0.5f) { next[row + x] = c; continue; }
+                        int xL = x == 0 ? res - 1 : x - 1;
+                        int xR = x + 1 == res ? 0 : x + 1;
+                        Color sum = Color.clear;
+                        int hits = 0;
+                        Color n0 = curr[row + xL]; if (n0.a > 0.5f) { sum += n0; hits++; }
+                        Color n1 = curr[row + xR]; if (n1.a > 0.5f) { sum += n1; hits++; }
+                        Color n2 = curr[yUp * res + x]; if (n2.a > 0.5f) { sum += n2; hits++; }
+                        Color n3 = curr[yDn * res + x]; if (n3.a > 0.5f) { sum += n3; hits++; }
+                        if (hits > 0)
+                        {
+                            Color avg = sum / hits;
+                            avg.a = 1f;
+                            next[row + x] = avg;
+                            changed = true;
+                        }
+                        else next[row + x] = c;
+                    }
+                }
+                var tmp = curr; curr = next; next = tmp;
+                if (!changed) break;
+            }
+            // 远海剩余透明格填充柔和陆地底色，防止低级 Mipmap 采样出现发灰/发黑斑块（真实海洋由 Shader 按海平面判断）。
+            Color oceanFallback = new Color(0.29f, 0.51f, 0.31f, 1f);
+            for (int i = 0; i < curr.Length; i++)
+                if (curr[i].a <= 0.5f) curr[i] = oceanFallback;
+            return curr;
         }
 
         private void BindToPlanet()

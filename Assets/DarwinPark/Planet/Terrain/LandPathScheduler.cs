@@ -7,16 +7,60 @@ namespace DarwinPark.Planet
     [DefaultExecutionOrder(700)]public sealed class LandPathScheduler:MonoBehaviour
     {
         private struct Request {public LandRoutePlan route;public int serial,start,goal;}
-        private readonly Queue<Request> _queue=new();private readonly Dictionary<(int,int),int[]> _cache=new();private readonly SurfaceMinHeap _open=new();private LandNavigationGraph _graph;private Request _job;private bool _busy;private int _stamp;private int[] _seen,_closed,_parent;private float[] _cost;
+        private struct CacheEntry {public int[] path;public LinkedListNode<(int,int)> node;}
+        private readonly Queue<Request> _queue=new();
+        // ★ 优化：路径缓存升级为 O(1) LRU 淘汰，避免满 512 条时整表 Clear() 引发集体重新 A* 尖峰；并复用路径回溯缓冲减少 GC。
+        private readonly Dictionary<(int,int),CacheEntry> _cache=new();
+        private readonly LinkedList<(int,int)> _cacheLru=new();
+        private readonly List<int> _pathScratch=new(64);
+        private readonly SurfaceMinHeap _open=new();private LandNavigationGraph _graph;private Request _job;private bool _busy;private int _stamp;private int[] _seen,_closed,_parent;private float[] _cost;
         public static LandPathScheduler Instance{get;private set;}public static long Searches,CacheHits,Expanded;
         public static void Configure(PlanetTerrainMeshBuilder planet)
-        {var owner=planet.GetComponent<LandPathScheduler>()??planet.gameObject.AddComponent<LandPathScheduler>();Instance=owner;owner._graph=planet.Data.Navigation;owner._queue.Clear();owner._cache.Clear();owner._busy=false;if(owner._graph==null)return;int n=owner._graph.Points.Length;owner._seen=new int[n];owner._closed=new int[n];owner._parent=new int[n];owner._cost=new float[n];}
+        {var owner=planet.GetComponent<LandPathScheduler>()??planet.gameObject.AddComponent<LandPathScheduler>();Instance=owner;owner._graph=planet.Data.Navigation;owner._queue.Clear();owner._cache.Clear();owner._cacheLru.Clear();owner._busy=false;if(owner._graph==null)return;int n=owner._graph.Points.Length;owner._seen=new int[n];owner._closed=new int[n];owner._parent=new int[n];owner._cost=new float[n];}
         public void RequestPath(LandRoutePlan route,int serial,int start,int goal)
-        {if(_graph==null||start<0||goal<0){route.Complete(serial,null);return;}if(_cache.TryGetValue((start,goal),out var path)){CacheHits++;route.Complete(serial,path);return;}_queue.Enqueue(new Request{route=route,serial=serial,start=start,goal=goal});}
+        {
+            if(_graph==null||start<0||goal<0){route.Complete(serial,null);return;}
+            var key=(start,goal);
+            if(_cache.TryGetValue(key,out var entry))
+            {
+                CacheHits++;
+                if(entry.node!=null&&entry.node!=_cacheLru.Last)
+                {
+                    _cacheLru.Remove(entry.node);
+                    _cacheLru.AddLast(entry.node);
+                }
+                route.Complete(serial,entry.path);
+                return;
+            }
+            _queue.Enqueue(new Request{route=route,serial=serial,start=start,goal=goal});
+        }
+        private void PutCache((int,int) key,int[] path)
+        {
+            int cap=Mathf.Max(32,_graph.Settings.routeCacheCount);
+            if(_cache.TryGetValue(key,out var existing))
+            {
+                if(existing.node!=null&&existing.node!=_cacheLru.Last)
+                {
+                    _cacheLru.Remove(existing.node);
+                    _cacheLru.AddLast(existing.node);
+                }
+                existing.path=path;
+                _cache[key]=existing;
+                return;
+            }
+            while(_cache.Count>=cap&&_cacheLru.First!=null)
+            {
+                var oldest=_cacheLru.First;
+                _cacheLru.RemoveFirst();
+                _cache.Remove(oldest.Value);
+            }
+            var node=_cacheLru.AddLast(key);
+            _cache[key]=new CacheEntry{path=path,node=node};
+        }
         private void Begin(Request request)
         {_job=request;_busy=true;_open.Clear();if(++_stamp==int.MaxValue){Array.Clear(_seen,0,_seen.Length);Array.Clear(_closed,0,_closed.Length);_stamp=1;}_seen[request.start]=_stamp;_cost[request.start]=0;_parent[request.start]=-1;_open.Push(request.start,0);Searches++;}
         private void Finish(int[] path)
-        {if(path!=null){if(_cache.Count>=_graph.Settings.routeCacheCount)_cache.Clear();_cache[(_job.start,_job.goal)]=path;}_job.route.Complete(_job.serial,path);_busy=false;}
+        {if(path!=null)PutCache((_job.start,_job.goal),path);_job.route.Complete(_job.serial,path);_busy=false;}
         private void LateUpdate()
         {
             // ★ 新增：采样可直接识别全局A*工作队列，而非笼统归到实体行动。
@@ -25,9 +69,9 @@ namespace DarwinPark.Planet
             while(budget>0&&(Time.realtimeSinceStartupAsDouble-began)*1000<Mathf.Max(.1f,_graph.Settings.pathMilliseconds))
             {
                 if(!_busy){if(_queue.Count==0)break;var request=_queue.Dequeue();if(!request.route.IsCurrent(request.serial))continue;if(_graph.Regions[request.start]!=_graph.Regions[request.goal]){request.route.Complete(request.serial,null);continue;}
-                    if(_graph.Segment(_graph.Directions[request.start],_graph.Directions[request.goal])){var direct=new[]{request.start,request.goal};if(_cache.Count>=_graph.Settings.routeCacheCount)_cache.Clear();_cache[(request.start,request.goal)]=direct;request.route.Complete(request.serial,direct);continue;}Begin(request);}
+                    if(_graph.Segment(_graph.Directions[request.start],_graph.Directions[request.goal])){var direct=new[]{request.start,request.goal};PutCache((request.start,request.goal),direct);request.route.Complete(request.serial,direct);continue;}Begin(request);}
                 if(!_job.route.IsCurrent(_job.serial)){_busy=false;continue;}if(_open.Count==0){Finish(null);continue;}int node=_open.Pop();if(_closed[node]==_stamp)continue;_closed[node]=_stamp;budget--;Expanded++;
-                if(node==_job.goal){var path=new List<int>();for(int i=node;i>=0;i=_parent[i])path.Add(i);path.Reverse();Finish(path.ToArray());continue;}
+                if(node==_job.goal){_pathScratch.Clear();for(int i=node;i>=0;i=_parent[i])_pathScratch.Add(i);_pathScratch.Reverse();Finish(_pathScratch.ToArray());continue;}
                 for(int e=0;e<8;e++)if(_graph.Linked(node,e)){int next=_graph.Neighbour(node,e);if(_closed[next]==_stamp)continue;float cost=_cost[node]+Vector3.Distance(_graph.Points[node],_graph.Points[next]);if(_seen[next]==_stamp&&cost>=_cost[next])continue;_seen[next]=_stamp;_cost[next]=cost;_parent[next]=node;_open.Push(next,cost+Vector3.Distance(_graph.Points[next],_graph.Points[_job.goal]));}
             }
         }
@@ -109,14 +153,42 @@ namespace DarwinPark.Planet
             var end = start + motion * Mathf.Max(.0001f, Time.fixedDeltaTime);
             // ★ 适配：尝试整段扫掠与精确回退共用局部起终点，接缝/近水拒绝后不重复转换。
             if(localSweepRadius.HasValue&&graph.ContainsDryMotionSweep(start,end,localSweepRadius.Value))return velocity;
-            if (!graph.Segment(start, end)) return Vector3.zero;
-            if (bodyRadius <= 0) return velocity;
+            bool ok = graph.Segment(start, end);
+            if (ok && bodyRadius > 0)
+            {
+                // 身体两侧也要留在岸上，防止中心仍在陆地时碰撞体横跨浅滩。
+                var axis = Vector3.Cross(end, motion).normalized;
+                var side = axis * (bodyRadius / Mathf.Max(.0001f, toWorld.MultiplyVector(axis).magnitude));
+                ok = graph.Dry((end + side).normalized) && graph.Dry((end - side).normalized);
+            }
+            if (ok) return velocity;
 
-            // 身体两侧也要留在岸上，防止中心仍在陆地时碰撞体横跨浅滩。
-            var axis = Vector3.Cross(end, motion).normalized;
-            var side = axis * (bodyRadius / Mathf.Max(.0001f, toWorld.MultiplyVector(axis).magnitude));
-            return graph.Dry((end + side).normalized) && graph.Dry((end - side).normalized)
-                ? velocity : Vector3.zero;
+            // ★ 修复：干地实体撞到河岸/海岸时，若自身仍在干地，尝试沿海岸切向滑动，避免被硬停在岸边等推撞落水。
+            if (DarwinPark.Core.SimulationOptimization.Current.shoreEscapeGuard && motion.sqrMagnitude > 1e-8f && graph.Dry(start))
+            {
+                float dt = Mathf.Max(.0001f, Time.fixedDeltaTime);
+                var ortho = Vector3.Cross(start.normalized, motion).normalized;
+                if (ortho.sqrMagnitude > 0.5f)
+                {
+                    float slideSpeed = velocity.magnitude * 0.7f;
+                    for (int s = 0; s < 2; s++)
+                    {
+                        var dirLocal = s == 0 ? ortho : -ortho;
+                        var candVec = dirLocal * (motion.magnitude * 0.7f);
+                        var candEnd = start + candVec * dt;
+                        if (!graph.Segment(start, candEnd)) continue;
+                        if (bodyRadius > 0)
+                        {
+                            var ax2 = Vector3.Cross(candEnd, candVec).normalized;
+                            var sd2 = ax2 * (bodyRadius / Mathf.Max(.0001f, toWorld.MultiplyVector(ax2).magnitude));
+                            if (!graph.Dry((candEnd + sd2).normalized) || !graph.Dry((candEnd - sd2).normalized)) continue;
+                        }
+                        var worldDir = toWorld.MultiplyVector(dirLocal).normalized;
+                        return worldDir * slideSpeed;
+                    }
+                }
+            }
+            return Vector3.zero;
         }
     }
 }

@@ -11,6 +11,28 @@ namespace DarwinPark.Entities
     {
         public string DisplayName;
         public string MaternalName {get;internal set;}
+        // ★ 新增：8位16进制随机实体标识，用于拼接隐藏基因来源 ID（entityHexId_geneId），随存档持久化。
+        public string EntityHexId {get;internal set;}
+        // ★ 新增：初始始祖实体标识、初始模板名与世代数，用于全局统计回溯与初始实体关系。
+        public string FounderEntityHexId {get;internal set;}
+        public string FounderTemplateName {get;internal set;}
+        public string ParentEntityHexId {get;internal set;}
+        public int Generation {get;internal set;}
+        public string EnsureEntityHexId()
+        {
+            if(string.IsNullOrEmpty(EntityHexId)||EntityHexId.Length!=8)
+                EntityHexId=Guid.NewGuid().ToString("N").Substring(0,8);
+            if(string.IsNullOrEmpty(FounderEntityHexId))
+                FounderEntityHexId=EntityHexId;
+            return EntityHexId;
+        }
+        public void AssignFounder(string founderHexId,string templateName,int generation)
+        {
+            EnsureEntityHexId();
+            FounderEntityHexId=string.IsNullOrEmpty(founderHexId)?EntityHexId:founderHexId;
+            if(!string.IsNullOrEmpty(templateName))FounderTemplateName=templateName;
+            Generation=Mathf.Max(0,generation);
+        }
         public string GivenName=>FirstName(DisplayName);
 
         public static string FirstName(string name)
@@ -53,6 +75,7 @@ namespace DarwinPark.Entities
         private void Awake()
         {
             Genes = GetComponent<EntityGeneController>();
+            EnsureEntityHexId();
         }
 
         private void OnEnable() => EntityRegistry.Register(this);

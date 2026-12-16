@@ -21,8 +21,78 @@ namespace DarwinPark.Entities.Simulation
         private readonly List<StationaryCohort> _groups=new List<StationaryCohort>();
         private readonly List<StationaryCohort> _pool=new List<StationaryCohort>();private int _usedGroups;
         private readonly Dictionary<(Vector3Int,CohortCompatibility),StationaryCohort> _cells=new Dictionary<(Vector3Int,CohortCompatibility),StationaryCohort>();
-        private readonly Dictionary<string,int> _signatures=new Dictionary<string,int>();
-        private readonly HashSet<int> _liveSignatures=new HashSet<int>();private readonly List<string> _retiredSignatures=new List<string>();
+        // ★ 适配：结构化基因组签名替代巨型 StringBuilder 拼接，消除 float.ToString("R") 字符串分配。
+        private sealed class GenomeSignatureKey : IEquatable<GenomeSignatureKey>
+        {
+            private readonly struct GeneFields
+            {
+                public readonly string DefinitionId;
+                public readonly string StateId;
+                public readonly int ValueBits;
+                public readonly int Tier;
+                public readonly bool Enabled;
+                public readonly int CopyStrengthBits;
+                public readonly string[] MissingStateIds;
+
+                public GeneFields(DarwinPark.Genetics.GeneInstance gene)
+                {
+                    DefinitionId = gene.DefinitionId;
+                    StateId = gene.StateId;
+                    ValueBits = BitConverter.SingleToInt32Bits(gene.Value);
+                    Tier = gene.Tier;
+                    Enabled = gene.Enabled;
+                    CopyStrengthBits = BitConverter.SingleToInt32Bits(gene.CopyStrength);
+                    var m = gene.MissingStateIds;
+                    int count = m?.Count ?? 0;
+                    if (count > 0)
+                    {
+                        MissingStateIds = new string[count];
+                        for (int i = 0; i < count; i++) MissingStateIds[i] = m[i];
+                    }
+                    else
+                    {
+                        MissingStateIds = Array.Empty<string>();
+                    }
+                }
+            }
+
+            private readonly int _hashCode;
+            private readonly GeneFields[] _genes;
+
+            public GenomeSignatureKey(EntityGeneController controller)
+            {
+                ulong h = EntityGeneController.ComputeSignatureHash(controller.Genome);
+                _hashCode = unchecked((int)(h ^ (h >> 32)));
+                var list = controller.Genome?.Genes;
+                int count = list?.Count ?? 0;
+                _genes = count == 0 ? Array.Empty<GeneFields>() : new GeneFields[count];
+                for (int i = 0; i < count; i++) _genes[i] = new GeneFields(list[i]);
+            }
+
+            public override int GetHashCode() => _hashCode;
+            public override bool Equals(object obj) => obj is GenomeSignatureKey other && Equals(other);
+
+            public bool Equals(GenomeSignatureKey other)
+            {
+                if (ReferenceEquals(this, other)) return true;
+                if (other == null || _hashCode != other._hashCode || _genes.Length != other._genes.Length) return false;
+                for (int i = 0; i < _genes.Length; i++)
+                {
+                    ref readonly var a = ref _genes[i];
+                    ref readonly var b = ref other._genes[i];
+                    if (a.ValueBits != b.ValueBits || a.Tier != b.Tier || a.Enabled != b.Enabled || a.CopyStrengthBits != b.CopyStrengthBits) return false;
+                    if (!string.Equals(a.DefinitionId, b.DefinitionId, StringComparison.Ordinal)) return false;
+                    if (!string.Equals(a.StateId, b.StateId, StringComparison.Ordinal)) return false;
+                    if (a.MissingStateIds.Length != b.MissingStateIds.Length) return false;
+                    for (int m = 0; m < a.MissingStateIds.Length; m++)
+                        if (!string.Equals(a.MissingStateIds[m], b.MissingStateIds[m], StringComparison.Ordinal)) return false;
+                }
+                return true;
+            }
+        }
+
+        private readonly Dictionary<GenomeSignatureKey,int> _signatures=new Dictionary<GenomeSignatureKey,int>();
+        private readonly HashSet<int> _liveSignatures=new HashSet<int>();private readonly List<GenomeSignatureKey> _retiredSignatures=new List<GenomeSignatureKey>();
         private int _nextSignature;private bool _signaturesDirty;
         private readonly HashSet<EntityGeneController> _present=new HashSet<EntityGeneController>();
         private readonly List<EntityGeneController> _removed=new List<EntityGeneController>();
@@ -124,7 +194,7 @@ namespace DarwinPark.Entities.Simulation
                 {
                     entry.revision=genes.LogicRevision;entry.supported=StationaryCohortKernel.Supported(genes);entry.quiet=0;entry.nextDue=double.NaN;
                     entry.state=DarwinPark.Core.OptionalComponent.Read<EntityStateController>(genes);entry.signature=0;_signaturesDirty=true;
-                    if(entry.supported){string signature=Signature(genes);if(!_signatures.TryGetValue(signature,out entry.signature)){entry.signature=++_nextSignature;_signatures.Add(signature,entry.signature);}}
+                    if(entry.supported){var signature=SignatureKey(genes);if(!_signatures.TryGetValue(signature,out entry.signature)){entry.signature=++_nextSignature;_signatures.Add(signature,entry.signature);}}
                 }
                 // ★ 适配：规格上无法合批的实体直接进入活跃队列，省去位置和静止条件的轮询。
                 if(!entry.supported){entry.dormant=false;QueueActive(entry);continue;}
@@ -263,17 +333,11 @@ namespace DarwinPark.Entities.Simulation
             }
             found.time=Mathf.Min(found.time,entry.pending);found.priority=Mathf.Max(found.priority,entry.pending);entry.ordinal=found.members.Count;found.members.Add(entry);
         }
-        private static string Signature(EntityGeneController genes)
+        private static GenomeSignatureKey SignatureKey(EntityGeneController genes)
         {
             // ★ 适配：按需区分重算、签名与实际行为成本。
             using var performance=DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.GeneSignature);
-            var text=new StringBuilder();
-            foreach(var gene in genes.Genome.Genes)
-            {
-                text.Append(gene.DefinitionId.Length).Append(':').Append(gene.DefinitionId).Append(':').Append(gene.StateId?.Length??0).Append(':').Append(gene.StateId).Append(':').Append(gene.Value.ToString("R",CultureInfo.InvariantCulture)).Append(':').Append(gene.Tier).Append(':').Append(gene.Enabled).Append(':').Append(gene.CopyStrength.ToString("R",CultureInfo.InvariantCulture)).Append(':');
-                foreach(var state in gene.MissingStateIds)text.Append(state?.Length??-1).Append(':').Append(state).Append(',');text.Append(';');
-            }
-            return text.ToString();
+            return new GenomeSignatureKey(genes);
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] private static void Reset()=>_instance=null;
     }

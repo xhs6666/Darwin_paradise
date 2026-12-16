@@ -11,6 +11,8 @@ namespace DarwinPark.Entities.Vitals
         private EntityStats _stats;
         private EntityGeneController _genes;
         private EntityEnvironmentHazard _environment;
+        private int _repairRevision = -1;
+        private float _repairEfficiency, _repairCapability;
 
         [Header("代谢设置")]
         public float baseMetabolism = 1.0f;
@@ -23,18 +25,14 @@ namespace DarwinPark.Entities.Vitals
             _genes = GetComponent<EntityGeneController>();
         }
 
-        private void Update()
-        {
-            // ★ 修复（防Bug回归）：副本仅展示房主快照，不能额外结算本机营养或环境伤害。
-            if(WorldAuthority.IsReplica)return;
-            // ★ 适配：静止合并组由代表结算，不能同帧再扣一次个体代谢。
-            if(Simulation.EntityWorkScheduler.Dormant(_genes))return;
-            bool running = !ServiceLocator.TryGet<SimulationClock>(out var clock) || clock.IsRunning;
-            if (!running) return;
+        private void OnEnable() => Simulation.EntityCoreTickBatch.Register(this);
+        private void OnDisable() => Simulation.EntityCoreTickBatch.Unregister(this);
 
-            // ★ 修复（防Bug回归）：代谢、修复及饥饿伤害随模拟倍率推进。
-            float dt = clock != null ? clock.GameDeltaTime : Time.deltaTime;
-            if (dt <= 0f) return;
+        // ★ 架构优化：由 EntityCoreTickBatch 集中驱动，消除 1000+ 实体的逐个 Update() 托管跨界调用与重复时钟查询。
+        internal void TickFromBatch(float dt)
+        {
+            // ★ 适配：静止合并组由代表结算，不能同帧再扣一次个体代谢。
+            if (Simulation.EntityWorkScheduler.Dormant(_genes)) return;
             AdvanceShared(dt);
         }
 
@@ -95,13 +93,17 @@ namespace DarwinPark.Entities.Vitals
             // ★ 修复（防Bug回归）：满血或无口粮时不能修复，无须为每个健康个体重复查询两项基因属性。
             if (_stats.TryGet("health", out var hp) && hp<100f && _stats.TryGet("nutrient", out var nut2) && nut2>5f)
             {
-                float repairEfficiency = _genes.GetAttribute("repairEfficiency");
-                float repairCapability = _genes.GetAttribute("repairCapability");
+                if(_repairRevision!=_genes.LogicRevision)
+                {
+                    _repairRevision=_genes.LogicRevision;
+                    _repairEfficiency=_genes.GetAttribute("repairEfficiency");
+                    _repairCapability=_genes.GetAttribute("repairCapability");
+                }
                 // ★ 修复（防Bug回归）：缺氧溺水期间暂停自然修复，避免持续伤害被同帧修复抵消成“不掉血”。
-                if (hp < 100f && hp > repairCapability && nut2 > 5f && repairEfficiency > 0f &&
+                if (hp < 100f && hp > _repairCapability && nut2 > 5f && _repairEfficiency > 0f &&
                     ReadEnvironment()?.IsInWater != true)
                 {
-                    float hpToRepair = repairEfficiency * dt;
+                    float hpToRepair = _repairEfficiency * dt;
                     _stats.Modify("health", hpToRepair);
                     // ★ 适配：修复和饥饿数值与行动代谢一起由全局配置管理。
                     _stats.Modify("nutrient", -hpToRepair * GameplayTuning.Current.repairFoodPerHealth);

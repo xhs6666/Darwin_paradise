@@ -52,6 +52,19 @@ namespace DarwinPark.Planet
                 Log.Error(Log.Tag.Planet, "PlanetClimateConfig 为空，使用代码默认气候参数");
                 config = new PlanetClimateConfig();
             }
+            else
+            {
+                // ★ 修复（防Bug回归）：编辑器中已打开的场景若保留旧序列化死灰苔原色(0.47,0.50,0.43)或过低极冰阈值(-22°C)，启动时自动迁移，避免未重载场景时地表仍发灰。
+                bool legacyGrayTundra = Mathf.Abs(config.tundra.r - 0.47f) < 0.03f
+                    && Mathf.Abs(config.tundra.g - 0.50f) < 0.03f
+                    && Mathf.Abs(config.tundra.b - 0.43f) < 0.03f;
+                if (legacyGrayTundra)
+                    config.tundra = new Color(0.36f, 0.50f, 0.31f, 1f);
+                if (config.polarIceTemp <= -20f)
+                    config.polarIceTemp = -11f;
+                if (config.tundraTemp <= -11f)
+                    config.tundraTemp = -6f;
+            }
         }
 
         private void OnDestroy()
@@ -101,9 +114,10 @@ namespace DarwinPark.Planet
 
         private void ApplyDisaster(Vector3 position,ref ClimateData data)
         {
-            if(WeatherDisasters.Current.Count==0)return;
+            if(WeatherDisasters.Current.Count==0&&CatastrophicDisasters.Current.Count==0)return;
             var direction=transform.InverseTransformPoint(position).normalized;
-            WeatherDisasters.Apply(direction,ref data);
+            if(WeatherDisasters.Current.Count>0)WeatherDisasters.Apply(direction,ref data);
+            if(CatastrophicDisasters.Current.Count>0)CatastrophicDisasters.ApplyClimate(direction,ref data);
         }
 
         private ClimateData ComputeFallback(Vector3 worldPos, float tempOffset, float humidityOffset, bool describe)

@@ -79,15 +79,19 @@ namespace DarwinPark.UI
                 {
                     float clearance=(hit.point-planet.transform.position).magnitude-planet.LocalWaterRadius(hit.point);
                     bool submerged=clearance<0;
-                    bool dry=clearance>landClearance&&DryLanding(planet,hit.point,direction);
-                    if(dry||!landOnly&&submerged)
+                    bool gentleSlope=!SimulationOptimization.Current.shoreEscapeGuard||landOnly&&Vector3.Dot(hit.normal,direction)>=0.72f||!landOnly;
+                    bool dry=gentleSlope&&clearance>landClearance&&DryLanding(planet,hit.point,direction);
+                    // ★ 适配：若模板基因按数据驱动规则归属水生区域，即使勾选默认“仅陆地”也自动投放到水体中，彻底杜绝游泳类实体生成在陆地。
+                    bool allowWaterSample=!landOnly||(ecology==null&&source.method==RandomSpawnMethod.Template&&SpawnHabitatRegistry.Resolve(source.template)==SpawnHabitat.Water);
+                    if(dry||allowWaterSample&&submerged)
                     {
                         Vector3 point=hit.point+direction*(submerged?Mathf.Min(spawnHeight,-clearance*.5f):spawnHeight);
-                        // ★ 修复（防Bug回归）：全地表模式也检查真实水下呼吸，避免陆生模板在海底出生。
+                        // ★ 适配：按数据驱动 SpawnHabitatRegistry 严格校验陆生/水生/两栖生成区域。
                         if(ecology==null)
                         {
                             var genome=source.CreateGenome();
-                            if((!submerged||EcologySpawnPlan.CanBreatheWater(genome))&&Spawn(genome,point))Spawned++;
+                            var habitat=SpawnHabitatRegistry.Resolve(genome);
+                            if(SpawnHabitatRegistry.Allows(habitat,submerged)&&Spawn(genome,point))Spawned++;
                         }
                         // ★ 修复（防Bug回归）：生态卡片的模板名只用于选择来源，实体本名从名库生成。
                         else if(ecology.TryCreate(Spawned,submerged,out var genome,out _,out var sourceId)&&

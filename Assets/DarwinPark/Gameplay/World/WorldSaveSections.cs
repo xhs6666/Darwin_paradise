@@ -49,6 +49,10 @@ namespace DarwinPark.UI
             public MutationRoundSave mutationRounds;
             public CorpseCleanupSave corpseCleanup;
             public DarwinPark.Planet.WeatherDisaster[] weatherDisasters;
+            public GlobalOriginArchiveSave geneOriginArchive;
+            public DarwinPark.Planet.CatastrophicDisaster[] catastrophicDisasters;
+            public DisasterEventSave disasterEvents;
+            public PlayerLineageSave playerLineage;
         }
 
         [Serializable] private sealed class Bodies
@@ -100,6 +104,10 @@ namespace DarwinPark.UI
                 data.mutationRounds = ecology.mutationRounds;
                 data.corpseCleanup = ecology.corpseCleanup;
                 data.weatherDisasters = ecology.weatherDisasters;
+                data.geneOriginArchive = ecology.geneOriginArchive;
+                data.catastrophicDisasters = ecology.catastrophicDisasters;
+                data.disasterEvents = ecology.disasterEvents;
+                data.playerLineage = ecology.playerLineage;
                 var shapes = JsonUtility.FromJson<MorphologySnapshot>(data.morphology);
                 var partIds = new HashSet<string>();
                 if (shapes?.parts != null)
@@ -144,7 +152,9 @@ namespace DarwinPark.UI
             write.Sections[3] = JsonUtility.ToJson(new Ecology
             {
                 colony=data.colony, maintenance=data.maintenance, mutationRounds=data.mutationRounds, corpseCleanup=data.corpseCleanup,
-                weatherDisasters=data.weatherDisasters
+                weatherDisasters=data.weatherDisasters, geneOriginArchive=data.geneOriginArchive,
+                catastrophicDisasters=data.catastrophicDisasters, disasterEvents=data.disasterEvents,
+                playerLineage=data.playerLineage
             });
             var bodies = new Bodies();
             var indices = new Dictionary<long, int>();

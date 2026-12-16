@@ -31,9 +31,11 @@ namespace DarwinPark.Entities.Ecology
                 {
                     if(combination.SourcePercent(source)<=0)continue;
                     bool random=source.Recipe.method==RandomSpawnMethod.Genes;
-                    bool aquatic=!random&&CanBreatheWater(source.Recipe.template);
-                    if(landOnly&&aquatic)continue;
-                    custom[(int)source.role].Add((source,random||!aquatic,random||aquatic));
+                    var habitat=random?SpawnHabitat.Amphibious:SpawnHabitatRegistry.Resolve(source.Recipe.template);
+                    bool allowsLand=random||SpawnHabitatRegistry.Allows(habitat,false);
+                    bool allowsWater=random||SpawnHabitatRegistry.Allows(habitat,true);
+                    if(landOnly&&!allowsLand)continue;
+                    custom[(int)source.role].Add((source,allowsLand,allowsWater));
                 }
                 var roleSequences=new int[3][];
                 for(int role=0;role<quotas.Length;role++)
@@ -93,8 +95,10 @@ namespace DarwinPark.Entities.Ecology
             var recipe=template.Recipe();var expression=GeneValueResolver.Resolve(recipe.template);
             var role=EcologyRoles.Classify(expression);
             if(role==EcologyRole.Unclassified||required!=EcologyRole.Unclassified&&required!=role)return;
-            bool aquatic=expression.Attributes.TryGetValue("waterBreathing",out var breath)&&breath>0;
-            (aquatic?_water:_land)[(int)role].Add(recipe);
+            // ★ 适配：采用数据驱动生成区域配置判定陆生/水生/两栖，避免游泳类实体误投到陆地。
+            var habitat=SpawnHabitatRegistry.Resolve(expression);
+            if(SpawnHabitatRegistry.Allows(habitat,false))_land[(int)role].Add(recipe);
+            if(SpawnHabitatRegistry.Allows(habitat,true))_water[(int)role].Add(recipe);
         }
 
         public bool TryCreate(int created,bool submerged,out Genome genome,out string name)
@@ -112,7 +116,7 @@ namespace DarwinPark.Entities.Ecology
                 {
                     var recipe=option.source.Recipe;
                     var result=recipe.CreateGenome();
-                    if(recipe.method!=RandomSpawnMethod.Genes||CanBreatheWater(result)==submerged)
+                    if(recipe.method!=RandomSpawnMethod.Genes||SpawnHabitatRegistry.Allows(SpawnHabitatRegistry.Resolve(result),submerged))
                     {genome=result;name=recipe.name;sourceId=option.source.id;return true;}
                 }
                 genome=null;name=null;return false;

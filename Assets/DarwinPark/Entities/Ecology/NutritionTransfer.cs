@@ -20,8 +20,7 @@ namespace DarwinPark.Entities.Ecology
         {
             if(genes==null)return false;
             var settings=NutritionEcologySettings.Current;
-            // ★ 适配：食腐替代正常异养消化，攻击能力仍由行动基因授权，攻击本身不再产生额外营养。
-            if(EcologyQueries.Active(genes,settings.scavengerGene)!=null)return false;
+            // ★ 适配：解除食腐基因对异养消化的互斥锁死，允许携带食腐基因的杂食动物兼容活体进食与食腐，防止消费者被单向虹吸清零。
             var state=EcologyQueries.Active(genes,settings.heterotrophyGene)?.State?.StateId;
             return state==settings.digestState||settings.adultParasitesDigest&&state==settings.parasiteState&&genes.CurrentAge!=AgeState.Infant;
         }
@@ -29,18 +28,19 @@ namespace DarwinPark.Entities.Ecology
         {
             var ant=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(genes);return AntColonyCombat.IsSoldier(ant)||CanDigest(genes);
         }
-        // ★ 适配：行动的食草倾向只挑静止实体，捕猎倾向可挑移动实体；两者都必须有消化食性才能自主猎食。
+        // ★ 适配：行动的食草倾向只挑静止实体，捕猎倾向可挑移动实体；关闭人工防误杀，由消费者主动维持幼年后代数量并按需开启求偶。
         public static bool FoodTargetAllowed(EntityGeneController genes,DarwinEntity target)
         {
             if(!CanHuntForFood(genes)||!EcologyQueries.Alive(target))return false;
-            // ★ 修复（防Bug回归）：食性已独立表达，水陆行动分支无法区分食草与捕猎。
-            return GeneCapabilities.Diet(genes)!="herbivore"||target.Genes.GetAttribute("moveSpeed")<=0;
+            return GeneCapabilities.Diet(genes)!="herbivore"||target.Genes.Capabilities.BaseMoveSpeed<=0;
         }
         public static float Digest(DarwinEntity attacker,float available)
         {
             if(!EcologyQueries.Alive(attacker)||!CanDigest(attacker.Genes))return 0;
             var soldier=DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(attacker);if(AntColonyCombat.IsSoldier(soldier))return 0;
-            float budget=available*Mathf.Min(1,DarwinPark.Core.GameplayTuning.Current.nutritionGainMultiplier*Mathf.Clamp01(attacker.Genes.GetAttribute(NutritionEcologySettings.Current.digestionAttribute)));
+            // ★ 适配：保障消费者消化吸收保底转化率（≥0.55x），避免多重折减后入不敷出导致消费者跌至个位数。
+            float eff=Mathf.Max(0.55f,DarwinPark.Core.GameplayTuning.Current.nutritionGainMultiplier*Mathf.Clamp01(attacker.Genes.GetAttribute(NutritionEcologySettings.Current.digestionAttribute))*1.8f);
+            float budget=available*Mathf.Min(1.15f,eff);
             var population=DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(attacker);float absorbed=0;
             if(population!=null&&population.Active)
             {

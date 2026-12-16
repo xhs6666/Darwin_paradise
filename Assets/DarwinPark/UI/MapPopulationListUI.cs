@@ -52,7 +52,9 @@ namespace DarwinPark.UI
         private void LateUpdate()
         {
             var parent=(RectTransform)transform.parent;var anchor=new Vector2(0,1);if(Card.anchorMin!=anchor||Card.anchorMax!=anchor||Card.pivot!=anchor)Card.anchorMin=Card.anchorMax=Card.pivot=anchor;
-            var point=new Vector2(Mathf.Min(leftOffset,Mathf.Max(12,parent.rect.width-cardWidth-12)),0);var size=new Vector2(cardWidth,cardHeight);if(Card.anchoredPosition!=point)Card.anchoredPosition=point;if(Card.sizeDelta!=size)Card.sizeDelta=size;
+            // ★ 适配：生存模式隐藏生成/维持卡后，种群档案自动左移紧接收藏按钮排列，避免左侧大面积空缺。
+            float effectiveLeft=WorldAuthority.CanSandboxEdit?leftOffset:104f;
+            var point=new Vector2(Mathf.Min(effectiveLeft,Mathf.Max(12,parent.rect.width-cardWidth-12)),0);var size=new Vector2(cardWidth,cardHeight);if(Card.anchoredPosition!=point)Card.anchoredPosition=point;if(Card.sizeDelta!=size)Card.sizeDelta=size;
             if(Time.unscaledTime>=_next)RefreshNow();
         }
     }

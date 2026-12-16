@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_microorganism",
+  "displayName": "无实体微生物基因",
+  "category": "Growth",
+  "parentGeneId": "",
+  "baseGeneId": "",
+  "isBaseGene": true,
+  "tier": 0,
+  "logicScriptId": "MicroorganismGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    {
+      "attributeId": "moveSpeed",
+      "minValue": 3.0,
+      "maxValue": 8.0
+    }
+  ],
+  "states": [
+    {
+      "stateId": "microbe",
+      "displayName": "无实体微生物",
+      "center": 50,
+      "color": [
+        0.45,
+        0.9,
+        0.55
+      ]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": [],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

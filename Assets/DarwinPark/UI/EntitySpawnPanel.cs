@@ -12,12 +12,40 @@ namespace DarwinPark.UI
         public GameObject DefaultEntityPrefab;
 
         private Transform _templateGridParent;
+        private GameObject _defaultSpawnSlot;
+        private GameObject _templateSec;
+        private RandomSpawnPanel _randomSpawn;
+        private bool _sandboxVisible = true;
 
         private void Start()
         {
             BuildUI();
             EntityTemplateManager.OnTemplatesChanged += RefreshTemplates;
             RefreshTemplates();
+            ApplySandboxVisibility();
+        }
+
+        public void SetSandboxVisible(bool visible)
+        {
+            if (_sandboxVisible == visible) return;
+            _sandboxVisible = visible;
+            ApplySandboxVisibility();
+        }
+
+        private void ApplySandboxVisibility()
+        {
+            if (_defaultSpawnSlot != null) _defaultSpawnSlot.SetActive(_sandboxVisible);
+            if (_templateSec != null) _templateSec.SetActive(_sandboxVisible);
+            if (_randomSpawn != null) _randomSpawn.SetSandboxVisible(_sandboxVisible);
+            else
+            {
+                var randomObj = transform.Find("RandomSpawn");
+                if (randomObj != null)
+                {
+                    _randomSpawn = randomObj.GetComponent<RandomSpawnPanel>();
+                    _randomSpawn?.SetSandboxVisible(_sandboxVisible);
+                }
+            }
         }
 
         private void OnDestroy()
@@ -42,7 +70,7 @@ namespace DarwinPark.UI
             leftVlg.childControlWidth = false; // 让按钮保持 70x70
 
             // 1. 默认生成槽 (70x70)
-            CreateSpawnSlot(leftSec.transform, "默认生成\n点击或拖拽", DefaultEntityPrefab, null);
+            _defaultSpawnSlot = CreateSpawnSlot(leftSec.transform, "默认生成\n点击或拖拽", DefaultEntityPrefab, null);
 
             // 2. 收藏列表按钮 (70x70)
             CreateFavoritesButton(leftSec.transform);
@@ -52,6 +80,7 @@ namespace DarwinPark.UI
 
             // ================= 中间：模板区域 (两行四列) =================
             var templateSec = UIFactory.NewRect("TemplateSec", transform);
+            _templateSec = templateSec;
             var trt = templateSec.GetComponent<RectTransform>();
             trt.anchorMin = new Vector2(0, 0);
             trt.anchorMax = new Vector2(0, 1);
@@ -72,7 +101,7 @@ namespace DarwinPark.UI
 
         }
 
-        private void CreateSpawnSlot(Transform parent, string label, GameObject prefab, Genome customGenome)
+        private GameObject CreateSpawnSlot(Transform parent, string label, GameObject prefab, Genome customGenome)
         {
             var slotGO = UIFactory.NewRect("SpawnSlot", parent, typeof(Image), typeof(EntitySpawnerUI));
             var rt = slotGO.GetComponent<RectTransform>();
@@ -86,6 +115,7 @@ namespace DarwinPark.UI
 
             var txt = UIFactory.NewText("Txt", slotGO.transform, label, 12, TextAnchor.MiddleCenter); // 字号稍微小一点适应 70x70
             UIFactory.Stretch(txt.rectTransform);
+            return slotGO;
         }
 
         private void CreateFavoritesButton(Transform parent)

@@ -19,13 +19,14 @@ namespace DarwinPark.UI
             var previous=EntityPopulationLimit.Capture();
             try
             {
-                EntityPopulationLimit.UseSnapshot(new WorldGameSettings{entityLimit=limit});world.Current.gameSettings=EntityPopulationLimit.Capture();world.SaveNow(running);return true;
+                var next=EntityPopulationLimit.Capture();next.entityLimit=limit;
+                EntityPopulationLimit.UseSnapshot(next);world.Current.gameSettings=EntityPopulationLimit.Capture();world.SaveNow(running);return true;
             }
             catch{EntityPopulationLimit.UseSnapshot(previous);world.Current.gameSettings=previous;throw;}
         }
         public static bool ClearAll()
         {
-            if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading)return false;
+            if(WorldAuthority.IsReplica||!WorldAuthority.CanSandboxEdit||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading)return false;
             foreach(var job in Object.FindObjectsByType<RandomPlanetSpawner>(FindObjectsSortMode.None))job.Cancel();
             PopulationMaintenance.SuspendAll();
             GameplayPresentation.ClearWorld?.Invoke();var entities=EntityRegistry.All.ToArray();
@@ -39,7 +40,7 @@ namespace DarwinPark.UI
         // ★ 适配：批量落点和权限属于玩法服务，不由界面工具承担权威计算。
         public static int SpawnBatch(Genome genome,Vector3 point,Vector3 outward,float height,int count,float spacing)
         {
-            if(WorldAuthority.IsReplica||!WorldAuthority.CanEdit||DarwinEntity.Spawner==null||
+            if(WorldAuthority.IsReplica||!WorldAuthority.CanSandboxEdit||DarwinEntity.Spawner==null||
                 !float.IsFinite(height)||!float.IsFinite(spacing)||!ValidPlacementGenome(genome))return 0;
             var builder=Object.FindFirstObjectByType<PlanetTerrainMeshBuilder>();
             if(builder==null)return 0;

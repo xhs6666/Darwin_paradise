@@ -18,6 +18,7 @@ namespace DarwinPark.Entities.Ecology
         public static bool CanSpawn(EntityGeneController parent=null)
         {
             if(!EntityPopulationLimit.CanSpawn)return false;
+            if(parent!=null&&!PopulationMaintenance.AllowsQuotaSpawn(parent))return false;
             if(!Enabled||EntityPopulationLimit.Maximum==0)return true;
             int reserved=Mathf.Min(Mathf.FloorToInt(GameplayTuning.Current.colonyBirthReservedSlots),Mathf.Max(0,EntityPopulationLimit.Maximum-1));
             if(EntityPopulationLimit.Maximum-EntityRegistry.All.Count>reserved)return true;

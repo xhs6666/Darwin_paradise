@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_woody_trunk",
+  "displayName": "木质化主干基因",
+  "category": "Growth",
+  "parentGeneId": "gene_photosynthesis",
+  "isBaseGene": false,
+  "tier": 2,
+  "logicScriptId": "WoodyPlantGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "trunkHeight", "minValue": 0.9, "maxValue": 4.2 },
+    { "attributeId": "trunkRadius", "minValue": 0.18, "maxValue": 0.62 },
+    { "attributeId": "canopyRadius", "minValue": 0.85, "maxValue": 2.6 },
+    { "attributeId": "woodyHardness", "minValue": 12, "maxValue": 78 },
+    { "attributeId": "maxHealth", "minValue": 40, "maxValue": 180 },
+    { "attributeId": "maxNutrient", "minValue": 60, "maxValue": 260 }
+  ],
+  "states": [
+    {
+      "stateId": "shrub",
+      "displayName": "木本灌木",
+      "center": 22,
+      "color": [0.35, 0.56, 0.25]
+    },
+    {
+      "stateId": "conifer",
+      "displayName": "针叶乔木",
+      "center": 52,
+      "color": [0.14, 0.36, 0.22]
+    },
+    {
+      "stateId": "broadleaf",
+      "displayName": "阔叶乔木",
+      "center": 82,
+      "color": [0.24, 0.54, 0.20]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [
+    {
+      "targetGeneId": "gene_locomotion",
+      "suppressionStrength": 100
+    }
+  ],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_photosynthesis"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}
