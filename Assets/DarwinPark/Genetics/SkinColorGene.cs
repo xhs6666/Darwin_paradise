@@ -102,6 +102,19 @@ namespace DarwinPark.Genetics
         public static void SyncWithSlots(GeneInstance gene, IReadOnlyList<string> activeSlotIds, IReadOnlyDictionary<string, string> slotPartIds, bool randomizeNew)
         {
             if (gene == null || activeSlotIds == null) return;
+            var rng = default(DeterministicRng);
+            SyncWithSlotsInternal(gene, activeSlotIds, slotPartIds, randomizeNew, false, ref rng);
+        }
+
+        private static void SyncWithSlotsInternal(
+            GeneInstance gene,
+            IReadOnlyList<string> activeSlotIds,
+            IReadOnlyDictionary<string, string> slotPartIds,
+            bool randomizeNew,
+            bool useDeterministicRng,
+            ref DeterministicRng rng)
+        {
+            if (gene == null || activeSlotIds == null) return;
             if (gene.PartColorValues == null) gene.PartColorValues = new List<PartColorChannelValues>();
 
             var existing = new Dictionary<string, PartColorChannelValues>(StringComparer.Ordinal);
@@ -125,10 +138,19 @@ namespace DarwinPark.Genetics
                 float r, g, b;
                 if (randomizeNew)
                 {
-                    // 按当前部件数量生成初始随机肤色，避免始终为绿色。
-                    r = UnityEngine.Random.Range(10f, 95f);
-                    g = UnityEngine.Random.Range(10f, 95f);
-                    b = UnityEngine.Random.Range(10f, 95f);
+                    // ★ 修复：并行突变工作线程使用 DeterministicRng，禁止在子线程调用 UnityEngine.Random.Range 引发 AggregateException。
+                    if (useDeterministicRng)
+                    {
+                        r = rng.Range(10f, 95f);
+                        g = rng.Range(10f, 95f);
+                        b = rng.Range(10f, 95f);
+                    }
+                    else
+                    {
+                        r = UnityEngine.Random.Range(10f, 95f);
+                        g = UnityEngine.Random.Range(10f, 95f);
+                        b = UnityEngine.Random.Range(10f, 95f);
+                    }
                 }
                 else
                 {
@@ -152,6 +174,18 @@ namespace DarwinPark.Genetics
 
         public static void InitializeForGenome(GeneInstance gene, Genome genome, bool randomizeColors)
         {
+            var rng = default(DeterministicRng);
+            InitializeForGenomeInternal(gene, genome, randomizeColors, false, ref rng);
+        }
+
+        // ★ 新增：多线程确定性肤色初始化重载，供 Parallel.For 突变管线安全调用。
+        public static void InitializeForGenome(GeneInstance gene, Genome genome, bool randomizeColors, ref DeterministicRng rng)
+        {
+            InitializeForGenomeInternal(gene, genome, randomizeColors, true, ref rng);
+        }
+
+        private static void InitializeForGenomeInternal(GeneInstance gene, Genome genome, bool randomizeColors, bool useDeterministicRng, ref DeterministicRng rng)
+        {
             if (gene == null || genome == null) return;
             var evaluation = GeneValueResolver.Resolve(genome);
             var parts = MorphologyExpression.ResolveThreadSafe(genome, evaluation);
@@ -166,7 +200,7 @@ namespace DarwinPark.Genetics
                 slots.Add(p.slotId);
                 partMap[p.slotId] = p.partId;
             }
-            SyncWithSlots(gene, slots, partMap, randomizeColors);
+            SyncWithSlotsInternal(gene, slots, partMap, randomizeColors, useDeterministicRng, ref rng);
         }
 
         public static void MutateRandomChannel(GeneInstance gene, float maxDelta)

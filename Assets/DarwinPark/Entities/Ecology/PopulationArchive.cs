@@ -130,51 +130,75 @@ namespace DarwinPark.Entities.Ecology
             Event(source,reason+"："+result.name);Event(result,"由种群「"+source.name+"」衍生建立");Revision++;
         }
         public static List<DarwinEntity> Members(string id)=>EntityRegistry.All.Where(EcologyQueries.Alive).Where(e=>DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(e) is PopulationBehavior p&&p.Active&&p.GroupId==id).ToList();
+        private static readonly Dictionary<string,List<PopulationBehavior>> ObserveGroups=new(32,StringComparer.Ordinal);
+        private static readonly Stack<List<PopulationBehavior>> ObserveListPool=new();
+        private static readonly HashSet<string> ObserveActiveGenes=new(StringComparer.Ordinal);
+        private static readonly HashSet<string> ObserveCarriedGenes=new(StringComparer.Ordinal);
+        private static readonly Dictionary<string,PopulationGeneCount> ObserveGeneCounts=new(32,StringComparer.Ordinal);
+
         public static void Observe()
         {
             // ★ 新增：全局档案聚合单列采样，避免归入调用它的UI或存档自身开销。
             using var measured=PerformanceTimings.Measure(PerformanceTimings.Area.PopulationArchive);
             if(WorldAuthority.IsReplica||WorldRuntimeGate.Loading)return;
-            var groups=EntityRegistry.All.Where(EcologyQueries.Alive).Select(e=>DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(e)).Where(p=>p!=null&&p.Active&&!string.IsNullOrEmpty(p.GroupId)).ToLookup(p=>p.GroupId);
+            // ★ 优化：仅遍历 PopulationBehavior.RegisteredMembers（跳过 1000+ 无种群植物）并复用分组列表池，消除每 0.5s 全图 LINQ ToLookup 分配。
+            foreach(var list in ObserveGroups.Values){list.Clear();ObserveListPool.Push(list);}
+            ObserveGroups.Clear();
+            var members=PopulationBehavior.RegisteredMembers;
+            for(int i=0;i<members.Count;i++)
+            {
+                var p=members[i];
+                if(p==null||!p.Active||string.IsNullOrEmpty(p.GroupId))continue;
+                if(!ObserveGroups.TryGetValue(p.GroupId,out var list))
+                {
+                    list=ObserveListPool.Count>0?ObserveListPool.Pop():new List<PopulationBehavior>(8);
+                    ObserveGroups.Add(p.GroupId,list);
+                }
+                list.Add(p);
+            }
             float now=Now;
             float interval=PopulationArchiveSettings.Current.sampleGameSeconds;
-            HashSet<string> active=null,carried=null;
-            foreach(var group in groups)
+            foreach(var kv in ObserveGroups)
             {
-                var first=group.First();
-                var record=Register(group.Key,first.Mode);
-                foreach(var member in group)member.ApplyPopulationName(record);
-                int count=group.Count();bool changed=count!=record.current;
+                var group=kv.Value;
+                if(group.Count==0)continue;
+                var first=group[0];
+                var record=Register(kv.Key,first.Mode);
+                for(int i=0;i<group.Count;i++)group[i].ApplyPopulationName(record);
+                int count=group.Count;bool changed=count!=record.current;
                 if(changed){int delta=count-record.current;if(record.samples.Count>0){record.increases+=Mathf.Max(0,delta);record.decreases+=Mathf.Max(0,-delta);Event(record,"成员数 "+record.current+" → "+count+"（含出生、死亡及迁移）");}record.current=count;Revision++;}
                 record.lastSeen=now;record.peak=Mathf.Max(record.peak,count);record.mode=first.Mode;record.hasExtinctionTime=false;
                 if(changed||record.samples.Count==0||now-record.samples[record.samples.Count-1].time>=interval)
                 {
-                    // ★ 适配：用群成员已有引用完成单遍年龄和基因汇总，复用去重集合。
-                    active??=new HashSet<string>();carried??=new HashSet<string>();
                     record.infants=record.adults=0;record.lastLiving=count;
-                    var counts=new Dictionary<string,PopulationGeneCount>();
-                    foreach(var member in group)
+                    ObserveGeneCounts.Clear();
+                    for(int i=0;i<group.Count;i++)
                     {
-                        var genes=member.Genes;
+                        var genes=group[i].Genes;
                         if(genes.CurrentAge==AgeState.Infant)record.infants++;
                         else if(genes.CurrentAge==AgeState.Adult)record.adults++;
-                        active.Clear();carried.Clear();
-                        foreach(var gene in genes.Evaluation.Genes)if(gene.IsActive)active.Add(gene.Definition.Id);
-                        foreach(var gene in genes.Genome.Genes)
+                        ObserveActiveGenes.Clear();ObserveCarriedGenes.Clear();
+                        var evalGenes=genes.Evaluation.Genes;
+                        for(int g=0;g<evalGenes.Count;g++)if(evalGenes[g].IsActive)ObserveActiveGenes.Add(evalGenes[g].Definition.Id);
+                        var genomeGenes=genes.Genome.Genes;
+                        for(int g=0;g<genomeGenes.Count;g++)
                         {
-                            string id=gene.DefinitionId;
-                            if(!carried.Add(id))continue;
-                            if(!counts.TryGetValue(id,out var value))counts[id]=value=new PopulationGeneCount{id=id};
-                            value.carried++;if(active.Contains(id))value.expressed++;
+                            string id=genomeGenes[g].DefinitionId;
+                            if(!ObserveCarriedGenes.Add(id))continue;
+                            if(!ObserveGeneCounts.TryGetValue(id,out var value))ObserveGeneCounts[id]=value=new PopulationGeneCount{id=id};
+                            value.carried++;if(ObserveActiveGenes.Contains(id))value.expressed++;
                         }
                     }
                     record.elders=count-record.infants-record.adults;
-                    record.genes=counts.Values.OrderBy(g=>g.id).ToList();Sample(record,count);Revision++;
+                    record.genes.Clear();
+                    foreach(var gc in ObserveGeneCounts.Values)record.genes.Add(gc);
+                    record.genes.Sort((a,b)=>string.CompareOrdinal(a.id,b.id));
+                    Sample(record,count);Revision++;
                 }
             }
             foreach(var record in Records.Values)
             {
-                if(record.current<=0||groups.Contains(record.id))continue;
+                if(record.current<=0||ObserveGroups.ContainsKey(record.id))continue;
                 record.decreases+=record.current;record.current=0;record.hasExtinctionTime=true;record.extinctionTime=now;
                 Event(record,"种群灭绝或全部成员离开");Sample(record,0);Revision++;
             }

@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = "d:\unity_project\Darwin_paradise"
 $isoProject = Join-Path $repoRoot "Artifacts\SoakTestProject"
 $unityExe = "D:\Program Files\Unity 6000.3.14f1\Editor\Unity.exe"
-$unityLog = Join-Path $repoRoot "Artifacts\SoakTest1000_120m_v10_detached_unity.log"
+$unityLog = Join-Path $repoRoot "Artifacts\SoakTest1000_120m_v11_detached_unity.log"
 $workerScript = Join-Path $repoRoot "Artifacts\soak_detached_worker.ps1"
 
 # 1. 清理旧的 SoakTestProject 批处理进程（不影响用户主 Unity 编辑器）
@@ -19,11 +19,11 @@ Get-CimInstance Win32_Process -Filter "Name='Unity.exe'" |
 $workerBody = @"
 `$ErrorActionPreference = 'Continue'
 `$p = Start-Process -FilePath '$unityExe' -ArgumentList '-batchmode', '-projectPath', '"$isoProject"', '-executeMethod', 'DarwinPark.EditorTools.SoakTest1000Entities30Min.RunBatch', '-logFile', '"$unityLog"' -Wait -PassThru
-`$srcReport = Join-Path '$isoProject' 'Docs\测试报告\1000实体120分钟架构优化与全系统压测报告_v10.md'
+`$srcReport = Join-Path '$isoProject' 'Docs\测试报告\1000实体120分钟两千实体优化与生态联动压测报告_v11.md'
 `$dstDir = Join-Path '$repoRoot' 'Docs\测试报告'
 if (Test-Path `$srcReport) {
     if (!(Test-Path `$dstDir)) { New-Item -ItemType Directory -Path `$dstDir -Force | Out-Null }
-    Copy-Item -Path `$srcReport -Destination (Join-Path `$dstDir '1000实体120分钟架构优化与全系统压测报告_v10.md') -Force
+    Copy-Item -Path `$srcReport -Destination (Join-Path `$dstDir '1000实体120分钟两千实体优化与生态联动压测报告_v11.md') -Force
 }
 Set-Content -Path (Join-Path '$isoProject' 'Artifacts\SoakTest1000_30Min\detached_exit.txt') -Value "EXIT=`$(`$p.ExitCode) AT=`$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -Encoding UTF8
 "@

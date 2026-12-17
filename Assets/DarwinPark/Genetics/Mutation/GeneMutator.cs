@@ -169,7 +169,7 @@ namespace DarwinPark.Genetics.Mutation
                     if (!string.IsNullOrEmpty(entityHexId))
                         gene.OriginGeneId = GeneInstance.FormatOriginGeneId(entityHexId, errorTarget);
                     if (SkinColorGene.IsMultiPartColor(errorTarget))
-                        SkinColorGene.InitializeForGenome(gene, genome, randomizeColors: true);
+                        SkinColorGene.InitializeForGenome(gene, genome, randomizeColors: true, ref rng);
                 }
                 // ★ 修复（防Bug回归）：初始基因仅发生数值偏移（未转变为新基因）时不标记为突变来源株系，谱系仅统计后续真实突变。
                 if (SkinColorGene.IsMultiPartColor(gene.DefinitionId))
@@ -200,7 +200,7 @@ namespace DarwinPark.Genetics.Mutation
                     if (!string.IsNullOrEmpty(entityHexId))
                         copy.OriginGeneId = GeneInstance.FormatOriginGeneId(entityHexId, next);
                     if (SkinColorGene.IsMultiPartColor(next))
-                        SkinColorGene.InitializeForGenome(copy, genome, randomizeColors: true);
+                        SkinColorGene.InitializeForGenome(copy, genome, randomizeColors: true, ref rng);
                 }
                 else if (string.IsNullOrEmpty(copy.OriginGeneId) && !string.IsNullOrEmpty(entityHexId))
                 {

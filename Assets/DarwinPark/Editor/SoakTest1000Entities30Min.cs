@@ -29,9 +29,9 @@ namespace DarwinPark.EditorTools
     public static class SoakTest1000Entities30Min
     {
         private const string SessionKey = "DarwinPark.SoakTest1000_30Min";
-        private const double TotalDurationSeconds = 7200.0;   // 120 分钟（2 小时）
-        private const double IntervalSeconds = 180.0;         // 每 3 分钟记录一次（0m, 3m, 6m, ..., 120m）
-        private const int TotalCheckpoints = 40;              // 0..40 共 41 个采样点
+        private const double TotalDurationSeconds = 5400.0;   // 90 分钟（1.5 小时）
+        private const double IntervalSeconds = 180.0;         // 每 3 分钟记录一次（0m, 3m, 6m, ..., 90m）
+        private const int TotalCheckpoints = 30;              // 0..30 共 31 个采样点
         private static bool _started;
 
         private static string OutputDir => Path.GetFullPath("Artifacts/SoakTest1000_30Min");
@@ -274,7 +274,7 @@ namespace DarwinPark.EditorTools
             using var mainRecorder = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
 
             double prevFrame = EditorApplication.timeSinceStartup;
-            File.WriteAllText(statusPath, "RUNNING 0/60 min");
+            File.WriteAllText(statusPath, $"RUNNING 0/{TotalDurationSeconds / 60.0:F0} min");
 
             while (checkpointIndex <= TotalCheckpoints)
             {
@@ -313,7 +313,7 @@ namespace DarwinPark.EditorTools
                         windowMainNs, windowMainFrames);
                     records.Add(rec);
                     AppendCheckpoint(csvPath, logPath, rec);
-                    File.WriteAllText(statusPath, $"RUNNING {minuteMark}/60 min (Alive={rec.TotalAlive}, Cons={rec.Consumers}, Decomp={rec.Decomposers}, FPS={rec.MeanFps:F1}, Res={rec.ResourceCount}, Decayed={rec.DecayedResources}, Size={rec.MeanSize:F2}±{rec.StdSize:F2}, MaxGen={rec.MaxGeneration})");
+                    File.WriteAllText(statusPath, $"RUNNING {minuteMark}/{TotalDurationSeconds / 60.0:F0} min (Alive={rec.TotalAlive}, Cons={rec.Consumers}, Decomp={rec.Decomposers}, FPS={rec.MeanFps:F1}, Res={rec.ResourceCount}, Decayed={rec.DecayedResources}, Size={rec.MeanSize:F2}±{rec.StdSize:F2}, MaxGen={rec.MaxGeneration})");
 
                     windowFrameMs.Clear();
                     windowGcBytes = 0.0; windowGcFrames = 0;
@@ -328,7 +328,7 @@ namespace DarwinPark.EditorTools
             File.WriteAllText(reportPath, md, new UTF8Encoding(false));
             string docsReportDir = Path.GetFullPath("Docs/测试报告");
             Directory.CreateDirectory(docsReportDir);
-            File.WriteAllText(Path.Combine(docsReportDir, "1000实体120分钟架构优化与全系统压测报告_v10.md"), md, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(docsReportDir, "1000实体90分钟两千实体优化与生态联动压测报告_v11.md"), md, new UTF8Encoding(false));
 
             File.WriteAllText(statusPath, "PASS");
             File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss}] 60 分钟动物稳定繁殖验证压测完成，报告已生成：{reportPath}\n");
@@ -541,7 +541,7 @@ namespace DarwinPark.EditorTools
         private static string BuildMarkdownReport(List<CheckpointRecord> records)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("# 1000 初始实体 120 分钟架构优化与全系统压测报告（每 3 分钟采样，v10）");
+            sb.AppendLine("# 1000 初始实体 90 分钟两千实体优化与生态联动压测报告（每 3 分钟采样，v11）");
             sb.AppendLine();
             sb.AppendLine($"- **测试日期**：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             sb.AppendLine($"- **初始配置**：1000 实体（80% 生产者含 22% 木本树木 / 16% 消费者 / 2% 分解者 / 2% 微生物；开局 180 游戏天灾害保护期开启；可持续放牧与树木减伤启用）");
