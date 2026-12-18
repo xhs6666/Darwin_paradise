@@ -60,7 +60,7 @@ namespace DarwinPark.Genetics
             if (bodyPart == null) return;
 
             // 1) 主干改为纤细锥形草茎（herb_stem_basic）
-            if (MorphologyRegistry.Part("herb_stem_basic") != null)
+            if (MorphologyRegistry.TryPart("herb_stem_basic", out _))
             {
                 bodyPart.partId = "herb_stem_basic";
             }

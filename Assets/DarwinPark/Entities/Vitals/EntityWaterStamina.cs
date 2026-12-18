@@ -56,10 +56,11 @@ namespace DarwinPark.Entities.Vitals
             if (_stats != null && _stats.TryGet("size", out float s)) size = Mathf.Clamp(s, 0.45f, 3f);
 
             float newMax;
+            float sizeStaminaMult = EntityAgeSizeModifiers.SizeWaterStaminaMultiplier(size);
             if (cap.BaseSwimSpeed > 0f)
-                newMax = Mathf.Clamp(60f + cap.BaseSwimSpeed * 12f + size * 10f, 60f, 120f);
+                newMax = Mathf.Clamp((60f + cap.BaseSwimSpeed * 12f) * sizeStaminaMult, 50f, 145f);
             else
-                newMax = Mathf.Clamp(18f + cap.BaseMoveSpeed * 2.2f + size * 4f, 18f, 34f);
+                newMax = Mathf.Clamp((18f + cap.BaseMoveSpeed * 2.2f) * sizeStaminaMult, 14f, 44f);
 
             if (!_initialized)
             {
@@ -90,8 +91,9 @@ namespace DarwinPark.Entities.Vitals
             {
                 IsInWater = true;
                 float baseDrain = horizontalSpeed > 0.25f ? SwimMoveDrainPerSec : TreadWaterDrainPerSec;
-                // 具备游泳基因的两栖/浅水实体体力消耗减半
+                // 具备游泳基因的两栖/浅水实体体力消耗减半；呼吸道飞沫瘟疫使水中体力消耗增至 2.2x
                 if (_genes.Capabilities.BaseSwimSpeed > 0f) baseDrain *= 0.5f;
+                if (Ecology.EntityDiseaseHost.Read(this)?.HasRespiratoryPlague == true) baseDrain *= 2.2f;
                 float depthMult = 1f + Mathf.Clamp01(immersionDepth / 2.5f) * 0.35f;
                 Stamina = Mathf.Max(0f, Stamina - baseDrain * depthMult * dt);
             }

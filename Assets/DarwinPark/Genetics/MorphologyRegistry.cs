@@ -51,6 +51,8 @@ namespace DarwinPark.Genetics
             }
         }
         public static PartDefinition Part(string id){Ensure();return _parts.TryGetValue(id,out var part)?part:throw new InvalidDataException("未注册部件："+id);}
+        // ★ 修复：提供非抛异常部件查询，避免旧存档快照缺少新增植物部件时阻塞渲染或存档。
+        public static bool TryPart(string id,out PartDefinition part){Ensure();return _parts.TryGetValue(id,out part);}
         public static BodyDefinition Body(string id){Ensure();return _bodies.TryGetValue(id,out var body)?body:throw new InvalidDataException("未注册形体："+id);}
         // ★ 新增：形体/部件定义按世界只保存一份，不在每个活体重复写大量JSON，也不依赖后续资源文件变动。
         public static string Capture(){Ensure();return JsonUtility.ToJson(new MorphologySnapshot{settings=_settings,parts=new List<PartDefinition>(_parts.Values),bodies=new List<BodyDefinition>(_bodies.Values)});}
@@ -62,7 +64,25 @@ namespace DarwinPark.Genetics
         {
             var next=JsonUtility.FromJson<MorphologySnapshot>(raw);if(next?.version!=2||next.settings==null||next.parts==null||next.bodies==null)throw new InvalidDataException("形体快照版本或列表无效");
             UpgradeSexSlots(next);
+            UpgradePlantParts(next);
             var source=_snapshot;var parts=_parts;var bodies=_bodies;var settings=_settings;try{_snapshot=next;_parts=null;_bodies=null;_settings=null;Ensure();}catch{_snapshot=source;_parts=parts;_bodies=bodies;_settings=settings;throw;}
+        }
+        // ★ 修复：自动为旧存档的形体快照补齐新增的草本/木本植物部件，彻底解决旧档保存报错「未注册部件: herb_stem_basic」。
+        private static readonly string[] BuiltinPlantPartIds = { "herb_stem_basic", "tree_trunk_basic", "canopy_cone_basic", "canopy_cluster_basic" };
+        private static void UpgradePlantParts(MorphologySnapshot snapshot)
+        {
+            if (snapshot?.settings?.parts == null || snapshot.parts == null) return;
+            for (int i = 0; i < BuiltinPlantPartIds.Length; i++)
+            {
+                string partId = BuiltinPlantPartIds[i];
+                if (snapshot.settings.parts.Contains(partId) && snapshot.parts.Any(p => p != null && p.id == partId)) continue;
+                var asset = Resources.Load<TextAsset>("Morphology/Parts/" + partId);
+                if (asset == null) continue;
+                var def = JsonUtility.FromJson<PartDefinition>(asset.text);
+                if (def == null) continue;
+                if (!snapshot.parts.Any(p => p != null && p.id == partId)) snapshot.parts.Add(def);
+                if (!snapshot.settings.parts.Contains(partId)) snapshot.settings.parts.Add(partId);
+            }
         }
         // ★ 适配：只扩展旧档的基础身体，不覆盖现有槽位或自定义体型。
         private static void UpgradeSexSlots(MorphologySnapshot snapshot)

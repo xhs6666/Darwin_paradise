@@ -202,10 +202,16 @@ namespace DarwinPark.Entities.Vitals
                 return;
             }
 
-            float deviation = _isColdHazard
+            float rawDeviation = _isColdHazard
                 ? _config.coldThreshold - temperature
                 : temperature - _config.heatThreshold;
-            float severity = Mathf.Clamp01(deviation / Mathf.Max(0.1f, _config.severityReferenceDelta));
+            // ★ 升级：引入伯格曼法则（大体型耐寒但微怕酷热，小体型耐热但怕冷）与年龄段温度脆弱度（幼/老 1.25x）。
+            float ownSize = _stats.TryGet("size", out float sVal) ? sVal : 1f;
+            float deviation = EntityAgeSizeModifiers.BergmannEffectiveDeviation(rawDeviation, ownSize, _isColdHazard);
+            float ageTempMult = _genes != null ? EntityAgeSizeModifiers.AgeTempDamageMultiplier(_genes.CurrentAge) : 1f;
+            // ★ 新增：热冷失调热使宿主的极端温差伤害放大 1.8x。
+            float diseaseTempMult = Ecology.EntityDiseaseHost.Read(this)?.HasThermoHypersensitivity == true ? 1.8f : 1f;
+            float severity = Mathf.Clamp01(deviation / Mathf.Max(0.1f, _config.severityReferenceDelta)) * ageTempMult * diseaseTempMult;
             _lastTemperatureSeverity = severity;
 
             float resistance = GetEnvironmentResistance();

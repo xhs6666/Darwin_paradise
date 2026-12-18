@@ -60,7 +60,7 @@ namespace DarwinPark.Genetics
                 barkColor = customBark;
 
             // 1) 主干（body 槽位复用，保证与所有既有系统/肤色基因兼容）
-            if (MorphologyRegistry.Part("tree_trunk_basic") != null)
+            if (MorphologyRegistry.TryPart("tree_trunk_basic", out _))
                 bodyPart.partId = "tree_trunk_basic";
 
             float visualTrunkH = woodyState == "shrub" ? Mathf.Min(trunkH * 0.45f, 0.85f) : trunkH * 0.72f;

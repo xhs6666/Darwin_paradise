@@ -80,6 +80,8 @@ namespace DarwinPark.Entities.Ecology
             if((id=="moveSpeed"||id=="attack"||id=="jumpAbility")&&(ActiveSimulationBatch.Read<NutritionParasite>(genes)?.Host!=null||ActiveSimulationBatch.Read<HostParasitismBehavior>(genes)?.Host!=null))return 0;
             // ★ 修复（防Bug回归）：群体和角色只修饰移动/攻击；成长、营养、光环等属性不能绕一遍群体关系，尤其避免光环查询嵌套放大。
             if(id=="jumpAbility")return EntityMovementLimits.Attribute(genes,id,value);
+            // ★ 升级：感知与视野应用年龄段哨兵经验倍率（幼年 0.80x / 成年 1.00x / 老年 1.15x）。
+            if(id=="senseRange"||id=="visionRange")return value*EntityAgeSizeModifiers.AgePerceptionMultiplier(genes.CurrentAge);
             if(id!="moveSpeed"&&id!="attack")return value;
             if(id=="moveSpeed"&&Immobilized(genes))return 0;
             return ApplyRoleAndPopulation(genes,id,value);
@@ -97,7 +99,9 @@ namespace DarwinPark.Entities.Ecology
             value=AntColonyMember.Attribute(genes,"moveSpeed",value);
             var population=ActiveSimulationBatch.Read<PopulationBehavior>(genes);
             float diseaseMult=EntityDiseaseHost.Read(genes) is {IsDiseased:true} disease?disease.MoveMultiplier:1f;
-            return EntityMovementLimits.Speed(value*(population?.MoveMultiplier??1)*diseaseMult);
+            EntityAgeSizeModifiers.ReadAgeAndSize(genes, out var age, out float prog, out float sz);
+            float ageSizeMove = EntityAgeSizeModifiers.AgeMoveSpeedMultiplier(age, prog) * EntityAgeSizeModifiers.SizeMoveSpeedMultiplier(sz);
+            return EntityMovementLimits.Speed(value*(population?.MoveMultiplier??1)*diseaseMult*ageSizeMove);
         }
         internal static float CurrentMobileSpeed(EntityGeneController genes,float landSpeed)
             => landSpeed<=0?0:EntityMovementLimits.Attribute(genes,"moveSpeed",landSpeed);
@@ -111,6 +115,12 @@ namespace DarwinPark.Entities.Ecology
             if(id=="attack"&&population!=null)value*=population.AttackMultiplier;
             if(ActiveSimulationBatch.Read<EntityDiseaseHost>(genes) is {IsDiseased:true} disease)
                 value*=id=="moveSpeed"?disease.MoveMultiplier:disease.AttackMultiplier;
+            // ★ 升级：叠加年龄分段平滑曲线与体型异速生长修正（小体型敏捷、大体型高攻慢速）。
+            EntityAgeSizeModifiers.ReadAgeAndSize(genes, out var age, out float prog, out float sz);
+            if (id == "moveSpeed")
+                value *= EntityAgeSizeModifiers.AgeMoveSpeedMultiplier(age, prog) * EntityAgeSizeModifiers.SizeMoveSpeedMultiplier(sz);
+            else if (id == "attack")
+                value *= EntityAgeSizeModifiers.AgeAttackMultiplier(age, prog) * EntityAgeSizeModifiers.SizeAttackMultiplier(sz);
             return EntityMovementLimits.Attribute(genes,id,value);
         }
         public static bool Detectable(DarwinEntity target,Vector3 observer,float range,DarwinEntity observerEntity=null)

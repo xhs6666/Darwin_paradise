@@ -21,6 +21,8 @@ namespace DarwinPark.Entities.Ecology
             var settings=EcologyBalanceSettings.Current;
             if(!stats.TryGet(settings.nutrientAttribute,out float food))return false;
             if(food<hungerThreshold)return true;
+            // ★ 修改：微生物分裂繁殖消耗宿主储备粮，无需自身囤积 storedNutrient。
+            if(genes.Capabilities.IsMicrobe)return false;
             if(genes.CurrentAge==AgeState.Elder||!stats.TryGet(settings.reserveAttribute,out float reserve))return false;
             if(!stats.TryGet(settings.sizeAttribute,out float size))return false;
             float requiredReserve = MultipleBirthPolicy.RequiredReserve(genes, LifeCycleSettings.Load().nutrientCost, Mathf.Max(settings.minimumReproductionSize,size));
@@ -53,7 +55,8 @@ namespace DarwinPark.Entities.Ecology
             if(efficiency<=0)return;
             if(state==settings.photoState)
             {
-                efficiency*=genes.Plant?.Production??1f;
+                efficiency*=(genes.Plant?.Production??1f)*EntityAgeSizeModifiers.AgePlantProductionMultiplier(genes.CurrentAge);
+                if(EntityDiseaseHost.Read(genes)?.HasVascularWilt==true)efficiency*=0.45f;
                 if(efficiency<=0)return;
                 stats.Feed(efficiency*settings.photoProductionRate*dt*Mathf.Max(0,Vector3.Dot(EcologyQueries.Up(genes.transform.position),SunSystem.LightDirection))*GameplayTuning.Current.nutritionGainMultiplier/EntityNeighborhood.ProductionCompetition(genes));
             }
@@ -75,13 +78,35 @@ namespace DarwinPark.Entities.Ecology
             // ★ 修复（防Bug回归）：零基础行动无法被乘法角色修饰变成正速度，静止实体不必逐小步读取刚体/时钟/光环。
             if(genes.Plant is PlantPhenology plant)
                 return baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier*plant.Metabolism;
+            if(genes.Capabilities.IsMicrobe)
+            {
+                // ★ 修复：游离态（无宿主）微生物进入孢子休眠模式（0.15x 代谢），寄生态维持 0.65x 代谢，避免离体后瞬间饿死。
+                var parasite=OptionalComponent.Read<HostParasitismBehavior>(genes);
+                float sporeScale=(parasite==null||parasite.Host==null)?0.15f:0.65f;
+                return baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier*sporeScale;
+            }
             if(movementRate<=0||tuning.movementMetabolismMultiplier<=0||genes.Evaluation==null||!genes.Evaluation.Attributes.TryGetValue(settings.movementAttribute,out float basic)||basic<=0)
                 return baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier;
             var body=ActiveSimulationBatch.Read<Rigidbody>(genes);/* ★ 适配：与实际交付模拟时间一致。 */ float scale=ServiceLocator.TryGet<SimulationClock>(out var clock)?clock.MotionTimeScale:1;
             float movement=body!=null&&scale>0?genes.GetAttribute(settings.movementAttribute):0;
             if(movement>0)speed=Mathf.Min(movement,Vector3.ProjectOnPlane(body.linearVelocity,EcologyQueries.Up(genes.transform.position)).magnitude/scale);
-            // ★ 适配：全局可编辑倍率在最终收支入口应用，消费者额外叠加生产者-消费者联动代谢缩放。
-            float total = baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier+movementRate*settings.movementMetabolismScale*speed*tuning.movementMetabolismMultiplier;
+            // ★ 适配：全局可编辑倍率在最终收支入口应用，叠加克莱伯定律(S^0.75)、年龄段代谢与生产者-消费者联动代谢缩放。
+            float sz = 1f;
+            var st = ActiveSimulationBatch.Read<EntityStats>(genes);
+            if (st != null && st.TryGet(settings.sizeAttribute, out float sVal)) sz = sVal;
+            float bioMetabScale = EntityAgeSizeModifiers.SizeMetabolismMultiplier(sz) * EntityAgeSizeModifiers.AgeMetabolismMultiplier(genes.CurrentAge);
+            // ★ 新增：免疫防御基因常驻代谢维持代价（先天 +5% / 适应 +10% / 发热 +7%），避免零成本满免疫。
+            var immuneEval = EcologyQueries.Active(genes, "gene_immune");
+            if (immuneEval?.State != null)
+            {
+                bioMetabScale *= immuneEval.State.StateId switch
+                {
+                    "adaptive_immunity" => 1.10f,
+                    "fever_response" => 1.07f,
+                    _ => 1.05f
+                };
+            }
+            float total = baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier*bioMetabScale+movementRate*settings.movementMetabolismScale*speed*tuning.movementMetabolismMultiplier;
             if (EcologyRoles.Classify(genes) == EcologyRole.Consumer) total *= ProducerConsumerCoupling.ConsumerMetabolismScale;
             return total;
         }

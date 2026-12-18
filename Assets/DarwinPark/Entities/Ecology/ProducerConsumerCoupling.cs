@@ -17,7 +17,7 @@ namespace DarwinPark.Entities.Ecology
     {
         private const float RefreshIntervalSeconds = 3f;
         private const float MicrobeFloorCheckInterval = 30f;
-        private const int MicrobeFloorMinimum = 5;
+        private const int MicrobeFloorMinimum = 8;
 
         public static float ProducerToConsumerRatio { get; private set; } = 5f;
         public static float ConsumerGrazingYieldMultiplier { get; private set; } = 1f;
@@ -146,10 +146,15 @@ namespace DarwinPark.Entities.Ecology
             var genome = new Genome();
             var microDef = GeneDatabase.Get(microId);
             genome.Add(GeneInstance.Create(microId, UnityEngine.Random.Range(40f, 75f), microDef.Tier));
+            // ★ 修复：保底滋生的微生物必须携带宿主寄生基因，才能附着宿主吸取养分、致病与繁殖。
+            string parasiteId = DiseaseEntityStateRegistry.Current.parasiteGeneId;
+            var parasiteDef = !string.IsNullOrEmpty(parasiteId) ? GeneDatabase.Get(parasiteId) : null;
+            if (parasiteDef != null) genome.Add(GeneInstance.Create(parasiteId, UnityEngine.Random.Range(20f, 80f), parasiteDef.Tier));
             var reproDef = GeneDatabase.Get("gene_reproduction");
             if (reproDef != null) genome.Add(GeneInstance.Create("gene_reproduction", UnityEngine.Random.Range(45f, 70f), reproDef.Tier));
-            var metaDef = GeneDatabase.Get("gene_metabolism");
-            if (metaDef != null) genome.Add(GeneInstance.Create("gene_metabolism", UnityEngine.Random.Range(40f, 65f), metaDef.Tier));
+            // ★ 修复：仓库中不存在 gene_metabolism，改用基础生长基因 gene_growth 消除运行期告警。
+            var growthDef = GeneDatabase.Get("gene_growth");
+            if (growthDef != null) genome.Add(GeneInstance.Create("gene_growth", UnityEngine.Random.Range(35f, 65f), growthDef.Tier));
 
             EntitySpawnCapture.Create(genome, EcologyQueries.Surface(spawnPos));
         }

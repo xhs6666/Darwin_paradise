@@ -56,12 +56,10 @@ namespace DarwinPark.Entities
             // 确定性个体骨架微调（±12%），避免同模板同代个体呈现完全克隆的固定尺寸
             float microVar = 0.88f + ((hash & 0xFFFFu) / 65535f) * 0.24f;
 
-            float ageFactor = genes.CurrentAge switch
-            {
-                AgeState.Infant => 0.62f,
-                AgeState.Elder => isWoody ? 1.16f : 1.08f,
-                _ => 1.00f
-            };
+            // ★ 升级：使用连续年龄成长曲线（幼年 0.50→0.92，成年 0.92→1.05，老年动物 1.05→0.98 / 古树 1.08→1.25）消除节点跳变。
+            var life = OptionalComponent.Read<EntityLifeCycle>(genes);
+            float progress = life != null ? life.Progress : (genes.CurrentAge == AgeState.Infant ? 15f : genes.CurrentAge == AgeState.Elder ? 90f : 50f);
+            float ageFactor = EntityAgeSizeModifiers.AgeSizeFactor(genes.CurrentAge, progress, isWoody);
 
             return Mathf.Clamp(growthFactor * storageFactor * roleFactor * microVar * ageFactor, MinSize, MaxSize);
         }
@@ -76,6 +74,24 @@ namespace DarwinPark.Entities
             {
                 if (!stats.TryGet("size", out float current) || Mathf.Abs(current - targetSize) > 0.01f)
                     stats.Modify("size", targetSize - current, false);
+
+                // ★ 升级：按异速生长(S^1.35)与年龄曲线同步最大生命值（跳过血量寄生中的宿主，避免覆盖寄生扣上限）。
+                var diseaseHost = OptionalComponent.Read<EntityDiseaseHost>(genes);
+                bool healthParasitized = diseaseHost != null && diseaseHost.ActiveDiseaseId == "disease_blood_parasite";
+                if (!healthParasitized && !genes.Capabilities.IsMicrobe)
+                {
+                    var life = OptionalComponent.Read<EntityLifeCycle>(genes);
+                    float prog = life != null ? life.Progress : (genes.CurrentAge == AgeState.Infant ? 15f : genes.CurrentAge == AgeState.Elder ? 90f : 50f);
+                    float desiredMaxHp = Mathf.Clamp(100f * EntityAgeSizeModifiers.SizeMaxHealthMultiplier(targetSize) * EntityAgeSizeModifiers.AgeHealthMultiplier(genes.CurrentAge, prog), 35f, 420f);
+                    if (stats.TryGetMaximum("health", out float curMaxHp) && Mathf.Abs(curMaxHp - desiredMaxHp) > 2f)
+                    {
+                        float hpRatio = curMaxHp > 0.01f && stats.TryGet("health", out float curHp) ? Mathf.Clamp01(curHp / curMaxHp) : 1f;
+                        stats.SetMax("health", desiredMaxHp);
+                        float newHp = desiredMaxHp * hpRatio;
+                        if (stats.TryGet("health", out float afterHp))
+                            stats.Modify("health", newHp - afterHp, false);
+                    }
+                }
             }
 
             evaluation.Attributes["sys_size"] = targetSize;

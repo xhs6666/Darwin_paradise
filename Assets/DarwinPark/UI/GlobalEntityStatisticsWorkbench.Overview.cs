@@ -20,9 +20,15 @@ namespace DarwinPark.UI
         private static readonly Color ColCardBorder = new(0.15f, 0.28f, 0.35f, 0.9f);
         private static readonly Color ColTrack = new(0.11f, 0.20f, 0.25f, 0.95f);
 
-        private static GUIStyle _heroNumStyle, _heroMaxStyle, _kpiTitleStyle, _kpiValStyle, _compactBarLbl, _compactBarVal, _legendNumStyle, _compactBarValColored;
+        private static GUIStyle _heroNumStyle, _heroMaxStyle, _kpiTitleStyle, _kpiValStyle, _compactBarLbl, _compactBarVal, _legendNumStyle, _compactBarValColored, _miniChipStyle, _miniChipSelStyle, _demoRateStyle;
         private static Texture2D _donutTex;
         private static int _donutInf = -1, _donutAdu = -1, _donutEld = -1;
+        // ★ 新增：总览卡片 4 的时间段与动植物分组筛选状态（0=近5分, 1=近15分, 2=全程累计；0=全部, 1=动物, 2=植物）
+        private int _demoWindowIndex;
+        private int _demoGroupFilter = 1;
+        private static readonly string[] DemoWindowLabels = { "近5分", "近15分", "累计" };
+        private static readonly int[] DemoWindowMinutes = { 5, 15, 0 };
+        private static readonly string[] DemoGroupLabels = { "全部", "动物", "植物" };
 
         private static void EnsureOverviewStyles()
         {
@@ -39,6 +45,10 @@ namespace DarwinPark.UI
             _compactBarVal = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, wordWrap = false, alignment = TextAnchor.MiddleRight };
             _legendNumStyle = new GUIStyle(_compactBarLbl) { fontStyle = FontStyle.Bold };
             _compactBarValColored = new GUIStyle(_compactBarVal);
+            _miniChipStyle = new GUIStyle(GUI.skin.button) { fontSize = 11, padding = new RectOffset(6, 6, 2, 2), margin = new RectOffset(2, 2, 0, 0) };
+            _miniChipSelStyle = new GUIStyle(RuntimeMenuTheme.Selected) { fontSize = 11, padding = new RectOffset(6, 6, 2, 2), margin = new RectOffset(2, 2, 0, 0) };
+            _demoRateStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, wordWrap = false, clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft };
+            _demoRateStyle.normal.textColor = new Color(0.84f, 0.93f, 0.96f);
         }
 
         private static Texture2D GetAgeDonutTexture(int infants, int adults, int elders)
@@ -231,7 +241,7 @@ namespace DarwinPark.UI
             GUILayout.BeginHorizontal();
 
             // 卡片 3：健康与寄生态势
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(halfW), GUILayout.Height(232f));
+            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(halfW), GUILayout.Height(264f));
             GUILayout.Label("健康与寄生态势", RuntimeMenuTheme.Title);
             GUILayout.Space(8f);
             GUILayout.BeginHorizontal();
@@ -262,23 +272,76 @@ namespace DarwinPark.UI
 
             GUILayout.Space(12f);
 
-            // 卡片 4：死亡归因累计（按设计图五色进度条与右对齐整数计数）
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(halfW), GUILayout.Height(232f));
-            GUILayout.Label("死亡归因累计", RuntimeMenuTheme.Title);
-            GUILayout.Space(8f);
-            long starv = EntityDeathSettlement.LossCount(EntityLossCause.Starvation);
-            long life = EntityDeathSettlement.LossCount(EntityLossCause.Lifespan);
-            long combat = EntityDeathSettlement.LossCount(EntityLossCause.Combat);
-            long temp = EntityDeathSettlement.LossCount(EntityLossCause.Temperature);
-            long drown = EntityDeathSettlement.LossCount(EntityLossCause.Drowning);
-            long drownTemp = EntityDeathSettlement.LossCount(EntityLossCause.DrowningAndTemperature);
-            long disease = EntityDeathSettlement.LossCount(EntityLossCause.Disease);
-            long totalDeath = Math.Max(1L, starv + life + combat + temp + drown + drownTemp + disease);
+            // 卡片 4：动植物生死率与死亡归因（★ 新增：支持近5分/近15分/累计时间段与全部/动物/植物筛选）
+            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(halfW), GUILayout.Height(264f));
+            GUILayout.BeginHorizontal(GUILayout.Height(22f));
+            GUILayout.Label("生死率与死亡归因", RuntimeMenuTheme.Title, GUILayout.ExpandWidth(false));
+            GUILayout.FlexibleSpace();
+            for (int i = 0; i < DemoWindowLabels.Length; i++)
+            {
+                if (GUILayout.Button(DemoWindowLabels[i], _demoWindowIndex == i ? _miniChipSelStyle : _miniChipStyle, GUILayout.Height(20f)))
+                    _demoWindowIndex = i;
+            }
+            GUILayout.Space(4f);
+            for (int i = 0; i < DemoGroupLabels.Length; i++)
+            {
+                if (GUILayout.Button(DemoGroupLabels[i], _demoGroupFilter == i ? _miniChipSelStyle : _miniChipStyle, GUILayout.Height(20f)))
+                    _demoGroupFilter = i;
+            }
+            GUILayout.EndHorizontal();
+
+            int currentAnimals = _snapshot.Consumers + _snapshot.Decomposers;
+            int currentPlants = _snapshot.Producers;
+            int currentMicrobes = _snapshot.Microbes;
+            var demo = EcologyDemographicsTracker.QueryWindow(DemoWindowMinutes[_demoWindowIndex], currentAnimals, currentPlants, currentMicrobes);
+
+            GUILayout.Space(4f);
+            var rateBox = GUILayoutUtility.GetRect(100f, 38f, GUILayout.ExpandWidth(true), GUILayout.Height(38f));
+            DrawFramedRect(rateBox, new Color(0.08f, 0.16f, 0.21f, 0.94f), ColCardBorder);
+            string aNetSign = demo.AnimalNetGrowthPct >= 0f ? "+" : "";
+            string pNetSign = demo.PlantNetGrowthPct >= 0f ? "+" : "";
+            GUI.Label(new Rect(rateBox.x + 8f, rateBox.y + 2f, rateBox.width - 16f, 17f),
+                $"动物：生 {demo.AnimalBirths}({demo.AnimalBirthRatePct:F1}%)  死 {demo.AnimalDeaths}({demo.AnimalDeathRatePct:F1}%)  净 {aNetSign}{demo.AnimalNetGrowthPct:F1}%  幼夭 {demo.AnimalJuvenileMortalityPct:F1}%",
+                _demoRateStyle);
+            GUI.Label(new Rect(rateBox.x + 8f, rateBox.y + 19f, rateBox.width - 16f, 17f),
+                $"植物：生 {demo.PlantBirths}({demo.PlantBirthRatePct:F1}%)  死 {demo.PlantDeaths}({demo.PlantDeathRatePct:F1}%)  净 {pNetSign}{demo.PlantNetGrowthPct:F1}%  微：生{demo.MicrobeBirths}/死{demo.MicrobeDeaths}",
+                _demoRateStyle);
+
+            GUILayout.Space(4f);
+            long starv, life, combat, temp, drown, disease;
+            if (_demoGroupFilter == 1)
+            {
+                starv = demo.AnimalStarvation;
+                life = demo.AnimalLifespan;
+                combat = demo.AnimalCombat;
+                temp = demo.AnimalTemperature;
+                drown = demo.AnimalDrowning;
+                disease = demo.AnimalDisease;
+            }
+            else if (_demoGroupFilter == 2)
+            {
+                starv = demo.PlantStarvation;
+                life = demo.PlantLifespan;
+                combat = demo.PlantCombat;
+                temp = demo.PlantTemperature;
+                drown = 0;
+                disease = 0;
+            }
+            else
+            {
+                starv = demo.AnimalStarvation + demo.PlantStarvation;
+                life = demo.AnimalLifespan + demo.PlantLifespan;
+                combat = demo.AnimalCombat + demo.PlantCombat;
+                temp = demo.AnimalTemperature + demo.PlantTemperature;
+                drown = demo.AnimalDrowning;
+                disease = demo.AnimalDisease;
+            }
+            long totalDeath = Math.Max(1L, starv + life + combat + temp + drown + disease);
             DrawDeathBarRow("饥饿", (int)starv, (int)totalDeath, ColElder);
             DrawDeathBarRow("寿终", (int)life, (int)totalDeath, ColTeal);
             DrawDeathBarRow("战斗捕食", (int)combat, (int)totalDeath, ColCrimson);
             DrawDeathBarRow("温度压力", (int)temp, (int)totalDeath, ColOrange);
-            DrawDeathBarRow("溺水窒息", (int)(drown + drownTemp), (int)totalDeath, ColAdult);
+            DrawDeathBarRow("溺水窒息", (int)drown, (int)totalDeath, ColAdult);
             DrawDeathBarRow("疾病致死", (int)disease, (int)totalDeath, ColPurple);
             GUILayout.FlexibleSpace();
             GUILayout.EndVertical();
@@ -316,13 +379,13 @@ namespace DarwinPark.UI
         private static void DrawDeathBarRow(string label, int value, int total, Color barColor)
         {
             float pct = total > 0 ? Mathf.Clamp01((float)value / total) : 0f;
-            GUILayout.BeginHorizontal(GUILayout.Height(26f));
-            GUILayout.Label(label, _compactBarLbl, GUILayout.Width(76f), GUILayout.Height(22f));
+            GUILayout.BeginHorizontal(GUILayout.Height(22f));
+            GUILayout.Label(label, _compactBarLbl, GUILayout.Width(76f), GUILayout.Height(20f));
             var barRect = GUILayoutUtility.GetRect(80f, 8f, GUILayout.ExpandWidth(true));
-            barRect.y += 7f;
+            barRect.y += 6f;
             DrawLineRect(barRect, ColTrack);
             if (pct > 0.001f) DrawLineRect(new Rect(barRect.x, barRect.y, barRect.width * pct, barRect.height), barColor);
-            GUILayout.Label(value.ToString(), _compactBarVal, GUILayout.Width(42f), GUILayout.Height(22f));
+            GUILayout.Label(value.ToString(), _compactBarVal, GUILayout.Width(42f), GUILayout.Height(20f));
             GUILayout.EndHorizontal();
         }
 

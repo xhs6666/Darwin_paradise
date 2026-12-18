@@ -81,11 +81,13 @@ namespace DarwinPark.UI
                     if(fills[i]!=null)fills[i].anchorMax=new Vector2(data!=null&&data.max>0?Mathf.Clamp01(data.value/data.max):0,1);
                 }
                 string age=entity.Genes.CurrentAge==AgeState.Adult?"成年":entity.Genes.CurrentAge==AgeState.Elder?"老年":"幼年";
+                float curSize = stats != null && stats.TryGet("size", out float szVal) ? szVal : 1f;
+                string sizeTier = EntityAgeSizeModifiers.SizeTierName(curSize);
                 string accent=ColorUtility.ToHtmlStringRGB(UIVisualTheme.Accent);
                 // ★ 修复（防Bug回归）：分工附属状态可能较长，独占一行，不能挤占生命阶段和气候信息。
                 var sex=entity.Genes.Evaluation?.Sex??DarwinPark.Genetics.ReproductiveSex.Unspecified;
                 string sexLabel=sex==DarwinPark.Genetics.ReproductiveSex.Male?"男":sex==DarwinPark.Genetics.ReproductiveSex.Female?"女":"";
-                stage.text="生命阶段  <color=#"+accent+">"+age+"</color>"+(sexLabel.Length==0?"":"    性别  "+sexLabel);
+                stage.text="阶段/体型  <color=#"+accent+">"+sizeTier+" · "+age+"</color>"+(sexLabel.Length==0?"":"    性别  "+sexLabel);
                 activity.text="状态  <color=#"+accent+">"+EntityStatePresentation.Current(entity)+"</color>";
                 if(entity.Genes.IsGestating)activity.text+=" · 孕育中";
                 if(PlanetClimateSystem.Instance!=null)

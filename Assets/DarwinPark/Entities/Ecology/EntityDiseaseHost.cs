@@ -33,7 +33,11 @@ namespace DarwinPark.Entities.Ecology
             : "";
         public float MoveMultiplier => _moveMultiplier;
         public float AttackMultiplier => _attackMultiplier;
+        public bool HasVascularWilt => ActiveDiseaseId == "vascular_wilt";
+        public bool HasThermoHypersensitivity => ActiveDiseaseId == "thermo_hypersensitivity";
+        public bool HasRespiratoryPlague => ActiveDiseaseId == "respiratory_plague";
         public DarwinEntity SpreadTarget { get; private set; }
+        private float _immunePulseTimer;
         public int InfectionCount
         {
             get
@@ -72,9 +76,9 @@ namespace DarwinPark.Entities.Ecology
         {
             if (parasite == null || _infections.Contains(parasite)) return;
             _infections.Add(parasite);
-            // ★ 适配：寄生附着同时触发疾病病程状态机，允许宿主进入潜伏/发病/近距传染/免疫记忆闭环。
+            // ★ 适配：寄生附着同时触发疾病病程状态机，允许宿主进入潜伏/发病/近距传染/特异性抗体闭环。
             if (parasite.ActiveDisease != null && !parasite.ActiveDisease.replacesPopulationState)
-                EntityDiseaseProgression.Ensure(_entity)?.TryExpose(parasite.ActiveDisease, parasite.SpeciesId, 1f);
+                EntityDiseaseProgression.Ensure(_entity)?.TryExpose(parasite.ActiveDisease, parasite.SpeciesId, parasite.AntigenHash, 1f);
             RefreshState();
         }
 
@@ -113,6 +117,8 @@ namespace DarwinPark.Entities.Ecology
                 return;
             }
             prog?.Advance(dt);
+            if (_infections.Count > 0 && dt > 0f)
+                AdvanceImmuneClearance(dt);
             RefreshState();
             if (!IsControlParasitized || dt <= 0f)
             {
@@ -192,6 +198,68 @@ namespace DarwinPark.Entities.Ecology
 
             if (string.IsNullOrEmpty(stateId)) _stateController.ClearExternalDiseaseState();
             else _stateController.SetExternalDiseaseState(stateId);
+        }
+
+        /// <summary>★ 新增：宿主免疫系统对附着微生物的持续特异性清除（1 秒脉冲，零 GC，杀灭后写入 64 位抗原抗体记忆）。</summary>
+        private void AdvanceImmuneClearance(float dt)
+        {
+            _immunePulseTimer += dt;
+            if (_immunePulseTimer < 1.0f) return;
+            float step = _immunePulseTimer;
+            _immunePulseTimer = 0f;
+
+            if (_genes == null || _entity == null) return;
+            var immuneEval = EcologyQueries.Active(_genes, "gene_immune");
+            var bank = SpecificImmunityBank.Read(this);
+            if (immuneEval == null && (bank == null || !bank.HasAnyActiveAntibody())) return;
+
+            var hostStats = GetComponent<Stats.EntityStats>();
+            float hungerMult = (hostStats != null && hostStats.TryGet("nutrient", out float nut) && nut < 3.0f) ? 0.35f : 1.0f;
+            float ageMult = EntityAgeSizeModifiers.AgeImmunityMultiplier(_genes.CurrentAge);
+            float baseClear = Mathf.Max(0.45f, _genes.GetAttribute("immuneClearRate"));
+            string immuneState = immuneEval?.State?.StateId ?? "";
+            float stateMult = immuneState switch
+            {
+                "fever_response" => 2.2f,
+                "adaptive_immunity" => 1.8f,
+                "innate_defense" => 0.85f,
+                _ => 0.70f
+            };
+
+            // 发热清除额外消耗宿主少量营养
+            if (immuneState == "fever_response" && hostStats != null)
+                hostStats.Modify("nutrient", -0.65f * step, false);
+
+            for (int i = _infections.Count - 1; i >= 0; i--)
+            {
+                var p = _infections[i];
+                if (p == null || !p.isActiveAndEnabled) continue;
+                ulong hash = p.AntigenHash;
+                float matchBoost = 1.0f;
+                if (bank != null && hash != 0UL)
+                {
+                    var lvl = bank.Evaluate(hash, out _);
+                    if (lvl == ImmunityMatchLevel.Exact) matchBoost = 3.2f;
+                    else if (lvl == ImmunityMatchLevel.CrossReactive) matchBoost = 1.8f;
+                }
+
+                float dmg = baseClear * stateMult * matchBoost * ageMult * hungerMult * 3.5f * step;
+                if (dmg <= 0f) continue;
+
+                p.IsUnderImmuneAttack = true;
+                var pStats = p.GetComponent<Stats.EntityStats>();
+                if (pStats == null) continue;
+                pStats.Modify("health", -dmg, false);
+                if (pStats.TryGet("health", out float pHp) && pHp <= 0f)
+                {
+                    SpecificImmunityBank.RecordImmuneKill();
+                    SpecificImmunityBank.Ensure(_entity)?.RecordAntibody(hash);
+                    var microEntity = p.GetComponent<DarwinEntity>();
+                    p.Detach();
+                    if (microEntity != null)
+                        EntityDeathSettlement.Die(microEntity, _entity, EntityLossCause.Combat);
+                }
+            }
         }
 
         private void Prune()

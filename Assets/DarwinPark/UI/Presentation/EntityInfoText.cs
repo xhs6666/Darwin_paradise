@@ -27,7 +27,7 @@ using DarwinPark.Planet;
                 if (stats.TryGet("health", out var hp)) sb.AppendLine($"生命值: <color=#FF6B6B>{hp:F1}</color>");
                 if (stats.TryGet("nutrient", out var nut)) sb.AppendLine($"饱食度: <color=#FFD166>{nut:F1}</color>");
                 // ★ 删除这一行: if (stats.TryGet("storedNutrient", out var stored)) sb.AppendLine($"储存营养: <color=#FFD166>{stored:F1}</color>");
-                if (stats.TryGet("size", out var size)) sb.AppendLine($"体型: <color=#4EE5B5>{size:F2}</color>");
+                if (stats.TryGet("size", out var size)) sb.AppendLine($"体型: <color=#4EE5B5>{size:F2} ({EntityAgeSizeModifiers.SizeTierName(size)})</color>");
             }
 
             // ★ 新增：读取实体自带状态显示在基础信息里

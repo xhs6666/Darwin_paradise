@@ -24,6 +24,7 @@ namespace DarwinPark.Entities.Ecology
         {
             public DiseaseEntityStateEntry Entry;
             public string StrainKey;
+            public ulong AntigenHash;
             public DiseaseStage Stage;
             public float StageTimer;
             public float ClearanceProgress;
@@ -116,8 +117,11 @@ namespace DarwinPark.Entities.Ecology
             return _antibodyUntil.TryGetValue(strainKey, out float expiry) && expiry > now;
         }
 
-        /// <summary>尝试通过接触/飞沫/垂直途径感染宿主，受免疫基因抗性与抗体记忆制约。</summary>
+        /// <summary>尝试通过接触/飞沫/垂直途径感染宿主，受特异性抗体哈希与免疫基因抗性制约。</summary>
         public bool TryExpose(DiseaseEntityStateEntry entry, string strainKey, float baseInfectivity = 0.45f)
+            => TryExpose(entry, strainKey, 0UL, baseInfectivity);
+
+        public bool TryExpose(DiseaseEntityStateEntry entry, string strainKey, ulong antigenHash, float baseInfectivity = 0.45f)
         {
             if (entry == null || _genes == null || MicroorganismGeneLogic.IsMicroorganism(_genes)) return false;
             string key = string.IsNullOrEmpty(strainKey) ? entry.diseaseId : strainKey;
@@ -127,6 +131,13 @@ namespace DarwinPark.Entities.Ecology
                 if (_cases[i].StrainKey == key || _cases[i].Entry.diseaseId == entry.diseaseId) return false;
             if (HasImmunity(key)) return false;
 
+            // ★ 新增：接入基于 64 位抗原哈希的三级特异性免疫拦截
+            if (antigenHash != 0UL)
+            {
+                var bank = SpecificImmunityBank.Read(this);
+                if (bank != null && bank.TryBlockInfection(antigenHash, out _)) return false;
+            }
+
             float resistance = ResolveImmuneResistance();
             float finalChance = Mathf.Clamp01(baseInfectivity * (1f - resistance));
             if (Random.value > finalChance) return false;
@@ -135,8 +146,9 @@ namespace DarwinPark.Entities.Ecology
             {
                 Entry = entry,
                 StrainKey = key,
+                AntigenHash = antigenHash,
                 Stage = DiseaseStage.Incubation,
-                StageTimer = DefaultIncubationSeconds,
+                StageTimer = entry.diseaseId == "respiratory_plague" ? 12f : DefaultIncubationSeconds,
                 ClearanceProgress = 0f,
                 SpreadTimer = Random.Range(2f, DefaultSpreadInterval)
             });
@@ -152,6 +164,8 @@ namespace DarwinPark.Entities.Ecology
             if (!EcologyQueries.Alive(_entity)) { _cases.Clear(); return; }
 
             float clearRate = ResolveImmuneClearRate(out bool feverActive);
+            // ★ 升级：应用年龄段免疫倍率（幼年 0.75x / 成年 1.00x / 老年 0.70x），老弱群体对瘟疫更敏感。
+            if (_genes != null) clearRate *= EntityAgeSizeModifiers.AgeImmunityMultiplier(_genes.CurrentAge);
             bool stateChanged = false;
 
             for (int i = _cases.Count - 1; i >= 0; i--)
@@ -173,7 +187,18 @@ namespace DarwinPark.Entities.Ecology
                     ApplySymptoms(c.Entry, dt, feverActive);
                     if (!EcologyQueries.Alive(_entity)) return;
 
-                    c.ClearanceProgress += dt * clearRate;
+                    float specificBoost = 1f;
+                    if (c.AntigenHash != 0UL)
+                    {
+                        var bank = SpecificImmunityBank.Read(this);
+                        if (bank != null)
+                        {
+                            var lvl = bank.Evaluate(c.AntigenHash, out _);
+                            if (lvl == ImmunityMatchLevel.Exact) specificBoost = 3.2f;
+                            else if (lvl == ImmunityMatchLevel.CrossReactive) specificBoost = 1.8f;
+                        }
+                    }
+                    c.ClearanceProgress += dt * clearRate * specificBoost;
                     if (c.ClearanceProgress >= DefaultSymptomaticDuration)
                     {
                         c.Stage = DiseaseStage.Recovery;
@@ -196,6 +221,8 @@ namespace DarwinPark.Entities.Ecology
                     if (c.StageTimer <= 0f)
                     {
                         GrantImmunity(c.StrainKey);
+                        if (c.AntigenHash != 0UL)
+                            SpecificImmunityBank.Ensure(_entity)?.RecordAntibody(c.AntigenHash);
                         _cases.RemoveAt(i);
                         stateChanged = true;
                     }
@@ -232,7 +259,7 @@ namespace DarwinPark.Entities.Ecology
                 if (other == null || other == _entity || !EcologyQueries.Alive(other)) continue;
                 if (MicroorganismGeneLogic.IsMicroorganism(other.Genes)) continue;
                 maxChecks--;
-                Ensure(other)?.TryExpose(c.Entry, c.StrainKey, 0.32f);
+                Ensure(other)?.TryExpose(c.Entry, c.StrainKey, c.AntigenHash, c.Entry.diseaseId == "respiratory_plague" ? 0.52f : 0.32f);
             }
         }
 

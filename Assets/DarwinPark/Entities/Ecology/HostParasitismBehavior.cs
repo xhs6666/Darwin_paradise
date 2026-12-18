@@ -20,11 +20,17 @@ namespace DarwinPark.Entities.Ecology
         private DarwinEntity _candidate;
         private EntityDiseaseHost _attachedHostState;
         private float _scanTimer;
+        private float _idleSearchElapsed;
+        private int _cachedProfileRevision = -1;
+        private MicrobeTropismProfile _tropism;
 
         public DarwinEntity Host { get; private set; }
         public DiseaseEntityStateEntry ActiveDisease { get; private set; }
         public string ActiveStateId { get; private set; } = "";
         public string SpeciesId => _genes != null ? (_genes.EcologySourceId ?? _entity?.MaternalName ?? "") : "";
+        public ulong AntigenHash { get { EnsureTropismProfile(); return _tropism.AntigenHash; } }
+        public MicrobeTropismProfile Tropism { get { EnsureTropismProfile(); return _tropism; } }
+        public bool IsUnderImmuneAttack { get; internal set; }
 
         public bool Active
         {
@@ -74,15 +80,20 @@ namespace DarwinPark.Entities.Ecology
 
             if (Host != null)
             {
+                _idleSearchElapsed = 0f;
                 ApplyParasiticEffect(dt);
                 FollowHost();
                 return;
             }
 
+            IsUnderImmuneAttack = false;
+            _idleSearchElapsed += dt;
             _scanTimer -= dt;
             if (_scanTimer <= 0f)
             {
-                _scanTimer = Mathf.Max(0.1f, settings.scanInterval);
+                // ★ 优化：随机错峰扫描（0.6~1.0s），游离超过 15s 未找到合适宿主时自动退避至 2.0s，防止空转卡顿。
+                float baseInterval = _idleSearchElapsed > 15f ? 2.0f : Mathf.Max(0.6f, settings.scanInterval);
+                _scanTimer = baseInterval + UnityEngine.Random.Range(0f, 0.35f);
                 _candidate = FindNearestHost(settings.searchRadius);
             }
 
@@ -108,12 +119,30 @@ namespace DarwinPark.Entities.Ecology
             RefreshActiveDisease();
             if (ActiveDisease == null) return false;
 
+            // ★ 新增：基于 64 位抗原哈希的特异性免疫拦截检定（精确命中 / 同表位家族交叉免疫 / 先天屏障）。
+            EnsureTropismProfile();
+            var bank = SpecificImmunityBank.Ensure(host);
+            if (bank != null && bank.TryBlockInfection(_tropism.AntigenHash, out _))
+            {
+                _candidate = null;
+                _scanTimer = 1.5f;
+                return false;
+            }
+
             Detach();
             Host = host;
             _attachedHostState = EntityDiseaseHost.Ensure(host);
             _attachedHostState?.Register(this);
             FollowHost();
             return true;
+        }
+
+        private void EnsureTropismProfile()
+        {
+            if (_genes == null || _genes.Genome == null) return;
+            if (_cachedProfileRevision == _genes.LogicRevision && _tropism.IsValid) return;
+            _cachedProfileRevision = _genes.LogicRevision;
+            _tropism = AntigenHashUtility.ComputeMicrobeProfile(_genes.Genome, ActiveStateId);
         }
 
         public void Detach()
@@ -148,10 +177,14 @@ namespace DarwinPark.Entities.Ecology
             var doc = DiseaseEntityStateRegistry.Current;
             var gene = EcologyQueries.Active(_genes, doc.parasiteGeneId);
             string stateId = gene?.State?.StateId ?? "";
-            if (stateId == ActiveStateId && (string.IsNullOrEmpty(stateId) || ActiveDisease != null)) return;
+            bool revChanged = _genes != null && _cachedProfileRevision != _genes.LogicRevision;
+            if (!revChanged && stateId == ActiveStateId && (string.IsNullOrEmpty(stateId) || ActiveDisease != null)) return;
 
             ActiveStateId = stateId;
-            ActiveDisease = doc.ForParasiteState(stateId);
+            EnsureTropismProfile();
+            // ★ 新增：根据抗原哈希派生 7 大致病型（若哈希派生未注册则回退至主寄生分支）。
+            var derived = !string.IsNullOrEmpty(_tropism.DerivedDiseaseId) ? doc.GetDisease(_tropism.DerivedDiseaseId) : null;
+            ActiveDisease = derived ?? doc.ForParasiteState(stateId);
             _attachedHostState?.RefreshState();
         }
 
@@ -237,6 +270,22 @@ namespace DarwinPark.Entities.Ecology
             if (AntColonyWorker.IsCarried(host)) return false;
             if (OptionalComponent.Read<EggIncubation>(host)?.Incubating == true) return false;
             if (OptionalComponent.Read<NutritionParasite>(host)?.Active == true) return false;
+
+            // ★ 新增：O(1) 位掩码宿主靶向判定，将微生物感染范围精准圈定在哈希映射的宿主基因与数值区间内。
+            EnsureTropismProfile();
+            if (_tropism.IsValid)
+            {
+                var bank = SpecificImmunityBank.Ensure(host);
+                if (bank != null)
+                {
+                    ulong hostMask = bank.GetHostGeneMask(out float[] hostVals);
+                    if (!AntigenHashUtility.MatchesTropism(in _tropism, hostMask, hostVals))
+                    {
+                        SpecificImmunityBank.RecordTropismReject();
+                        return false;
+                    }
+                }
+            }
             return true;
         }
 
@@ -246,9 +295,13 @@ namespace DarwinPark.Entities.Ecology
             EntityCoordinateGrid.Query(transform.position, radius, _coordinates);
             DarwinEntity best = null;
             float bestSqr = radius * radius;
-            for (int i = 0; i < _coordinates.Count; i++)
+            // ★ 优化：每次扫描最多评估 16 个近邻候选，防止高密度区域退化为 O(N²)。
+            int checkedCount = 0;
+            for (int i = 0; i < _coordinates.Count && checkedCount < 16; i++)
             {
                 var candidate = _coordinates[i].entity;
+                if (candidate == null || candidate == _entity) continue;
+                checkedCount++;
                 if (!CanHost(candidate)) continue;
                 float sqr = (_coordinates[i].position - transform.position).sqrMagnitude;
                 if (sqr < bestSqr)

@@ -41,6 +41,7 @@ namespace DarwinPark.Entities.Ecology
                     System.Threading.Interlocked.Increment(ref _consumerJuvenileDeaths);
             }
             PopulationMaintenance.RecordDeath();
+            EcologyDemographicsTracker.RecordDeath(victim,resolvedCause);
             // ★ 新增：通知种群外交系统统计过往击杀数与战损率（达 20% 自动触发投降请求）。
             if(attacker!=null)PopulationDiplomacyManager.OnEntityKilled(victim,attacker);
             ObserveLoss(victim,resolvedCause);

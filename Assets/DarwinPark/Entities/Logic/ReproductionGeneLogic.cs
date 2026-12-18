@@ -65,15 +65,19 @@ namespace DarwinPark.Entities.Logic
                     if(!Ecology.ColonyContinuityPriority.CanSpawn(_controller)){_deliveryRetry=3.0f;return;}
                 }
                 // ★ 修复（防Bug回归）：只扣仍在孕育的时间，待产阶段即使缺可用宿主或落点也不会重复扣粮。
+                bool isMicrobe = MicroorganismGeneLogic.IsMicroorganism(_controller);
                 float gestating = Mathf.Min(dt, Mathf.Max(0, _gestationTimer));
                 if (gestating > 0)
                 {
                     _gestationTimer = Mathf.Max(0, _gestationTimer - dt);
-                    var pace = Ecology.NaturalPopulationPace.Current;
-                    float rate = Ecology.EcologyBalanceSettings.Current.gestationFoodPerSecond;
-                    // ★ 适配：自然孕育最长跨多个季节，把旧的单胎营养预算分摊到自然孕育期，避免额外支出随年限成倍增加。
-                    if (pace.enabled) rate = Mathf.Min(rate, _settings.gestationNutrientDrain / (Ecology.GestationTimingSettings.Current.maximumDays * _settings.secondsPerDay));
-                    stats.Modify("nutrient", -rate * gestating * DarwinPark.Core.GameplayTuning.Current.baseMetabolismMultiplier);
+                    if (!isMicrobe)
+                    {
+                        var pace = Ecology.NaturalPopulationPace.Current;
+                        float rate = Ecology.EcologyBalanceSettings.Current.gestationFoodPerSecond;
+                        // ★ 适配：自然孕育最长跨多个季节，把旧的单胎营养预算分摊到自然孕育期，避免额外支出随年限成倍增加。
+                        if (pace.enabled) rate = Mathf.Min(rate, _settings.gestationNutrientDrain / (Ecology.GestationTimingSettings.Current.maximumDays * _settings.secondsPerDay));
+                        stats.Modify("nutrient", -rate * gestating * DarwinPark.Core.GameplayTuning.Current.baseMetabolismMultiplier);
+                    }
                 }
 
                 if (_gestationTimer <= 0f)
@@ -81,7 +85,7 @@ namespace DarwinPark.Entities.Logic
                     // ★ 修复（防Bug回归）：缺可用地面或寄生宿主时错峰重试，不在每个小步重复搜索。
                     _deliveryRetry -= dt - gestating;
                     if (_deliveryRetry > 0) return;
-                    if(!MultipleBirthPolicy.Deliver(ref _litter,SpawnOffspring,()=>stats.Modify("nutrient",-Ecology.EcologyBalanceSettings.Current.birthFoodCost)))
+                    if(!MultipleBirthPolicy.Deliver(ref _litter,SpawnOffspring,isMicrobe?null:()=>stats.Modify("nutrient",-Ecology.EcologyBalanceSettings.Current.birthFoodCost)))
                     {
                         _deliveryRetry = DarwinPark.Core.SimulationOptimization.Current.decisionSeconds;
                         return;
@@ -124,9 +128,21 @@ namespace DarwinPark.Entities.Logic
 
             // ★ 适配：繁殖按同一份表达状态行动，不在每个模拟子步重复定位状态。
             var repState = _controller.GetEvaluation(_gene)?.State;
-            // ★ 新增：无实体微生物繁殖方式固定无性繁殖，不进入有性配对流程。
+            // ★ 新增：无实体微生物分裂繁殖固定无性，不需要自身储粮，直接消耗所附着宿主的储备粮 (storedNutrient)。
             bool forceAsexual=MicroorganismGeneLogic.IsMicroorganism(_controller);
-            bool sexual=!forceAsexual&&repState?.StateId=="sexual";
+            if (forceAsexual)
+            {
+                if (!Ecology.ColonyContinuityPriority.CanSpawn(_controller)) return;
+                if (!maintenanceReady) return;
+                if (!TryConsumeHostReserveForMicrobe(requiredNutrient, out _))
+                {
+                    Ecology.EcologyDiagnostics.Blocked(Ecology.EcologyDiagnostics.ReproductionBlock.Reserve);
+                    return;
+                }
+                StartGestation(stats, null, size, false);
+                return;
+            }
+            bool sexual=repState?.StateId=="sexual";
             // ★ 新增：玩家操控实体允许自动将富余当前营养转入繁殖储备，避免饱腹却无法触发繁殖。
             if(isControlled)TryTopUpStoredFromNutrient(stats,requiredNutrient);
             // ★ 适配：有性繁殖能耗合理分摊（母方 0.70x + 父方 0.30x = 1.0x），解决原先双方各扣 1.0x（总 2.0x）导致动物极难攒够双份储粮的问题。
@@ -175,6 +191,26 @@ namespace DarwinPark.Entities.Logic
             }
         }
 
+        private bool TryConsumeHostReserveForMicrobe(float requiredNutrient, out string failReason)
+        {
+            failReason = "微生物需先附着宿主才可消耗宿主储备粮分裂繁殖";
+            var parasite = DarwinPark.Core.OptionalComponent.Read<Ecology.HostParasitismBehavior>(_controller);
+            var host = parasite?.Host;
+            if (host == null || !Ecology.EcologyQueries.Alive(host)) return false;
+
+            var hostStats = host.GetComponent<EntityStats>();
+            float protectedStored = parasite.ActiveDisease != null ? parasite.ActiveDisease.hostProtectedStoredNutrient : 0f;
+            if (hostStats == null || !hostStats.TryGet("storedNutrient", out float hostStored) || hostStored - protectedStored < requiredNutrient)
+            {
+                failReason = $"宿主储备粮不足（可用 {Mathf.Max(0f, (hostStats != null && hostStats.TryGet("storedNutrient", out float hs) ? hs : 0f) - protectedStored):F1} / 需要 {requiredNutrient:F1}）";
+                return false;
+            }
+
+            hostStats.Modify("storedNutrient", -requiredNutrient, false);
+            failReason = "";
+            return true;
+        }
+
         private static void TryTopUpStoredFromNutrient(EntityStats stats, float requiredNutrient)
         {
             if (stats == null) return;
@@ -218,6 +254,17 @@ namespace DarwinPark.Entities.Logic
             float size = 1f;
             if (stats.TryGet("size", out var s)) size = Mathf.Max(Ecology.EcologyBalanceSettings.Current.minimumReproductionSize, s);
             float requiredNutrient = MultipleBirthPolicy.RequiredReserve(_controller, _settings.nutrientCost, size);
+
+            var repState = _controller.GetEvaluation(_gene)?.State;
+            bool forceAsexual = MicroorganismGeneLogic.IsMicroorganism(_controller);
+            if (forceAsexual)
+            {
+                if (!TryConsumeHostReserveForMicrobe(requiredNutrient, out feedback)) return false;
+                StartGestation(stats, null, size, false);
+                feedback = "已消耗宿主储备粮开始微生物分裂繁殖！";
+                return true;
+            }
+
             TryTopUpStoredFromNutrient(stats, requiredNutrient);
             if (!stats.TryGet("storedNutrient", out float stored) || stored < requiredNutrient)
             {
@@ -225,9 +272,7 @@ namespace DarwinPark.Entities.Logic
                 return false;
             }
 
-            var repState = _controller.GetEvaluation(_gene)?.State;
-            bool forceAsexual = MicroorganismGeneLogic.IsMicroorganism(_controller);
-            bool sexual = !forceAsexual && repState?.StateId == "sexual";
+            bool sexual = repState?.StateId == "sexual";
 
             if (!sexual || ParthenogenesisCondition.Enabled(_controller))
             {

@@ -12,6 +12,7 @@ namespace DarwinPark.Entities
         public float Progress { get; private set; }
         public bool HasDied { get; private set; }
         private bool _born;
+        private float _lastSyncedProgress = -10f;
         private EntityGeneController _genes;
         private EntityStats _stats;
         private void Awake(){_genes=GetComponent<EntityGeneController>();_stats=GetComponent<EntityStats>();}
@@ -35,9 +36,16 @@ namespace DarwinPark.Entities
             if(_stats.TryGet("health",out float hp) && hp<=0)return;
             var settings=LifeCycleSettings.Load();
             // 孕育仍可抑制幼年成长；老化不能因为基因失效而无限暂停。
-            // ★ 适配：个体和共享结算使用同一自然年限，已保存的生命进度不重置。
+            // ★ 适配：个体和共享结算使用同一自然年限，已保存的生命进度不重置；大体型长寿慢发育(S^0.45)，小体型短命快迭代。
             float speed=sharedSpeed??Ecology.NaturalPopulationPace.LifeSpeed(_genes);
-            Progress=Mathf.Min(settings.deathProgress,Progress+speed*dt);
+            float size = _stats.TryGet("size", out float s) ? s : 1f;
+            float lifespanMult = EntityAgeSizeModifiers.SizeLifespanMultiplier(size);
+            Progress=Mathf.Min(settings.deathProgress,Progress+(speed/lifespanMult)*dt);
+            if(Mathf.Abs(Progress-_lastSyncedProgress)>=6f && _genes.Evaluation!=null)
+            {
+                _lastSyncedProgress=Progress;
+                EntityBodySizeSystem.Sync(_genes,_genes.Evaluation);
+            }
             if(Progress>=settings.adultProgress && _genes.CurrentAge==AgeState.Infant)EnterStage(AgeState.Adult);
             if(Progress>=settings.elderProgress && _genes.CurrentAge==AgeState.Adult)EnterStage(AgeState.Elder);
             if(Progress>=settings.deathProgress)

@@ -107,6 +107,11 @@ namespace DarwinPark.Entities.Ecology
 
         public static IReadOnlyList<DisasterEventRule> Rules => _rules;
         public static IReadOnlyList<DisasterEventLogEntry> Logs => _logs;
+        // ★ 新增：灾害触发广播事件，供生存模式 HUD 预警横幅实时提示玩家应对。
+        public static event Action<DisasterEventLogEntry, DisasterEventKind> DisasterTriggered;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticEvents() => DisasterTriggered = null;
 
         public static string TriggerKindLabel(DisasterEventTriggerKind kind) => kind switch
         {
@@ -199,6 +204,117 @@ namespace DarwinPark.Entities.Ecology
                     if (save.logs[i] != null) _logs.Add(save.logs[i]);
                 }
             }
+        }
+
+        /// <summary>
+        /// ★ 新增：生存模式默认灾害与世界规则保障。
+        /// 强制启用灾害引擎与开局 180 游戏天生态保护期，并在生存世界缺少规则或仍为自由模式默认包时，
+        /// 注入适配生存 100 起步规模的 6 条全类型灾害演替规则（暴雨/周期随机/热浪/火山/陨石/大冰期）。
+        /// </summary>
+        public static void EnsureSurvivalDefaults()
+        {
+            Enabled = true;
+            if (InitialGracePeriodDays <= 0f) InitialGracePeriodDays = 180f;
+
+            // 若已有用户或生存模式已初始化的规则包（含 survival_ 前缀）则保留存档进度
+            for (int i = 0; i < _rules.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(_rules[i].id) && _rules[i].id.StartsWith("survival_", StringComparison.Ordinal))
+                    return;
+            }
+
+            // 生存模式新建世界默认开启 180 天开局保护期
+            InitialGracePeriodEnabled = true;
+            _rules.Clear();
+
+            AddRule(new DisasterEventRule
+            {
+                id = "survival_year2_rain",
+                name = "第 2 年季风暴雨试炼",
+                enabled = true,
+                triggerKind = DisasterEventTriggerKind.SpecificYear,
+                disasterKind = DisasterEventKind.Rain,
+                targetYear = 2,
+                durationDays = 7f,
+                areaPercent = 1.2f,
+                repeatable = false
+            });
+            AddRule(new DisasterEventRule
+            {
+                id = "survival_periodic_climate",
+                name = "纪元周期气候波动",
+                enabled = true,
+                triggerKind = DisasterEventTriggerKind.PeriodicRandom,
+                disasterKind = DisasterEventKind.Random,
+                intervalYears = 4,
+                durationDays = 12f,
+                areaPercent = 1.5f,
+                temperatureDelta = 22f,
+                globalTemperature = true,
+                repeatable = true,
+                cooldownYears = 1f
+            });
+            AddRule(new DisasterEventRule
+            {
+                id = "survival_locomotion_heatwave",
+                name = "陆生繁盛热浪试炼",
+                enabled = true,
+                triggerKind = DisasterEventTriggerKind.GeneRatio,
+                disasterKind = DisasterEventKind.Heatwave,
+                targetGeneId = "gene_locomotion",
+                compareAtMost = false,
+                threshold = 40f,
+                durationDays = 18f,
+                areaPercent = 1.5f,
+                temperatureDelta = 25f,
+                globalTemperature = true,
+                repeatable = false
+            });
+            AddRule(new DisasterEventRule
+            {
+                id = "survival_periodic_volcano",
+                name = "地壳周期火山喷发",
+                enabled = true,
+                triggerKind = DisasterEventTriggerKind.PeriodicRandom,
+                disasterKind = DisasterEventKind.Volcano,
+                intervalYears = 7,
+                durationDays = 8f,
+                areaPercent = 1.0f,
+                temperatureDelta = 42f,
+                globalTemperature = false,
+                repeatable = true,
+                cooldownYears = 2f
+            });
+            AddRule(new DisasterEventRule
+            {
+                id = "survival_overload_meteor",
+                name = "生态过载陨石调控",
+                enabled = true,
+                triggerKind = DisasterEventTriggerKind.EntityCount,
+                disasterKind = DisasterEventKind.Meteor,
+                compareAtMost = false,
+                threshold = 650f,
+                durationDays = 10f,
+                areaPercent = 2.0f,
+                temperatureDelta = 28f,
+                globalTemperature = false,
+                repeatable = true,
+                cooldownYears = 4f
+            });
+            AddRule(new DisasterEventRule
+            {
+                id = "survival_year10_iceage",
+                name = "第 10 年大冰期浩劫",
+                enabled = true,
+                triggerKind = DisasterEventTriggerKind.SpecificYear,
+                disasterKind = DisasterEventKind.ColdSnap,
+                targetYear = 10,
+                durationDays = 30f,
+                areaPercent = 2.5f,
+                temperatureDelta = 30f,
+                globalTemperature = true,
+                repeatable = false
+            });
         }
 
         /// <summary>
@@ -466,14 +582,16 @@ namespace DarwinPark.Entities.Ecology
             rule.lastTriggeredGameTime = gameTime;
             rule.lastTriggeredYear = currentYear;
 
-            _logs.Insert(0, new DisasterEventLogEntry
+            var entry = new DisasterEventLogEntry
             {
                 gameTime = gameTime,
                 ruleSummary = string.IsNullOrWhiteSpace(rule.name) ? rule.Summary() : rule.name,
                 disasterLabel = label,
                 affectedEntities = 0
-            });
+            };
+            _logs.Insert(0, entry);
             while (_logs.Count > MaxLogs) _logs.RemoveAt(_logs.Count - 1);
+            DisasterTriggered?.Invoke(entry, kind);
 
             Debug.Log($"[灾害事件] 触发「{rule.Summary()}」→ {label}（持续 {rule.durationDays:0.#} 天）");
             return true;

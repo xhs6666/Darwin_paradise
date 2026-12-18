@@ -135,6 +135,8 @@ namespace DarwinPark.Entities.Simulation
         {
             NaturalPopulationPace.Poll();
             bool hasClock=ServiceLocator.TryGet<SimulationClock>(out var clock);
+            // ★ 多核优化：高人口下在模拟批次前异步/批量刷新 CSR 扁平空间网格并行感知，消除主线程串行避险与迁徙扫描。
+            if(hasClock&&clock.IsRunning)ParallelPerceptionBatch.UpdateIfNeeded(clock.GameTime);
             Advance(hasClock?clock.GameDeltaTime:Time.deltaTime);
             // ★ 适配：模拟批次完成之后统一检查总数，避免每次出生或死亡分类全世界。
             if(hasClock)
@@ -160,7 +162,7 @@ namespace DarwinPark.Entities.Simulation
             if(_signaturesDirty)TrimSignatures();
             // 三档优先级用线性分桶，普通实体不再付出O(n log n)组件查询成本。
             foreach(var group in _groups)foreach(var member in group.members)member.count=group.members.Count;
-            AdvanceActive(_controlled,dt,tuning);AdvanceActive(_injured,dt,tuning);AdvanceActive(_active,dt,tuning);
+            AdvanceActive(_controlled,dt,tuning,false);AdvanceActive(_injured,dt,tuning,false);AdvanceActive(_active,dt,tuning,true);
             // 最久未结算者优先，持续生成近邻组不会饿死远处组。
             SettleGroups(tuning);
         }
@@ -290,12 +292,21 @@ namespace DarwinPark.Entities.Simulation
             else if(entry.stats!=null&&entry.stats.CapacityRemaining("health")>0)_injured.Add(entry);
             else _active.Add(entry);
         }
-        private static void AdvanceActive(List<EntityScheduleEntry> entries,float dt,GameplayTuning tuning)
+        private static void AdvanceActive(List<EntityScheduleEntry> entries,float dt,GameplayTuning tuning,bool allowStagger)
         {
+            // ★ 架构优化（2000 实体活跃动物分帧时间片）：>160 只普通活跃个体自动 2 分片，>320 只自动 4 分片，
+            // 非当前分片帧仅累加 pending 时间，轮到分片帧时合并补算 dt+owed，总模拟时间零误差且主线程 AI 负载直降 50%~75%。
+            int mask = allowStagger ? (entries.Count > 320 ? 3 : (entries.Count > 160 ? 1 : 0)) : 0;
+            int activeSlice = Time.frameCount & mask;
             foreach(var entry in entries)
             {
                 // ★ 修复（防Bug回归）：高优先级攻击可能已杀死后面的快照成员；不能让死者再推进孕育。
                 if(entry.genes==null||!entry.genes.isActiveAndEnabled)continue;
+                if(mask!=0&&(entry.genes.GetInstanceID()&mask)!=activeSlice)
+                {
+                    entry.pending+=dt;
+                    continue;
+                }
                 float owed=Mathf.Min(entry.pending,tuning.mergeMaximumCatchupSeconds);entry.pending-=owed;
                 entry.genes.AdvanceSimulation(dt+owed);
                 if(owed>0&&entry.genes!=null&&entry.genes.gameObject.activeInHierarchy)StationaryCohortKernel.AdvanceCore(entry.genes,owed);

@@ -29,9 +29,9 @@ namespace DarwinPark.EditorTools
     public static class SoakTest1000Entities30Min
     {
         private const string SessionKey = "DarwinPark.SoakTest1000_30Min";
-        private const double TotalDurationSeconds = 5400.0;   // 90 分钟（1.5 小时）
-        private const double IntervalSeconds = 180.0;         // 每 3 分钟记录一次（0m, 3m, 6m, ..., 90m）
-        private const int TotalCheckpoints = 30;              // 0..30 共 31 个采样点
+        private const double TotalDurationSeconds = 7200.0;   // 120 分钟（2 小时）
+        private const double IntervalSeconds = 180.0;         // 每 3 分钟记录一次（0m, 3m, 6m, ..., 120m）
+        private const int TotalCheckpoints = 40;              // 0..40 共 41 个采样点
         private static bool _started;
 
         private static string OutputDir => Path.GetFullPath("Artifacts/SoakTest1000_30Min");
@@ -100,6 +100,23 @@ namespace DarwinPark.EditorTools
             public long ConsumerJuvenileDeaths;
             public double ConsumerPregnantPct;
             public double ConsumerSharePct;
+            // ★ 新增：分动植物、分时间段出生率/死亡率与动物专属死因（基于 EcologyDemographicsTracker 快照差值）
+            public DemographicSnapshot DemoSnap;
+            public long IntAnimalBirths;
+            public long IntAnimalDeaths;
+            public long IntAnimalJuvDeaths;
+            public long IntPlantBirths;
+            public long IntPlantDeaths;
+            public long IntMicrobeBirths;
+            public long IntMicrobeDeaths;
+            public double IntAnimalBirthRatePct;
+            public double IntAnimalDeathRatePct;
+            public double IntAnimalNetGrowthPct;
+            public double IntAnimalJuvMortPct;
+            public double IntPlantBirthRatePct;
+            public double IntPlantDeathRatePct;
+            public double IntPlantNetGrowthPct;
+            public string IntAnimalCauses;
         }
 
         static SoakTest1000Entities30Min()
@@ -156,7 +173,8 @@ namespace DarwinPark.EditorTools
                 "Healthy,Diseased,Controlled,DeathStarv,DeathLife,DeathCombat,DeathTemp,DeathDrown,DeathDisease," +
                 "AvgGenes,DistinctGeneTypes,DistinctGenomes,MeanGeneVal,StdGeneVal,MutationRounds,ImmuneCarriers,OviparousCarriers," +
                 "MeanSize,MinSize,MaxSize,StdSize,MeanGen,MaxGen,MeanNutrient,MeanHealth,IncubatingEggs,DecayedRes,IceAge,MeshBuilds,MeshReuses," +
-                "ConsBirths,ConsJuvDeaths,ConsPregPct,ConsSharePct\n");
+                "ConsBirths,ConsJuvDeaths,ConsPregPct,ConsSharePct," +
+                "IntAniBirth,IntAniDeath,IntAniBirthPct,IntAniDeathPct,IntAniNetPct,IntAniJuvMortPct,IntPltBirth,IntPltDeath,IntPltBirthPct,IntPltDeathPct,IntMicBirth,IntMicDeath\n");
             File.WriteAllText(logPath, $"[{DateTime.Now:HH:mm:ss}] 开始 1000 初始实体 60 分钟（1 小时）动物稳定繁殖验证压测（主动求偶/有性0.7:0.3分摊/植物豁免体型捕食/幼体保护/食腐兼容）...\n");
 
             var session = Object.FindFirstObjectByType<WorldSessionManager>();
@@ -257,7 +275,8 @@ namespace DarwinPark.EditorTools
             clock.Play();
             yield return new WaitForSecondsRealtime(3.0f);
 
-            var records = new List<CheckpointRecord>(12);
+            var records = new List<CheckpointRecord>(48);
+            DemographicSnapshot prevDemoSnap = EcologyDemographicsTracker.CaptureSnapshot();
             double testStart = EditorApplication.timeSinceStartup;
             int checkpointIndex = 0;
 
@@ -310,7 +329,8 @@ namespace DarwinPark.EditorTools
                         minuteMark, now - testStart, clock.GameTime,
                         windowFrameMs, windowGcBytes, windowGcFrames,
                         windowPhysicsNs, windowPhysicsFrames,
-                        windowMainNs, windowMainFrames);
+                        windowMainNs, windowMainFrames, prevDemoSnap);
+                    prevDemoSnap = rec.DemoSnap;
                     records.Add(rec);
                     AppendCheckpoint(csvPath, logPath, rec);
                     File.WriteAllText(statusPath, $"RUNNING {minuteMark}/{TotalDurationSeconds / 60.0:F0} min (Alive={rec.TotalAlive}, Cons={rec.Consumers}, Decomp={rec.Decomposers}, FPS={rec.MeanFps:F1}, Res={rec.ResourceCount}, Decayed={rec.DecayedResources}, Size={rec.MeanSize:F2}±{rec.StdSize:F2}, MaxGen={rec.MaxGeneration})");
@@ -326,9 +346,9 @@ namespace DarwinPark.EditorTools
 
             string md = BuildMarkdownReport(records);
             File.WriteAllText(reportPath, md, new UTF8Encoding(false));
-            string docsReportDir = Path.GetFullPath("Docs/测试报告");
+            string docsReportDir = Path.GetFullPath("Docs/05_测试与压测报告");
             Directory.CreateDirectory(docsReportDir);
-            File.WriteAllText(Path.Combine(docsReportDir, "1000实体90分钟两千实体优化与生态联动压测报告_v11.md"), md, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(docsReportDir, "1000实体120分钟多核并行与2500实体压测报告_v13.md"), md, new UTF8Encoding(false));
 
             File.WriteAllText(statusPath, "PASS");
             File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss}] 60 分钟动物稳定繁殖验证压测完成，报告已生成：{reportPath}\n");
@@ -343,7 +363,8 @@ namespace DarwinPark.EditorTools
             List<double> frameMsList,
             double gcBytes, int gcFrames,
             double physNs, int physFrames,
-            double mainNs, int mainFrames)
+            double mainNs, int mainFrames,
+            DemographicSnapshot prevDemoSnap)
         {
             var snap = GlobalStatisticsSnapshot.Build();
             int woodyTrees = 0, activeBodies = 0, sleepingBodies = 0;
@@ -450,6 +471,18 @@ namespace DarwinPark.EditorTools
             double mainMs = mainFrames > 0 ? (mainNs / 1_000_000.0) / mainFrames : 0.0;
             double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
 
+            var curDemoSnap = EcologyDemographicsTracker.CaptureSnapshot();
+            long dAniBirth = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.AnimalBirths - prevDemoSnap.AnimalBirths) : 0L;
+            long dAniDeath = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.AnimalDeaths - prevDemoSnap.AnimalDeaths) : 0L;
+            long dAniJuv = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.AnimalJuvenileDeaths - prevDemoSnap.AnimalJuvenileDeaths) : 0L;
+            long dPltBirth = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.PlantBirths - prevDemoSnap.PlantBirths) : 0L;
+            long dPltDeath = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.PlantDeaths - prevDemoSnap.PlantDeaths) : 0L;
+            long dMicBirth = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.MicrobeBirths - prevDemoSnap.MicrobeBirths) : 0L;
+            long dMicDeath = prevDemoSnap != null ? Math.Max(0L, curDemoSnap.MicrobeDeaths - prevDemoSnap.MicrobeDeaths) : 0L;
+            double aBase = Math.Max(1.0, snap.Consumers + snap.Decomposers);
+            double pBase = Math.Max(1.0, snap.Producers);
+            double aJuvMort = dAniBirth > 0 ? (dAniJuv * 100.0 / dAniBirth) : (dAniDeath > 0 ? dAniJuv * 100.0 / dAniDeath : 0.0);
+
             return new CheckpointRecord
             {
                 MinuteMark = minuteMark,
@@ -510,7 +543,23 @@ namespace DarwinPark.EditorTools
                 ConsumerBirths = EcologyReproduction.ConsumerBirthCount,
                 ConsumerJuvenileDeaths = EntityDeathSettlement.ConsumerJuvenileDeathCount,
                 ConsumerPregnantPct = adultConsumers > 0 ? (pregnantConsumers * 100.0 / adultConsumers) : 0.0,
-                ConsumerSharePct = snap.TotalAlive > 0 ? (snap.Consumers * 100.0 / snap.TotalAlive) : 0.0
+                ConsumerSharePct = snap.TotalAlive > 0 ? (snap.Consumers * 100.0 / snap.TotalAlive) : 0.0,
+                DemoSnap = curDemoSnap,
+                IntAnimalBirths = dAniBirth,
+                IntAnimalDeaths = dAniDeath,
+                IntAnimalJuvDeaths = dAniJuv,
+                IntPlantBirths = dPltBirth,
+                IntPlantDeaths = dPltDeath,
+                IntMicrobeBirths = dMicBirth,
+                IntMicrobeDeaths = dMicDeath,
+                IntAnimalBirthRatePct = dAniBirth * 100.0 / aBase,
+                IntAnimalDeathRatePct = dAniDeath * 100.0 / aBase,
+                IntAnimalNetGrowthPct = (dAniBirth - dAniDeath) * 100.0 / aBase,
+                IntAnimalJuvMortPct = aJuvMort,
+                IntPlantBirthRatePct = dPltBirth * 100.0 / pBase,
+                IntPlantDeathRatePct = dPltDeath * 100.0 / pBase,
+                IntPlantNetGrowthPct = (dPltBirth - dPltDeath) * 100.0 / pBase,
+                IntAnimalCauses = EcologyDemographicsTracker.FormatAnimalCauseSummary(prevDemoSnap, curDemoSnap)
             };
         }
 
@@ -524,7 +573,9 @@ namespace DarwinPark.EditorTools
                 $"{r.Healthy},{r.Diseased},{r.Controlled},{r.DeathStarvation},{r.DeathLifespan},{r.DeathCombat},{r.DeathTemperature},{r.DeathDrowning},{r.DeathDisease}," +
                 $"{r.AvgGenesPerEntity:F2},{r.DistinctGeneTypes},{r.DistinctGenomes},{r.MeanGeneValue:F2},{r.StdGeneValue:F2},{r.MutationRounds},{r.ImmuneCarriers},{r.OviparousCarriers}," +
                 $"{r.MeanSize:F3},{r.MinSize:F3},{r.MaxSize:F3},{r.StdSize:F3},{r.MeanGeneration:F2},{r.MaxGeneration},{r.MeanNutrient:F2},{r.MeanHealth:F1},{r.IncubatingEggs},{r.DecayedResources},{r.IceAgeActive},{r.MeshBuilds},{r.MeshReuses}," +
-                $"{r.ConsumerBirths},{r.ConsumerJuvenileDeaths},{r.ConsumerPregnantPct:F1},{r.ConsumerSharePct:F1}\n";
+                $"{r.ConsumerBirths},{r.ConsumerJuvenileDeaths},{r.ConsumerPregnantPct:F1},{r.ConsumerSharePct:F1}," +
+                $"{r.IntAnimalBirths},{r.IntAnimalDeaths},{r.IntAnimalBirthRatePct:F1},{r.IntAnimalDeathRatePct:F1},{r.IntAnimalNetGrowthPct:F1},{r.IntAnimalJuvMortPct:F1}," +
+                $"{r.IntPlantBirths},{r.IntPlantDeaths},{r.IntPlantBirthRatePct:F1},{r.IntPlantDeathRatePct:F1},{r.IntMicrobeBirths},{r.IntMicrobeDeaths}\n";
             File.AppendAllText(csvPath, line);
 
             string logLine =
@@ -541,7 +592,7 @@ namespace DarwinPark.EditorTools
         private static string BuildMarkdownReport(List<CheckpointRecord> records)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("# 1000 初始实体 90 分钟两千实体优化与生态联动压测报告（每 3 分钟采样，v11）");
+            sb.AppendLine("# 1000 初始实体 120 分钟多核并行与 2500 实体压测报告（每 3 分钟采样，v13）");
             sb.AppendLine();
             sb.AppendLine($"- **测试日期**：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             sb.AppendLine($"- **初始配置**：1000 实体（80% 生产者含 22% 木本树木 / 16% 消费者 / 2% 分解者 / 2% 微生物；开局 180 游戏天灾害保护期开启；可持续放牧与树木减伤启用）");
@@ -571,6 +622,17 @@ namespace DarwinPark.EditorTools
             {
                 long sum = r.DeathStarvation + r.DeathLifespan + r.DeathCombat + r.DeathTemperature + r.DeathDrowning + r.DeathDisease;
                 sb.AppendLine($"| {r.MinuteMark}m | {r.DeathStarvation} | {r.DeathLifespan} | {r.DeathCombat} | {r.DeathTemperature} | {r.DeathDrowning} | {r.DeathDisease} | **{sum}** |");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("## 四、分动植物、分时间段出生率 / 死亡率与动物专属死因");
+            sb.AppendLine();
+            sb.AppendLine("| 时间段 | 动物生/死 | 动物出生率 | 动物死亡率 | 动物净增 | 动物幼夭率 | 植物生/死 | 植物出生率 | 植物死亡率 | 微生物生/死 | 动物专属死因（本时段） |");
+            sb.AppendLine("| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |");
+            foreach (var r in records)
+            {
+                string netSign = r.IntAnimalNetGrowthPct >= 0 ? "+" : "";
+                sb.AppendLine($"| {r.MinuteMark}m | {r.IntAnimalBirths}/{r.IntAnimalDeaths} | {r.IntAnimalBirthRatePct:F1}% | {r.IntAnimalDeathRatePct:F1}% | {netSign}{r.IntAnimalNetGrowthPct:F1}% | {r.IntAnimalJuvMortPct:F1}% | {r.IntPlantBirths}/{r.IntPlantDeaths} | {r.IntPlantBirthRatePct:F1}% | {r.IntPlantDeathRatePct:F1}% | {r.IntMicrobeBirths}/{r.IntMicrobeDeaths} | {r.IntAnimalCauses} |");
             }
 
             return sb.ToString();

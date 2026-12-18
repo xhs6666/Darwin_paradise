@@ -44,8 +44,10 @@ namespace DarwinPark.Entities.Ecology
             float hpRatio = hp / maxHp;
 
             bool isJuvenile = genes.CurrentAge == AgeState.Infant;
-            bool isInjured = hpRatio < 0.35f || (genes.IsGestating && hpRatio < 0.75f);
+            bool isElderCautious = genes.CurrentAge == AgeState.Elder && hpRatio < 0.65f;
+            bool isInjured = hpRatio < 0.35f || (genes.IsGestating && hpRatio < 0.75f) || isElderCautious;
             if (!isJuvenile && !isInjured) return false;
+            if (isJuvenile) speedMultiplier = 1.20f;
 
             float now = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.GameTime : Time.time;
             var state = _states.GetOrCreateValue(genes);

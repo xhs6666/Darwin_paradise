@@ -32,6 +32,10 @@ namespace DarwinPark.UI
         private bool _hasTint;
         private MaterialPropertyBlock _block;private int _signature;private bool _hasSignature,_appearanceDirty;
         private sealed class MeshEntry {public Mesh mesh;public int users;public List<ExpressedPart> parts;public object catalog;}
+        private static readonly List<Vector3> BuildVertices = new(512);
+        private static readonly List<Vector3> BuildNormals = new(512);
+        private static readonly List<Color> BuildColors = new(512);
+        private static readonly List<int> BuildIndices = new(1024);
         private static readonly Dictionary<int,List<MeshEntry>> Meshes=new();private MeshEntry _entry;
         public static long MeshBuilds {get;private set;}public static long MeshReuses {get;private set;}
         private static readonly Dictionary<string,Mesh> Models=new();private static readonly HashSet<Mesh> OwnedModels=new();private static readonly HashSet<string> MissingModels=new();private static Material _material;
@@ -383,9 +387,10 @@ namespace DarwinPark.UI
                 SetDetail(cameraPosition, catalog);
                 return;
             }
-            // ★ 修复（防Bug回归）：环境重算不代表形体变化；仅跨越可见精度时重建，避免不断分配模型。
-            int signature = Signature(parts);
-            if (_hasSignature && signature == _signature && Matches(_entry, parts, catalog))
+            // ★ 修复（防Bug回归）：环境重算不代表形体变化；高人口下固着植物采用强量化共享网格以最大化 GPU Instancing 合批。
+            bool coarsePlant = _genes.Capabilities.IsSessilePlant && BodyVisualScheduler.ActiveViewCount > 1000;
+            int signature = Signature(parts, coarsePlant);
+            if (_hasSignature && signature == _signature && Matches(_entry, parts, catalog, coarsePlant))
             {
                 Parts = parts;
                 SetDetail(cameraPosition, catalog);
@@ -393,11 +398,12 @@ namespace DarwinPark.UI
             }
             // ★ 修复（防Bug回归）：相同部件表达共用合并网格，编辑个体改用新条目，不复制或改写其他实体的模型。
             foreach(var part in parts)if(part.slotId=="body")_bodyColor=part.color;
-            MeshEntry entry=null;if(Meshes.TryGetValue(signature,out var choices))foreach(var choice in choices)if(Matches(choice,parts,catalog)){entry=choice;MeshReuses++;break;}
+            MeshEntry entry=null;if(Meshes.TryGetValue(signature,out var choices))foreach(var choice in choices)if(Matches(choice,parts,catalog,coarsePlant)){entry=choice;MeshReuses++;break;}
             if(entry==null)
             {
             using var build = PerformanceTimings.Measure(PerformanceTimings.Area.BodyMeshBuild);
-            var vertices=new List<Vector3>();var normals=new List<Vector3>();var colors=new List<Color>();var indices=new List<int>();
+            BuildVertices.Clear(); BuildNormals.Clear(); BuildColors.Clear(); BuildIndices.Clear();
+            var vertices=BuildVertices;var normals=BuildNormals;var colors=BuildColors;var indices=BuildIndices;
             foreach(var part in parts)
             {
                 var definition=MorphologyRegistry.Part(part.partId);
@@ -421,13 +427,14 @@ namespace DarwinPark.UI
             PartCount = parts.Count;
             SetDetail(cameraPosition, catalog);
         }
-        // ★ 优化：高人口密度下动态收紧远景简化距离（>900 实体 0.80×，>1200 实体 0.65×），让更多远景个体提前进入简化批次渲染。
+        // ★ 优化：高人口密度下动态收紧远景简化距离（>900 实体 0.78×，>1200 实体 0.62×，>1800 实体 0.48×），让更多远景个体提前进入单网格 Instancing 批次。
         internal static float EffectiveFarDistance(PartCatalog catalog)
         {
             float dist = catalog.farDistance;
             int active = BodyVisualScheduler.ActiveViewCount;
-            if (active > 1200) return dist * 0.65f;
-            if (active > 900) return dist * 0.80f;
+            if (active > 1800) return dist * 0.48f;
+            if (active > 1200) return dist * 0.62f;
+            if (active > 900) return dist * 0.78f;
             return dist;
         }
 
@@ -475,9 +482,11 @@ namespace DarwinPark.UI
 
         internal bool HasMesh => _mesh != null && !IsIncorporeal;
 
-        private static int Signature(IReadOnlyList<ExpressedPart> parts)
+        private static int Signature(IReadOnlyList<ExpressedPart> parts, bool coarsePlant = false)
         {
-            int signature = 17;
+            float shapeQuant = coarsePlant ? 3f : 6f;
+            float colorQuant = coarsePlant ? 4f : 8f;
+            int signature = coarsePlant ? 31 : 17;
             foreach (var part in parts)
             {
                 unchecked
@@ -489,24 +498,26 @@ namespace DarwinPark.UI
                 var p = part.position;
                 var c = part.color;
                 var r = part.rotation;
-                signature = Combine(Combine(Combine(signature, s.x, 6f), s.y, 6f), s.z, 6f);
-                signature = Combine(Combine(Combine(signature, p.x, 6f), p.y, 6f), p.z, 6f);
-                signature = Combine(Combine(Combine(signature, c.r, 8f), c.g, 8f), c.b, 8f);
-                signature = Combine(Combine(Combine(Combine(signature, r.x, 6f), r.y, 6f), r.z, 6f), r.w, 6f);
+                signature = Combine(Combine(Combine(signature, s.x, shapeQuant), s.y, shapeQuant), s.z, shapeQuant);
+                signature = Combine(Combine(Combine(signature, p.x, shapeQuant), p.y, shapeQuant), p.z, shapeQuant);
+                signature = Combine(Combine(Combine(signature, c.r, colorQuant), c.g, colorQuant), c.b, colorQuant);
+                signature = Combine(Combine(Combine(Combine(signature, r.x, shapeQuant), r.y, shapeQuant), r.z, shapeQuant), r.w, shapeQuant);
             }
             return signature;
         }
 
-        // ★ 优化（2000+ 实体网格复用率提升）：放宽连续变异部件的签名量化步长（形体 1/6、颜色 1/8），压低 2000 实体下网格重建 GC 尖峰。
+        // ★ 优化（2000+ 实体固着植物强量化共享网格）：高人口下植物采用更粗量化步长（形体 1/3、颜色 1/4），将千余株草木坍缩进极少共享网格以最大化 GPU Instancing 合批。
         private static int Combine(int signature, float value, float quant) => unchecked(signature * 31 + Mathf.RoundToInt(value * quant));
         private static bool Same(float a,float b,float quant=6f)=>Mathf.RoundToInt(a*quant)==Mathf.RoundToInt(b*quant);
-        private static bool Same(Vector3 a,Vector3 b)=>Same(a.x,b.x,6f)&&Same(a.y,b.y,6f)&&Same(a.z,b.z,6f);
-        private static bool Same(Quaternion a,Quaternion b)=>Same(a.x,b.x,6f)&&Same(a.y,b.y,6f)&&Same(a.z,b.z,6f)&&Same(a.w,b.w,6f);
-        private static bool Same(Color a,Color b)=>Same(a.r,b.r,8f)&&Same(a.g,b.g,8f)&&Same(a.b,b.b,8f);
-        private static bool Matches(MeshEntry entry,IReadOnlyList<ExpressedPart> parts, PartCatalog catalog)
+        private static bool Same(Vector3 a,Vector3 b,float quant=6f)=>Same(a.x,b.x,quant)&&Same(a.y,b.y,quant)&&Same(a.z,b.z,quant);
+        private static bool Same(Quaternion a,Quaternion b,float quant=6f)=>Same(a.x,b.x,quant)&&Same(a.y,b.y,quant)&&Same(a.z,b.z,quant)&&Same(a.w,b.w,quant);
+        private static bool Same(Color a,Color b,float quant=8f)=>Same(a.r,b.r,quant)&&Same(a.g,b.g,quant)&&Same(a.b,b.b,quant);
+        private static bool Matches(MeshEntry entry,IReadOnlyList<ExpressedPart> parts, PartCatalog catalog, bool coarsePlant = false)
         {
             if(entry==null||entry.mesh==null||entry.catalog!=catalog||entry.parts.Count!=parts.Count)return false;
-            for(int i=0;i<parts.Count;i++){var a=entry.parts[i];var b=parts[i];if(a.partId!=b.partId||a.slotId!=b.slotId||!Same(a.scale,b.scale)||!Same(a.position,b.position)||!Same(a.rotation,b.rotation)||!Same(a.color,b.color))return false;}return true;
+            float sq = coarsePlant ? 3f : 6f;
+            float cq = coarsePlant ? 4f : 8f;
+            for(int i=0;i<parts.Count;i++){var a=entry.parts[i];var b=parts[i];if(a.partId!=b.partId||a.slotId!=b.slotId||!Same(a.scale,b.scale,sq)||!Same(a.position,b.position,sq)||!Same(a.rotation,b.rotation,sq)||!Same(a.color,b.color,cq))return false;}return true;
         }
         private void ReleaseMesh()
         {

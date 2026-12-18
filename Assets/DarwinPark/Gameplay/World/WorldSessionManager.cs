@@ -182,9 +182,10 @@ namespace DarwinPark.UI
             DarwinPark.Entities.Ecology.GlobalGeneTrendHistory.Clear();
             WeatherDisasters.Restore(data.weatherDisasters,data.gameTime);
             CatastrophicDisasters.Restore(data.catastrophicDisasters,data.gameTime);
-            // ★ 适配：新建世界载入默认灾害规则预设，同时切档重置生存作弊状态。
+            // ★ 适配：新建世界载入默认灾害规则预设，同时切档重置生存作弊状态；生存模式确保 6 条默认灾害与世界规则生效。
             WorldAuthority.SetSurvivalCheat(false);
             DarwinPark.Entities.Ecology.DisasterEventSystem.Restore(data.disasterEvents, isNew);
+            if(WorldAuthority.IsSurvival)DarwinPark.Entities.Ecology.DisasterEventSystem.EnsureSurvivalDefaults();
             DarwinPark.Entities.Ecology.PlayerLineageTracker.Restore(data.playerLineage);
             // ★ 适配：旧长孕育必须与新的生长表达同时迁移，否则读档后可能在生产前衰老死亡。
 

@@ -19,17 +19,27 @@ namespace DarwinPark.Entities.Logic
             if(stats!=null&&stats.TryGet("size",out float s))size=Mathf.Max(0.3f,s);
 
             int count;
+            var tier = EntityAgeSizeModifiers.ClassifySize(size);
             if(gene==null)
             {
-                // ★ 适配：r-策略自然规律——中小型移动消费者（体型 <= 1.15）天生具备 2 胎基础生育潜力，大型生物保持单胎。
-                bool smallMobileConsumer=genes!=null&&!genes.Capabilities.IsSessilePlant&&!genes.Capabilities.IsMicrobe&&genes.Capabilities.BaseMoveSpeed>0f&&size<=1.15f;
-                count=smallMobileConsumer?Mathf.Min(2,Mathf.Max(1,maximum)):1;
+                // ★ 升级：五档体型 r/K 策略——微型/小型移动消费者具备 2~3 胎基础生育潜力，中大型保持单胎。
+                bool mobileAnimal=genes!=null&&!genes.Capabilities.IsSessilePlant&&!genes.Capabilities.IsMicrobe&&genes.Capabilities.BaseMoveSpeed>0f;
+                if (mobileAnimal && tier == BodySizeTier.Tiny) count = Mathf.Min(3, Mathf.Max(1, maximum));
+                else if (mobileAnimal && tier == BodySizeTier.Small) count = Mathf.Min(2, Mathf.Max(1, maximum));
+                else count = 1;
             }
             else
             {
-                // ★ 新增：多胎基因引入体型因素——体型越小单胎产仔数越多（<=0.85 额外 +1），体型越大越趋向少胎（>=1.45 减 1）。
+                // ★ 升级：五档体型多胎修正（微型+2、小型+1、中型0、大型-1、巨型-2，保底 1 胎）。
                 int baseCount=2+Mathf.FloorToInt(Mathf.Clamp01(gene.EffectiveStrength/100f)*Mathf.Max(0,maximum-2));
-                int sizeDelta=size<=0.85f?1:(size>=1.45f?-1:0);
+                int sizeDelta = tier switch
+                {
+                    BodySizeTier.Tiny => 2,
+                    BodySizeTier.Small => 1,
+                    BodySizeTier.Large => -1,
+                    BodySizeTier.Giant => -2,
+                    _ => 0
+                };
                 count=Mathf.Clamp(baseCount+sizeDelta,1,maximum);
             }
             // ★ 新增：血量寄生激活时进一步促进多胎基因，提高单次孕育胚胎数量（不超过存档校验上限16）。
@@ -40,7 +50,13 @@ namespace DarwinPark.Entities.Logic
         }
         // ★ 修复（防Bug回归）：觅食目标与孕育扣款共用所需储粮，避免多胎按单胎提前停止储粮。
         public static float RequiredReserve(EntityGeneController genes, float nutrientCost, float size)
-            => nutrientCost * size * Count(genes);
+        {
+            float reserve = nutrientCost * size * Count(genes);
+            // ★ 修复：微生物分裂繁殖储粮门槛降至 0.25x，避免在宿主免疫清除前无法完成繁殖。
+            if (genes != null && genes.Capabilities.IsMicrobe) return reserve * 0.25f;
+            // ★ 升级：非微生物按五档体型门槛系数缩放（微型 0.65x → 巨型 1.45x）。
+            return reserve * EntityAgeSizeModifiers.SizeReserveScale(size);
+        }
 
         public static MultipleBirthState Begin(EntityGeneController genes)
         {

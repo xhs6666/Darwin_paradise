@@ -44,6 +44,19 @@ namespace DarwinPark.Entities.Ecology
         {
             var snap = _cache.GetOrCreateValue(genes);
             Vector3 pos = genes.transform.position;
+            // ★ 多核优化：优先 O(1) 命中 ParallelPerceptionBatch 预计算的 CSR 扁平网格并行结果，零主线程空间扫描。
+            if (ParallelPerceptionBatch.TryRead(genes, now, out var par) && (pos - par.Origin).sqrMagnitude < 9f)
+            {
+                snap.Timestamp = now;
+                snap.Origin = par.Origin;
+                snap.ThreatsEvaluated = true;
+                snap.CrowdingCount = par.CrowdingCount;
+                snap.InjuredThreatCount = par.InjuredThreatCount;
+                snap.InjuredThreatCenter = par.InjuredThreatCenter;
+                snap.JuvenileThreatCount = par.JuvenileThreatCount;
+                snap.JuvenileThreatCenter = par.JuvenileThreatCenter;
+                return snap;
+            }
             // ★ 架构优化：高人口（>1400 实体）自适应拉长邻域感知缓存期（0.65s → 1.15s），减少密集场景空间扫描。
             float lifetime = EntityRegistry.All.Count > 1400 ? 1.15f : CacheLifetime;
             if (now - snap.Timestamp < lifetime

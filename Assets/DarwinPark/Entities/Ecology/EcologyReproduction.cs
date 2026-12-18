@@ -48,6 +48,7 @@ namespace DarwinPark.Entities.Ecology
             }
             // ★ 适配：成功注册的后代才累计出生，独立卵随后孵化不重复计数。
             PopulationMaintenance.RecordBirth();
+            EcologyDemographicsTracker.RecordBirth(child);
             if(parent!=null&&EcologyRoles.Classify(parent)==EcologyRole.Consumer)ConsumerBirthCount++;
             // ★ 新增：亲本育幼/卵黄营养继承——新生移动动物继承约 35% 繁殖营养预算，降低出生即饥饿夭折率。
             if(parent!=null&&!parent.Capabilities.IsSessilePlant&&!parent.Capabilities.IsMicrobe)
@@ -57,9 +58,32 @@ namespace DarwinPark.Entities.Ecology
                 {
                     float pSize=1f;
                     var pStats=parent.GetComponent<Stats.EntityStats>();
-                    if(pStats!=null&&pStats.TryGet("size",out float ps))pSize=Mathf.Max(0.5f,ps);
-                    float inherited=Mathf.Clamp(LifeCycleSettings.Load().nutrientCost*pSize*0.35f,3f,14f);
+                    if(pStats!=null&&pStats.TryGet("size",out float ps))pSize=Mathf.Max(0.45f,ps);
+                    // ★ 升级：五档体型育幼营养继承比例（微型 25% → 巨型 55%），保障 K-策略巨兽幼崽高存活率。
+                    float inheritRatio = EntityAgeSizeModifiers.SizeOffspringNutritionRatio(pSize);
+                    float inherited=Mathf.Clamp(LifeCycleSettings.Load().nutrientCost*pSize*inheritRatio,2.5f,22f);
                     childStats.Feed(inherited);
+                }
+                // ★ 新增：母源特异性抗体垂直继承（传递母体 1~2 条高效价有效抗体，持续 25 游戏天）。
+                SpecificImmunityBank.InheritMaternalAntibodies(parent.GetComponent<DarwinEntity>(), child);
+            }
+            // ★ 新增：微生物高频抗原漂变（分裂传代基础变异率 4.5x 保底 35%，遭宿主免疫攻击时再 x1.5），驱动免疫逃逸与跨物种跳跃。
+            if(parent!=null&&parent.Capabilities.IsMicrobe&&child.Genes?.Genome?.Genes!=null&&child.Genes.Genome.Genes.Count>0)
+            {
+                var pHost=DarwinPark.Core.OptionalComponent.Read<HostParasitismBehavior>(parent);
+                float driftChance=pHost!=null&&pHost.IsUnderImmuneAttack?0.55f:0.38f;
+                if(UnityEngine.Random.value<driftChance)
+                {
+                    var glist=child.Genes.Genome.Genes;
+                    int mutCount=UnityEngine.Random.value<0.35f?2:1;
+                    for(int m=0;m<mutCount;m++)
+                    {
+                        var targetGene=glist[UnityEngine.Random.Range(0,glist.Count)];
+                        if(targetGene==null||!targetGene.Enabled)continue;
+                        float delta=UnityEngine.Random.Range(8f,25f)*(UnityEngine.Random.value<0.5f?-1f:1f);
+                        targetGene.Value=Mathf.Clamp(targetGene.Value+delta,0f,100f);
+                    }
+                    child.Genes.Recalculate();
                 }
             }
             // ★ 适配：出生立即固定分工与种群标记，早于幼年变异和任何 AI 帧。
