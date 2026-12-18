@@ -158,12 +158,14 @@ namespace DarwinPark.UI
             string playerGroup = PopulationDiplomacyManager.GetPlayerPopulationGroupId();
             int activeWarCount = PopulationDiplomacyManager.CountActiveWarsFor(playerGroup, out int pendingSurrenders);
 
-            // 1) 绘制位于「屏幕从右往左 3/4 处」（即左起 25% 位置）的圆形战斗显示快捷按钮
+            // 1) 绘制位于底栏上方偏右位置（左起 65% 处，紧贴底栏上沿）的圆形战斗显示快捷按钮
             if (!GameInputGate.Blocked || Visible)
             {
                 GUI.depth = -220;
-                float cx = Screen.width * 0.25f;
-                var btnRect = new Rect(cx - ButtonDiameter * 0.5f, ButtonTopY, ButtonDiameter, ButtonDiameter);
+                float cx = Screen.width * 0.65f;
+                float dockHeight = Mathf.Clamp(Screen.height * 0.195f, 130f, 220f);
+                float btnY = Mathf.Max(ButtonTopY, Screen.height - dockHeight - ButtonDiameter - 12f);
+                var btnRect = new Rect(cx - ButtonDiameter * 0.5f, btnY, ButtonDiameter, ButtonDiameter);
                 var tex = pendingSurrenders > 0 ? _circleAlertTex : (activeWarCount > 0 ? _circleWarTex : _circleIdleTex);
                 GUI.DrawTexture(btnRect, tex);
                 if (GUI.Button(btnRect, "⚔\n战斗", _iconBtnStyle))

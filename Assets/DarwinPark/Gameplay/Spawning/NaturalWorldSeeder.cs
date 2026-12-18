@@ -26,45 +26,144 @@ namespace DarwinPark.UI
         }
         private static IEnumerator Seed(WorldSessionManager session)
         {
-            string world=session.Current.id;var cfg=NaturalPopulationPace.Current;var planet=EcologyQueries.Planet;Vector3 home=Vector3.zero;bool found=false;
-            for(int i=0;i<512;i++)
+            string world=session.Current.id;var cfg=NaturalPopulationPace.Current;var planet=EcologyQueries.Planet;
+            Vector3 center = planet.transform.position;
+            // ★ 修复：全球斐波那契球面采样收集全部宜居陆地锚点，彻底解决初始植物全部堆在单一锚点、其余大陆荒芜的问题。
+            var habitablePoints = new System.Collections.Generic.List<Vector3>(256);
+            var fallbackDryPoints = new System.Collections.Generic.List<Vector3>(256);
+            Vector3 home = Vector3.zero;
+            bool found = false;
+            const int sphereSamples = 768;
+            for (int i = 0; i < sphereSamples; i++)
             {
-                float y=1-2*(i+.5f)/512,angle=i*2.39996323f;var up=new Vector3(Mathf.Sqrt(1-y*y)*Mathf.Cos(angle),y,Mathf.Sqrt(1-y*y)*Mathf.Sin(angle));var point=EcologyQueries.Surface(planet.transform.position+up*(planet.radius+planet.heightScale));var climate=PlanetClimateSystem.Instance.GetClimateAt(point);
-                // ★ 修复（防Bug回归）：种源和局部落点必须避开内陆河湖，不能只检查海平面。
-                if((point-planet.transform.position).magnitude>planet.LocalWaterRadius(point)+2&&climate.Temperature>8&&climate.Temperature<32){home=point;found=true;break;}if(i%32==31)yield return null;
-            }
-            if(!found){Debug.LogWarning("[自然种源] 没有适宜陆地，保留空世界供手动投放");if(WorldAuthority.IsSurvival)NotifySurvivalReady();yield break;}
-            bool survival=WorldAuthority.IsSurvival;
-            int targetCount=survival?SurvivalInitialPopulation:cfg.initialPopulation;
-            int producers=Mathf.RoundToInt(targetCount*EcologyDefaults.Current.producerRatio),made=0;var templates=EcologyDefaults.Current.templates;
-            for(int attempt=0;made<targetCount&&attempt<targetCount*64;attempt++)
-            {
-                if(session.Current?.id!=world||!WorldRuntimeGate.Ready)yield break;if(!EntityPopulationLimit.CanSpawn||DarwinEntity.Spawner==null)break;var direction=EcologyQueries.Up(home);var tangent=Vector3.ProjectOnPlane(Random.onUnitSphere,direction).normalized;var point=EcologyQueries.Surface(home+tangent*(4+Mathf.Sqrt(attempt+1)*3));
-                if((point-planet.transform.position).magnitude<=planet.LocalWaterRadius(point)+1)continue;
-                string id=made<producers?cfg.producerTemplate:cfg.mobileTemplate;var template=templates.FirstOrDefault(x=>x.id==id);
-                if(template==null)
+                float y = 1f - 2f * (i + 0.5f) / sphereSamples;
+                float angle = i * 2.39996323f;
+                float rHoriz = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y));
+                var up = new Vector3(rHoriz * Mathf.Cos(angle), y, rHoriz * Mathf.Sin(angle));
+                var point = EcologyQueries.Surface(center + up * (planet.radius + planet.heightScale));
+                float waterRadius = planet.LocalWaterRadius(point);
+                if ((point - center).magnitude > waterRadius + 1.5f)
                 {
-                    var bundled=Resources.Load<TextAsset>("Entities/ecology_defaults");template=bundled==null?null:EcologyDefaults.Parse(bundled.text).templates.FirstOrDefault(x=>x.id==id);
-                    if(template==null){Debug.LogWarning("[自然种源] 缺少初始模板："+id);break;}
-                    Debug.LogWarning("[自然种源] 世界模板缺少"+id+"，使用内置同名种源；不覆盖世界模板");
+                    var climate = PlanetClimateSystem.Instance.GetClimateAt(point);
+                    if (climate.Temperature > 6f && climate.Temperature < 36f)
+                    {
+                        habitablePoints.Add(point);
+                        if (!found && climate.Temperature > 8f && climate.Temperature < 32f && (point - center).magnitude > waterRadius + 2f)
+                        {
+                            home = point;
+                            found = true;
+                        }
+                    }
+                    else
+                    {
+                        fallbackDryPoints.Add(point);
+                    }
+                }
+                if (i % 48 == 47) yield return null;
+            }
+            if (habitablePoints.Count == 0 && fallbackDryPoints.Count > 0)
+                habitablePoints.AddRange(fallbackDryPoints);
+            if (!found && habitablePoints.Count > 0)
+            {
+                home = habitablePoints[habitablePoints.Count / 2];
+                found = true;
+            }
+            if (!found) { Debug.LogWarning("[自然种源] 没有适宜陆地，保留空世界供手动投放"); if (WorldAuthority.IsSurvival) NotifySurvivalReady(); yield break; }
+
+            bool survival = WorldAuthority.IsSurvival;
+            int targetCount = survival ? SurvivalInitialPopulation : cfg.initialPopulation;
+            int producers = Mathf.RoundToInt(targetCount * EcologyDefaults.Current.producerRatio);
+            int localHomePlants = Mathf.Clamp(producers / 5, 2, 16);
+            int globalPlants = Mathf.Max(0, producers - localHomePlants);
+            int totalAnimals = Mathf.Max(0, targetCount - producers);
+            int localHomeAnimals = Mathf.Clamp(Mathf.CeilToInt(totalAnimals * 0.6f), 1, totalAnimals);
+
+            int made = 0;
+            var templates = EcologyDefaults.Current.templates;
+            for (int attempt = 0; made < targetCount && attempt < targetCount * 64; attempt++)
+            {
+                if (session.Current?.id != world || !WorldRuntimeGate.Ready) yield break;
+                if (!EntityPopulationLimit.CanSpawn || DarwinEntity.Spawner == null) break;
+
+                bool isPlant = made < producers;
+                Vector3 anchor;
+                float scatterMin, scatterMax;
+                if (isPlant)
+                {
+                    if (made < localHomePlants)
+                    {
+                        // 约 20% 植物分布在玩家起步区附近，保障开局消费者食物来源
+                        anchor = home;
+                        scatterMin = 5f;
+                        scatterMax = 26f;
+                    }
+                    else
+                    {
+                        // 约 80% 植物按全球宜居陆地均匀步进铺开，覆盖各大洲
+                        int globalIdx = made - localHomePlants;
+                        int slot = habitablePoints.Count > 0
+                            ? Mathf.FloorToInt(((globalIdx + 0.5f) / Mathf.Max(1, globalPlants)) * habitablePoints.Count) % habitablePoints.Count
+                            : 0;
+                        anchor = habitablePoints[slot];
+                        scatterMin = 1.5f;
+                        scatterMax = 9f;
+                    }
+                }
+                else
+                {
+                    int animalIdx = made - producers;
+                    if (animalIdx < localHomeAnimals || habitablePoints.Count < 4)
+                    {
+                        // 约 60% 动物集中在起步区附近，便于玩家求偶与建立初始种群
+                        anchor = home;
+                        scatterMin = 4f;
+                        scatterMax = 24f;
+                    }
+                    else
+                    {
+                        int remoteIdx = animalIdx - localHomeAnimals;
+                        int remoteCount = Mathf.Max(1, totalAnimals - localHomeAnimals);
+                        int slot = Mathf.FloorToInt(((remoteIdx + 0.5f) / remoteCount) * habitablePoints.Count) % habitablePoints.Count;
+                        anchor = habitablePoints[slot];
+                        scatterMin = 2f;
+                        scatterMax = 12f;
+                    }
+                }
+
+                var direction = EcologyQueries.Up(anchor);
+                var tangent = Vector3.ProjectOnPlane(Random.onUnitSphere, direction);
+                if (tangent.sqrMagnitude < 1e-4f) tangent = Vector3.Cross(direction, Vector3.right);
+                tangent.Normalize();
+                var point = EcologyQueries.Surface(anchor + tangent * Random.Range(scatterMin, scatterMax));
+                if ((point - center).magnitude <= planet.LocalWaterRadius(point) + 1f) continue;
+
+                string id = isPlant ? cfg.producerTemplate : cfg.mobileTemplate;
+                var template = templates.FirstOrDefault(x => x.id == id);
+                if (template == null)
+                {
+                    var bundled = Resources.Load<TextAsset>("Entities/ecology_defaults");
+                    template = bundled == null ? null : EcologyDefaults.Parse(bundled.text).templates.FirstOrDefault(x => x.id == id);
+                    if (template == null) { Debug.LogWarning("[自然种源] 缺少初始模板：" + id); break; }
+                    Debug.LogWarning("[自然种源] 世界模板缺少" + id + "，使用内置同名种源；不覆盖世界模板");
                 }
                 // ★ 修复（防Bug回归）：初始种源沿用模板基因，实体名由统一工厂生成；按自然生态分布赋予幼年/成年/老年初始年龄，避免开局全员幼年导致总览年龄结构单一全绿。
-                var genome=template.Recipe().CreateGenome();var child=EntitySpawnCapture.Create(genome,point);
-                if(child!=null)
+                var genome = template.Recipe().CreateGenome();
+                var child = EntitySpawnCapture.Create(genome, point);
+                if (child != null)
                 {
                     AssignInitialAge(child, made);
-                    child.AssignFounder(child.EnsureEntityHexId(),template.name,0);
-                    GlobalGeneOriginArchive.RecordFounder(child,template.name);
+                    child.AssignFounder(child.EnsureEntityHexId(), template.name, 0);
+                    GlobalGeneOriginArchive.RecordFounder(child, template.name);
                     made++;
                 }
-                if(!survival||made%4==0)yield return null;
+                if (!survival || made % 4 == 0) yield return null;
             }
-            if(session.Current?.id==world)
+            if (session.Current?.id == world)
             {
-                if(survival)PopulationMaintenance.EnsureSurvivalEcologyEnabled();
+                if (survival) PopulationMaintenance.EnsureSurvivalEcologyEnabled();
                 session.SaveNow();
-                Debug.Log("[自然种源] 已建立初始种源 "+made+"；后续依靠自然繁殖");
-                if(survival)NotifySurvivalReady();
+                Debug.Log("[自然种源] 已建立全球均匀分布初始种源 " + made + "（宜居锚点 " + habitablePoints.Count + "）；后续依靠自然繁殖");
+                if (survival) NotifySurvivalReady();
             }
         }
 
