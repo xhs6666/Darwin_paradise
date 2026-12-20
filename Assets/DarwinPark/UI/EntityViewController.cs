@@ -85,7 +85,7 @@ namespace DarwinPark.UI
             var camera = Camera.main; var orbit = camera != null ? camera.GetComponent<OrbitCamera>() : null;
             if (orbit == null || orbit.target == null) { Log.Error(Log.Tag.UI,"实体视角需要主相机与星球轨道目标"); return false; }
             if (entity.GetComponent<Rigidbody>() == null || entity.GetComponent<EntityGeneController>() == null) return false;
-            if (_active) ExitView();
+            if (_active) ExitView(autoPause: false);
             EntityPlacementTool.Instance?.CancelPlacement();
             _camera = camera; _orbit = orbit; _planet = orbit.target; _terrain = _planet.GetComponent<MeshCollider>();
             _savedPosition = camera.transform.position; _savedRotation = camera.transform.rotation;
@@ -110,7 +110,9 @@ namespace DarwinPark.UI
             // ★ 适配：最终相机和攻击射线由同一个眼位/朝向生成。
             _firstPerson.Apply(up,forward,_input.Pitch,_manual);
         }
-        public void ExitView()
+        public void ExitView() => ExitView(autoPause: true);
+
+        public void ExitView(bool autoPause)
         {
             if (!_active) return;
             _active = false;
@@ -122,13 +124,20 @@ namespace DarwinPark.UI
             if (_orbit != null && Target != null) _orbit.ReturnToEntity(Target.transform.position);
             else if (_camera != null) _camera.transform.SetPositionAndRotation(_savedPosition,_savedRotation);
             Target = null; _manual = null; _lastClicked = null;
+
+            // ★ 新增：脱离实体控制后自动暂停游戏（联机或切换控制目标时不暂停）。
+            if (autoPause && !WorldAuthority.Online && WorldRuntimeGate.Ready && !WorldRuntimeGate.Loading
+                && ServiceLocator.TryGet<SimulationClock>(out var clock) && clock.IsRunning)
+            {
+                clock.Pause();
+            }
         }
         private static bool IsTyping()
         {
             var selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             return selected != null && selected.GetComponentInParent<InputField>() is InputField input && input.isFocused;
         }
-        private void OnDisable() => ExitView();
-        private void OnDestroy() { ExitView(); if (Instance == this) Instance = null; }
+        private void OnDisable() => ExitView(autoPause: false);
+        private void OnDestroy() { ExitView(autoPause: false); if (Instance == this) Instance = null; }
     }
 }

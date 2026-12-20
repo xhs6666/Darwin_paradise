@@ -185,6 +185,26 @@
       "id": "gene_immune",
       "position": { "x": 460, "y": 180 },
       "error": false
+    },
+    {
+      "id": "gene_antibody_inheritance",
+      "position": { "x": 340, "y": 320 },
+      "error": false
+    },
+    {
+      "id": "gene_immune_tolerance",
+      "position": { "x": 470, "y": 320 },
+      "error": true
+    },
+    {
+      "id": "gene_cytokine_burst",
+      "position": { "x": 600, "y": 320 },
+      "error": false
+    },
+    {
+      "id": "gene_bark_armor",
+      "position": { "x": 180, "y": 1060 },
+      "error": false
     }
   ],
   "edges": [
@@ -401,6 +421,42 @@
     {
       "from": "gene_repair",
       "to": "gene_immune",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_immune",
+      "to": "gene_antibody_inheritance",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_immune",
+      "to": "gene_immune_tolerance",
+      "kind": "error",
+      "value": 100
+    },
+    {
+      "from": "gene_immune",
+      "to": "gene_cytokine_burst",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_immune_tolerance",
+      "to": "gene_cytokine_burst",
+      "kind": "suppress",
+      "value": 1000
+    },
+    {
+      "from": "gene_cytokine_burst",
+      "to": "gene_immune_tolerance",
+      "kind": "suppress",
+      "value": 1000
+    },
+    {
+      "from": "gene_woody_trunk",
+      "to": "gene_bark_armor",
       "kind": "evolution",
       "value": 100
     }

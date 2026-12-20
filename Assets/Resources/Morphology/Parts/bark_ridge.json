@@ -1,0 +1,8 @@
+{
+  "id": "bark_ridge",
+  "primitive": "cube",
+  "modelResource": "",
+  "color": "#4E3420",
+  "minimumScale": { "x": 0.02, "y": 0.02, "z": 0.02 },
+  "maximumScale": { "x": 2.0, "y": 4.0, "z": 2.0 }
+}

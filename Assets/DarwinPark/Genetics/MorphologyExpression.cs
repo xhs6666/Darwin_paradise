@@ -383,6 +383,8 @@ namespace DarwinPark.Genetics
                     WoodyPlantMorphology.Apply(result, evaluation, activeSkinColorGene);
                 else if (HerbaceousPlantMorphology.IsSessileAutotroph(_active))
                     HerbaceousPlantMorphology.Apply(result, evaluation, activeSkinColorGene);
+                // ★ 新增（阶段 2.5）：高辨识度生态/战斗/免疫/树皮基因特征部件（獠牙/背鳍/食腐喙/触角/领袖冠/厚树皮甲）。
+                GeneFeatureMorphology.Apply(result, evaluation, _active, MorphologyRegistry.Settings.maximumParts);
                 // ★ 新增：在主线程形态解析时同步肤色基因的部件列表，使基因值数量严格等于 3 * 可见部件数。
                 if (activeSkinColorGene != null && measureTiming)
                 {

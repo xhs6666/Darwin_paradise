@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_bark_armor",
+  "displayName": "厚树皮护甲基因",
+  "category": "Growth",
+  "parentGeneId": "gene_woody_trunk",
+  "isBaseGene": false,
+  "tier": 3,
+  "logicScriptId": "WoodyPlantGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "barkArmor", "minValue": 20, "maxValue": 90 }
+  ],
+  "states": [
+    {
+      "stateId": "thick_bark",
+      "displayName": "厚甲树皮",
+      "center": 50,
+      "color": [0.42, 0.28, 0.16]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [
+    { "targetGeneId": "gene_locomotion", "suppressionStrength": 100 }
+  ],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_woody_trunk"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

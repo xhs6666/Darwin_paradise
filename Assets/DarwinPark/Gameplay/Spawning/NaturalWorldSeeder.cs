@@ -71,12 +71,28 @@ namespace DarwinPark.UI
             if (!found) { Debug.LogWarning("[自然种源] 没有适宜陆地，保留空世界供手动投放"); if (WorldAuthority.IsSurvival) NotifySurvivalReady(); yield break; }
 
             bool survival = WorldAuthority.IsSurvival;
+            bool clustered = cfg.clusteredInitialPlants;
             int targetCount = survival ? SurvivalInitialPopulation : cfg.initialPopulation;
             int producers = Mathf.RoundToInt(targetCount * EcologyDefaults.Current.producerRatio);
-            int localHomePlants = Mathf.Clamp(producers / 5, 2, 16);
+            int localHomePlants = clustered
+                ? Mathf.Clamp(producers / 3, 3, 24)
+                : Mathf.Clamp(producers / 5, 2, 16);
             int globalPlants = Mathf.Max(0, producers - localHomePlants);
             int totalAnimals = Mathf.Max(0, targetCount - producers);
             int localHomeAnimals = Mathf.Clamp(Mathf.CeilToInt(totalAnimals * 0.6f), 1, totalAnimals);
+
+            // ★ 新增（恢复集群选项）：clusteredInitialPlants=true 时，在全球宜居陆地中均匀抽取若干集群中心，
+            // 每个集群内成簇生成 5~7 株植物，兼顾全球大洲覆盖与局部可再生草木斑块（避免孤株被消费者迅速啃灭）。
+            var clusterAnchors = new System.Collections.Generic.List<Vector3>(16);
+            if (clustered && habitablePoints.Count > 0 && globalPlants > 0)
+            {
+                int clusterCount = Mathf.Clamp(Mathf.CeilToInt(globalPlants / 6f), 2, Mathf.Min(16, habitablePoints.Count));
+                for (int c = 0; c < clusterCount; c++)
+                {
+                    int slot = Mathf.FloorToInt(((c + 0.5f) / clusterCount) * habitablePoints.Count) % habitablePoints.Count;
+                    clusterAnchors.Add(habitablePoints[slot]);
+                }
+            }
 
             int made = 0;
             var templates = EcologyDefaults.Current.templates;
@@ -92,14 +108,22 @@ namespace DarwinPark.UI
                 {
                     if (made < localHomePlants)
                     {
-                        // 约 20% 植物分布在玩家起步区附近，保障开局消费者食物来源
+                        // 起步区附近植物斑块，保障开局消费者食物来源
                         anchor = home;
-                        scatterMin = 5f;
-                        scatterMax = 26f;
+                        scatterMin = clustered ? 4f : 5f;
+                        scatterMax = clustered ? 20f : 26f;
+                    }
+                    else if (clustered && clusterAnchors.Count > 0)
+                    {
+                        // ★ 集群模式：围绕全球各大洲宜居集群中心成簇生成植物斑块
+                        int globalIdx = made - localHomePlants;
+                        anchor = clusterAnchors[globalIdx % clusterAnchors.Count];
+                        scatterMin = 2.5f;
+                        scatterMax = 12f;
                     }
                     else
                     {
-                        // 约 80% 植物按全球宜居陆地均匀步进铺开，覆盖各大洲
+                        // 均匀模式：按全球宜居陆地均匀步进铺开，覆盖各大洲
                         int globalIdx = made - localHomePlants;
                         int slot = habitablePoints.Count > 0
                             ? Mathf.FloorToInt(((globalIdx + 0.5f) / Mathf.Max(1, globalPlants)) * habitablePoints.Count) % habitablePoints.Count
@@ -118,6 +142,14 @@ namespace DarwinPark.UI
                         anchor = home;
                         scatterMin = 4f;
                         scatterMax = 24f;
+                    }
+                    else if (clustered && clusterAnchors.Count > 0)
+                    {
+                        // ★ 集群模式：远端动物同步落在植物集群附近，避免远离食物源空跑饿死
+                        int remoteIdx = animalIdx - localHomeAnimals;
+                        anchor = clusterAnchors[remoteIdx % clusterAnchors.Count];
+                        scatterMin = 3f;
+                        scatterMax = 14f;
                     }
                     else
                     {

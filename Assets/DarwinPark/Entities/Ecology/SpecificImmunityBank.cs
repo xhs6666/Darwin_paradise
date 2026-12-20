@@ -93,10 +93,17 @@ namespace DarwinPark.Entities.Ecology
         /// <summary>检查当前是否持有至少一条未过期抗体。</summary>
         public bool HasAnyActiveAntibody()
         {
+            return ActiveAntibodyCount() > 0;
+        }
+
+        /// <summary>★ 新增（阶段 2.2）：返回当前仍在有效期内的特异性抗体株数（0~8）。</summary>
+        public int ActiveAntibodyCount()
+        {
             float now = CurrentGameTime();
+            int count = 0;
             for (int i = 0; i < MaxSlots; i++)
-                if (_slots[i].AntigenHash != 0UL && _slots[i].ExpiryGameTime > now) return true;
-            return false;
+                if (_slots[i].AntigenHash != 0UL && _slots[i].ExpiryGameTime > now) count++;
+            return count;
         }
 
         /// <summary>三级特异性匹配：精确命中（64位全等） > 交叉免疫（高32位表位家族一致） > 无匹配。</summary>
@@ -244,8 +251,18 @@ namespace DarwinPark.Entities.Ecology
             int copied = 0;
             float secPerDay = LifeCycleSettings.Load().secondsPerDay;
             float childExpiry = now + 25f * secPerDay;
+            // ★ 新增（阶段 1.3）：母源抗体基因——亲代携带时最多传 3 株抗体，持续 maternalAntibodyDays(30~90) 天，效价折损更低。
+            int maxCopy = 2;
+            float potencyKeep = 0.75f;
+            var parentGenes = parent.GetComponent<EntityGeneController>();
+            if (parentGenes != null && EcologyQueries.Active(parentGenes, "gene_antibody_inheritance") != null)
+            {
+                maxCopy = 3;
+                potencyKeep = 0.90f;
+                childExpiry = now + Mathf.Clamp(parentGenes.GetAttribute("maternalAntibodyDays"), 30f, 90f) * secPerDay;
+            }
 
-            for (int i = 0; i < MaxSlots && copied < 2; i++)
+            for (int i = 0; i < MaxSlots && copied < maxCopy; i++)
             {
                 var s = parentBank._slots[i];
                 if (s.AntigenHash == 0UL || s.ExpiryGameTime <= now || s.Potency < 0.4f) continue;
@@ -255,7 +272,7 @@ namespace DarwinPark.Entities.Ecology
                 {
                     AntigenHash = s.AntigenHash,
                     ExpiryGameTime = childExpiry,
-                    Potency = Mathf.Clamp(s.Potency * 0.75f, 0.35f, 0.80f),
+                    Potency = Mathf.Clamp(s.Potency * potencyKeep, 0.35f, 0.90f),
                     Hits = 0
                 };
                 copied++;

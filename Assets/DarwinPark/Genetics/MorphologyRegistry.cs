@@ -64,17 +64,21 @@ namespace DarwinPark.Genetics
         {
             var next=JsonUtility.FromJson<MorphologySnapshot>(raw);if(next?.version!=2||next.settings==null||next.parts==null||next.bodies==null)throw new InvalidDataException("形体快照版本或列表无效");
             UpgradeSexSlots(next);
-            UpgradePlantParts(next);
+            UpgradeBuiltinParts(next);
             var source=_snapshot;var parts=_parts;var bodies=_bodies;var settings=_settings;try{_snapshot=next;_parts=null;_bodies=null;_settings=null;Ensure();}catch{_snapshot=source;_parts=parts;_bodies=bodies;_settings=settings;throw;}
         }
-        // ★ 修复：自动为旧存档的形体快照补齐新增的草本/木本植物部件，彻底解决旧档保存报错「未注册部件: herb_stem_basic」。
-        private static readonly string[] BuiltinPlantPartIds = { "herb_stem_basic", "tree_trunk_basic", "canopy_cone_basic", "canopy_cluster_basic" };
-        private static void UpgradePlantParts(MorphologySnapshot snapshot)
+        // ★ 修复与扩展（阶段 2.5）：自动为旧存档的形体快照补齐新增植物部件与 P1 基因特征部件，彻底杜绝旧档保存报错「未注册部件」。
+        private static readonly string[] BuiltinUpgradePartIds =
+        {
+            "herb_stem_basic", "tree_trunk_basic", "canopy_cone_basic", "canopy_cluster_basic",
+            "fang_basic", "fin_dorsal", "beak_scavenge", "antenna_basic", "crest_leader", "bark_ridge"
+        };
+        private static void UpgradeBuiltinParts(MorphologySnapshot snapshot)
         {
             if (snapshot?.settings?.parts == null || snapshot.parts == null) return;
-            for (int i = 0; i < BuiltinPlantPartIds.Length; i++)
+            for (int i = 0; i < BuiltinUpgradePartIds.Length; i++)
             {
-                string partId = BuiltinPlantPartIds[i];
+                string partId = BuiltinUpgradePartIds[i];
                 if (snapshot.settings.parts.Contains(partId) && snapshot.parts.Any(p => p != null && p.id == partId)) continue;
                 var asset = Resources.Load<TextAsset>("Morphology/Parts/" + partId);
                 if (asset == null) continue;

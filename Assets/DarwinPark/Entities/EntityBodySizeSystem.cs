@@ -82,7 +82,20 @@ namespace DarwinPark.Entities
                 {
                     var life = OptionalComponent.Read<EntityLifeCycle>(genes);
                     float prog = life != null ? life.Progress : (genes.CurrentAge == AgeState.Infant ? 15f : genes.CurrentAge == AgeState.Elder ? 90f : 50f);
-                    float desiredMaxHp = Mathf.Clamp(100f * EntityAgeSizeModifiers.SizeMaxHealthMultiplier(targetSize) * EntityAgeSizeModifiers.AgeHealthMultiplier(genes.CurrentAge, prog), 35f, 420f);
+                    float desiredMaxHp;
+                    if (genes.Capabilities.IsSessilePlant)
+                    {
+                        // ★ 修复（v14 植物被啃灭根因）：固着植物以基因评估 maxHealth（不低于 100）为基线，
+                        // 仅施加温和体型/年龄缩放，防止草本被体型公式压到 35 HP 或覆写木本乔木基因血量上限。
+                        float geneHp = evaluation.Attributes.TryGetValue("maxHealth", out float evalHp) && evalHp > 100f ? evalHp : 100f;
+                        float plantScale = Mathf.Clamp(Mathf.Pow(targetSize, 0.35f) * Mathf.Lerp(0.85f, 1.05f, Mathf.Clamp01(prog / 60f)), 0.85f, 1.35f);
+                        float floorHp = genes.CurrentAge == AgeState.Infant ? 75f : 85f;
+                        desiredMaxHp = Mathf.Clamp(geneHp * plantScale, floorHp, 480f);
+                    }
+                    else
+                    {
+                        desiredMaxHp = Mathf.Clamp(100f * EntityAgeSizeModifiers.SizeMaxHealthMultiplier(targetSize) * EntityAgeSizeModifiers.AgeHealthMultiplier(genes.CurrentAge, prog), 35f, 420f);
+                    }
                     if (stats.TryGetMaximum("health", out float curMaxHp) && Mathf.Abs(curMaxHp - desiredMaxHp) > 2f)
                     {
                         float hpRatio = curMaxHp > 0.01f && stats.TryGet("health", out float curHp) ? Mathf.Clamp01(curHp / curMaxHp) : 1f;

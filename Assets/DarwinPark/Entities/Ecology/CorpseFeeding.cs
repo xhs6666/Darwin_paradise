@@ -21,6 +21,7 @@ namespace DarwinPark.Entities.Ecology
             var settings=NutritionEcologySettings.Current;EntityResourcePlan.TickCorpse(_genes,dt);_target=EntityResourcePlan.FindCorpse(_genes,settings.searchRadius,settings.scanInterval);
             if(!Valid(_target)||EcologyQueries.Distance(transform.position,_target.transform.position)>settings.feedingReach)return;
             float amount=NutritionTransfer.Feed(_stats,Mathf.Min(_target.State.energy,_genes.GetAttribute(settings.scavengeAttribute)*dt*GameplayTuning.Current.nutritionGainMultiplier));
+            if(amount>0f)DiseaseTransmissionSystem.OnCorpseConsumed(GetComponent<DarwinEntity>(),_target);
             _target.State.energy-=amount;if(_target.State.energy<=0)_target.Remove();
         }
         public bool Destination(out Vector3 point)

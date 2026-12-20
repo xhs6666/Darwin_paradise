@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_immune_tolerance",
+  "displayName": "免疫耐受共生基因",
+  "category": "Growth",
+  "parentGeneId": "gene_immune",
+  "isBaseGene": false,
+  "tier": 3,
+  "logicScriptId": "ImmuneGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "symptomMitigation", "minValue": 0.45, "maxValue": 0.75 }
+  ],
+  "states": [
+    {
+      "stateId": "symbiotic_carrier",
+      "displayName": "无症状携带",
+      "center": 50,
+      "color": [0.46, 0.72, 0.54]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [
+    { "targetGeneId": "gene_cytokine_burst", "suppressionStrength": 100 }
+  ],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_immune"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

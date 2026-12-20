@@ -36,6 +36,25 @@ namespace DarwinPark.Entities.Vitals
             AdvanceShared(dt);
         }
 
+        // ★ 新增（阶段 4.1 多核优化）：采集可走纯数学并行线性代谢的输入（非休眠、非孵蛋、满血）。
+        internal bool TryGatherLinearInput(out float rate, out float nutrient)
+        {
+            rate = 0f;
+            nutrient = 0f;
+            if (_genes == null || _stats == null || Simulation.EntityWorkScheduler.Dormant(_genes) || IsIncubating())
+                return false;
+            if (_stats.CapacityRemaining("health") > 0f || !_stats.TryGet("nutrient", out nutrient) || nutrient <= 4f)
+                return false;
+            rate = Ecology.EcologyEnergyBudget.Consumption(_genes, baseMetabolism, moveMetabolism);
+            return true;
+        }
+
+        internal void CommitFastLinearMetabolism(float consumed)
+        {
+            if (gameObject.activeInHierarchy && _stats != null)
+                _stats.TryAdvanceLinearMetabolism(consumed, false);
+        }
+
         // ★ 适配：同一次生命结算内物理姿态不变，移动代谢只取样一次。饱食、修复和伤害仍按原小步结算。
         public void AdvanceShared(float dt)
         {

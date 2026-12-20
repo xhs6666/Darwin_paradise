@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_cytokine_burst",
+  "displayName": "烈性排异反应基因",
+  "category": "Growth",
+  "parentGeneId": "gene_immune",
+  "isBaseGene": false,
+  "tier": 3,
+  "logicScriptId": "ImmuneGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "cytokineBurstPower", "minValue": 2.4, "maxValue": 3.6 }
+  ],
+  "states": [
+    {
+      "stateId": "acute_rejection",
+      "displayName": "细胞因子风暴",
+      "center": 50,
+      "color": [0.94, 0.34, 0.28]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [
+    { "targetGeneId": "gene_immune_tolerance", "suppressionStrength": 100 }
+  ],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_immune"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

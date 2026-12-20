@@ -145,12 +145,15 @@ namespace DarwinPark.Entities.Simulation
             }
             if (vMask == 0)
             {
-                for (int i = Vitals.Count - 1; i >= 0; i--)
+                if (!ParallelVitalsBatch.TryExecute(Vitals, dt, 0, 0))
                 {
-                    if (i >= Vitals.Count) continue;
-                    var v = Vitals[i];
-                    if (v != null && v.isActiveAndEnabled)
-                        v.TickFromBatch(dt);
+                    for (int i = Vitals.Count - 1; i >= 0; i--)
+                    {
+                        if (i >= Vitals.Count) continue;
+                        var v = Vitals[i];
+                        if (v != null && v.isActiveAndEnabled)
+                            v.TickFromBatch(dt);
+                    }
                 }
             }
             else
@@ -159,12 +162,15 @@ namespace DarwinPark.Entities.Simulation
                 int activeSlice = frame & vMask;
                 float sliceDt = VitalsBucketDt[activeSlice];
                 VitalsBucketDt[activeSlice] = 0f;
-                for (int i = Vitals.Count - 1; i >= 0; i--)
+                if (!ParallelVitalsBatch.TryExecute(Vitals, sliceDt, vMask, activeSlice))
                 {
-                    if (i >= Vitals.Count) continue;
-                    var v = Vitals[i];
-                    if (v != null && v.isActiveAndEnabled && (v.GetInstanceID() & vMask) == activeSlice)
-                        v.TickFromBatch(sliceDt);
+                    for (int i = Vitals.Count - 1; i >= 0; i--)
+                    {
+                        if (i >= Vitals.Count) continue;
+                        var v = Vitals[i];
+                        if (v != null && v.isActiveAndEnabled && (v.GetInstanceID() & vMask) == activeSlice)
+                            v.TickFromBatch(sliceDt);
+                    }
                 }
             }
 

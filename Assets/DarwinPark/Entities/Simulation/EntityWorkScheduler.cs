@@ -135,8 +135,12 @@ namespace DarwinPark.Entities.Simulation
         {
             NaturalPopulationPace.Poll();
             bool hasClock=ServiceLocator.TryGet<SimulationClock>(out var clock);
-            // ★ 多核优化：高人口下在模拟批次前异步/批量刷新 CSR 扁平空间网格并行感知，消除主线程串行避险与迁徙扫描。
-            if(hasClock&&clock.IsRunning)ParallelPerceptionBatch.UpdateIfNeeded(clock.GameTime);
+            // ★ 多核优化：高人口下在模拟批次前异步/批量刷新 CSR 扁平空间网格并行感知与近岸 11 角度海岸前瞻。
+            if(hasClock&&clock.IsRunning)
+            {
+                ParallelPerceptionBatch.UpdateIfNeeded(clock.GameTime);
+                ParallelShoreLookahead.UpdateForFrame();
+            }
             Advance(hasClock?clock.GameDeltaTime:Time.deltaTime);
             // ★ 适配：模拟批次完成之后统一检查总数，避免每次出生或死亡分类全世界。
             if(hasClock)
@@ -325,6 +329,8 @@ namespace DarwinPark.Entities.Simulation
             if(!entry.supported||entry.stats==null||entry.life==null||entry.life.HasDied||entry.stats.CapacityRemaining("health")>0||!entry.stats.TryGet("health",out var hp)||hp<=0||!entry.stats.TryGet("nutrient",out var food)||food<=0)return false;
             if(DarwinPark.Core.OptionalComponent.Read<EntityActivityPlan>(genes)?.Active==true)return false;
             // ★ 修复（防Bug回归）：每帧刷新可附着组件引用，小步内直接检查实时字段；零基础速度无需重复走群体/寄生修饰链。
+            // ★ 修复：孕育中的实体不进入静止休眠合批，确保时间加速时怀孕倒计时严格同步加速推进。
+            if(genes.IsGestating)return false;
             if(genes.EnvironmentGeneSuppression>0||entry.environment?.StressLevel>0||entry.environment?.IsDrowning==true||entry.environment?.IsInWater==true||entry.manual?.IsControlled==true||entry.nutritionParasite?.Host!=null||entry.parasite?.Active==true||entry.egg?.Incubating==true||AntColonyWorker.IsCarried(entry.entity))return false;
             if(genes.Evaluation.Attributes.TryGetValue("moveSpeed",out var move)&&move>0&&genes.GetAttribute("moveSpeed")>0)return false;
             return entry.supported;

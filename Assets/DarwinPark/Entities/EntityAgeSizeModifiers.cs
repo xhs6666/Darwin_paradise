@@ -85,10 +85,10 @@ namespace DarwinPark.Entities
             return 1.00f;
         }
 
-        /// <summary>年龄段基础代谢倍率：幼年 1.15（快速生长），成年 1.00，老年 0.85（衰老低代谢）。</summary>
+        /// <summary>年龄段基础代谢倍率：幼年 1.08（温和生长代谢），成年 1.00，老年 0.85（衰老低代谢）。</summary>
         public static float AgeMetabolismMultiplier(AgeState age) => age switch
         {
-            AgeState.Infant => 1.15f,
+            AgeState.Infant => 1.08f,
             AgeState.Elder => 0.85f,
             _ => 1.00f
         };
@@ -101,8 +101,8 @@ namespace DarwinPark.Entities
             _ => 1.00f
         };
 
-        /// <summary>年龄段温度伤害倍率：幼年与老年对极端温差更脆弱（1.25x 压力）。</summary>
-        public static float AgeTempDamageMultiplier(AgeState age) => age == AgeState.Adult ? 1.00f : 1.25f;
+        /// <summary>年龄段温度伤害倍率：幼年与老年对极端温差略脆弱（1.12x 压力）。</summary>
+        public static float AgeTempDamageMultiplier(AgeState age) => age == AgeState.Adult ? 1.00f : 1.12f;
 
         /// <summary>年龄段感知范围倍率：幼年 0.80，成年 1.00，老年 1.15（族群哨兵经验）。</summary>
         public static float AgePerceptionMultiplier(AgeState age) => age switch
@@ -112,11 +112,11 @@ namespace DarwinPark.Entities
             _ => 1.00f
         };
 
-        /// <summary>植物年龄产粮倍率：幼苗 0.60，成熟 1.00，老株 0.90。</summary>
+        /// <summary>植物年龄产粮倍率：幼苗 0.80，成熟 1.00，老株 0.95。</summary>
         public static float AgePlantProductionMultiplier(AgeState age) => age switch
         {
-            AgeState.Infant => 0.60f,
-            AgeState.Elder => 0.90f,
+            AgeState.Infant => 0.80f,
+            AgeState.Elder => 0.95f,
             _ => 1.00f
         };
 
@@ -149,8 +149,11 @@ namespace DarwinPark.Entities
             float s = ClampSize(size);
             if (isColdHazard)
             {
-                float coldBuffer = 8f * (s - 1f);
-                return Mathf.Max(0f, rawDeviation - coldBuffer);
+                // ★ 修复（v14 首冬幼兽团灭根因）：避免 s<1 时 coldBuffer 为负值叠加 +4.4°C 暴击；
+                // 大体型获正向抗寒缓冲，小体型仅承受温和散失（最高 +1.0°C）。
+                float coldBuffer = Mathf.Max(0f, 8f * (s - 1f));
+                float smallColdLoss = Mathf.Max(0f, 2.5f * (0.85f - s));
+                return Mathf.Max(0f, rawDeviation + smallColdLoss - coldBuffer);
             }
             else
             {

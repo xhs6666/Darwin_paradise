@@ -28,9 +28,11 @@ namespace DarwinPark.Planet
                 float water=hydro.SurfaceWater(direction,out float coverage,out int river,out float along),waterRadius=data.Radius+water*data.HeightScale;
                 float ground=RadialTerrainSurface.TrySampleLocal(data,direction,out var hit)?hit.point.magnitude:data.Radius+PlanetTerrainSampler.SampleHeight(data,direction)*data.HeightScale;
                 // 海平面的水由已有海洋表面负责，淡水只绘制高于海面的部分，避免两层水面深度争抢。
+                // ★ 修复：水面向河岸地形内侧延伸 0.12m 咬合余量，消除水面贴图与地形斜坡不闭合导致的视觉裂缝。
                 float seaClearance=(water-data.SeaLevel)*data.HeightScale;
                 if(hydro.Settings.version<8)seaClearance-=lift;
-                var point=new Sample{key=key,surface=direction*(waterRadius+lift),waterDepth=Mathf.Max(0,waterRadius-ground),depth=Mathf.Min(coverage,Mathf.Min(waterRadius-ground,seaClearance))};
+                const float bankOverlap = 0.12f;
+                var point=new Sample{key=key,surface=direction*(waterRadius+lift),waterDepth=Mathf.Max(0,waterRadius-ground),depth=Mathf.Min(coverage,Mathf.Min(waterRadius-ground+bankOverlap,seaClearance))};
                 point.current=hydro.VisualCurrent(direction,river,along);
                 samples.Add(key,point);return point;
             }

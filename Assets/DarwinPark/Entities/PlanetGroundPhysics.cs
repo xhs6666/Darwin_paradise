@@ -34,6 +34,13 @@ namespace DarwinPark.Entities
             if(genes!=null&&genes.Capabilities.BaseSwimSpeed>0)
                 swimSpeed=genes.GetAttribute("swimSpeed");
             if(swimSpeed<=0&&owner.ManualControl!=null)swimSpeed=owner.ManualControl.SwimmingSpeed;
+            // ★ 修复：陆生实体在水中且水中体力条未耗尽时，具备应急游泳浮力与推进，不再像石头一样沉底卡死。
+            if(swimSpeed<=0&&ground.underwater&&genes!=null&&moveSpeed>0)
+            {
+                var stamina=Simulation.ActiveSimulationBatch.Read<Vitals.EntityWaterStamina>(genes);
+                if(stamina!=null&&!stamina.IsExempt&&!stamina.IsExhausted)
+                    swimSpeed=moveSpeed;
+            }
             owner.ShoreBlocked=false;
             bool swimming=ground.underwater&&swimSpeed>0;
             if(swimming)
@@ -54,7 +61,9 @@ namespace DarwinPark.Entities
                 }
                 if(owner.ManualControl?.IsControlled==true)
                 {
-                    EntityGroundProbe.Velocity(body,velocity,tangent+inward*Mathf.Max(0,-radialSpeed));
+                    // ★ 修复：保留玩家水底上坡/爬岸的正向径向速度，避免被强行压回水底导致卡在水里上不了岸。
+                    float clampedRadial = Mathf.Clamp(radialSpeed, -8f, 4.5f);
+                    EntityGroundProbe.Velocity(body,velocity,tangent+ground.up*clampedRadial);
                 }
                 else
                 {

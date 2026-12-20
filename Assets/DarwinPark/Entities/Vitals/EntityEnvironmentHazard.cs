@@ -281,7 +281,11 @@ namespace DarwinPark.Entities.Vitals
             bool stranded = IsStrictlyAquatic() && depth <= _config.drowningDepthThreshold;
             IsStranded = stranded;
             // ★ 新增：游泳与水下呼吸分别授权；冰期海冰陆桥上行走不判定为溺水窒息。
-            bool inWater = !stranded && depth > _config.drowningDepthThreshold;
+            // ★ 修复（v14 沿岸植物高频溺亡根因）：固着陆生植物允许河岸浅湿土壤耐受（深度阈值 0.35m），深水仍正常溺亡。
+            float drownThreshold = (_genes != null && _genes.Capabilities.IsSessilePlant)
+                ? Mathf.Max(_config.drowningDepthThreshold, 0.35f)
+                : _config.drowningDepthThreshold;
+            bool inWater = !stranded && depth > drownThreshold;
             bool onSeaIce = inWater && IceAgeSystem.IsSeaFrozenAt(transform.position);
             // ★ 新增：推进水中体力条；非水下呼吸的移动实体落水后先消耗水中体力，体力耗尽后无法游泳并进入溺水状态。
             float horizSpeed = _rb != null ? _rb.linearVelocity.magnitude : 0f;

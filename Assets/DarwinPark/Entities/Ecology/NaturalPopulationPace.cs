@@ -15,6 +15,8 @@ namespace DarwinPark.Entities.Ecology
         public float chronicStressReferenceSecondsPerDay=1;
         // ★ 修复（防Bug回归）：默认移动种源改用异养移动模板，避免会行动类实体自带自养基因。
         public string producerTemplate="producer",mobileTemplate="mobile";
+        // ★ 新增：初始植物分布模式选项——true 为全球多点集群（每个宜居斑块成簇生成，避免孤株被啃灭），false 为全局均匀单株铺开。
+        public bool clusteredInitialPlants=true;
     }
     public static class NaturalPopulationPace
     {

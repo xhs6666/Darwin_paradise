@@ -74,6 +74,24 @@ namespace DarwinPark.Entities.Ecology
             }
         }
 
+        /// <summary>★ 新增（阶段 1.1）：当前最严重发病/恢复期病例的 64 位抗原哈希（供尸体/水源传播复用毒株指纹）。</summary>
+        public ulong DominantAntigenHash
+        {
+            get
+            {
+                ulong hash = 0UL;
+                float worst = -1f;
+                for (int i = 0; i < _cases.Count; i++)
+                {
+                    var c = _cases[i];
+                    if (c.Entry == null || c.AntigenHash == 0UL || c.Stage == DiseaseStage.None) continue;
+                    float sev = c.Entry.healthMaxDrainPerSecond + (c.Stage == DiseaseStage.Symptomatic ? 100f : 0f);
+                    if (sev > worst) { worst = sev; hash = c.AntigenHash; }
+                }
+                return hash;
+            }
+        }
+
         public DiseaseStage CurrentStage
         {
             get
@@ -238,6 +256,13 @@ namespace DarwinPark.Entities.Ecology
             if (_stats == null || entry == null) return;
             float dmg = entry.healthMaxDrainPerSecond > 0f ? entry.healthMaxDrainPerSecond * 0.45f : 0.25f;
             float nutDrain = feverActive ? 0.65f : 0.28f;
+            // ★ 新增（阶段 1.3）：免疫耐受共生基因——无症状携带，按 symptomMitigation(45%~75%) 削减症状掉血与耗粮。
+            if (_genes != null && EcologyQueries.Active(_genes, "gene_immune_tolerance") != null)
+            {
+                float keep = 1f - Mathf.Clamp(_genes.GetAttribute("symptomMitigation"), 0f, 0.9f);
+                dmg *= keep;
+                nutDrain *= keep;
+            }
             _stats.Modify("nutrient", -nutDrain * dt, false);
             _stats.Modify("health", -dmg * dt, false);
 

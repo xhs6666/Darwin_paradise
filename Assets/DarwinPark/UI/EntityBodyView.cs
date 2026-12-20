@@ -397,7 +397,14 @@ namespace DarwinPark.UI
                 return;
             }
             // ★ 修复（防Bug回归）：相同部件表达共用合并网格，编辑个体改用新条目，不复制或改写其他实体的模型。
-            foreach(var part in parts)if(part.slotId=="body")_bodyColor=part.color;
+            // ★ 修复：确保 _bodyColor 始终取到有效色彩（植物若 body 偏暗则优先取叶片/树冠绿），防止远景或刷新时发灰误导为死亡。
+            bool foundBodyColor = false;
+            foreach(var part in parts)
+            {
+                if(part.slotId=="body"){_bodyColor=part.color;foundBodyColor=true;}
+                else if(_genes.Capabilities.IsSessilePlant&&(part.slotId=="leaf_left"||part.slotId=="tree_canopy_1")){_bodyColor=part.color;foundBodyColor=true;break;}
+            }
+            if(!foundBodyColor)_bodyColor=_genes.Capabilities.IsSessilePlant?new Color(0.32f,0.72f,0.25f,1f):Color.white;
             MeshEntry entry=null;if(Meshes.TryGetValue(signature,out var choices))foreach(var choice in choices)if(Matches(choice,parts,catalog,coarsePlant)){entry=choice;MeshReuses++;break;}
             if(entry==null)
             {
@@ -453,9 +460,11 @@ namespace DarwinPark.UI
             _renderer.GetPropertyBlock(_block);
             if (!_hasTint)
             {
-                _tint = _block.HasColor(BaseColor) ? _block.GetColor(BaseColor) : Color.white;
+                // ★ 修复：默认乘法叠色强制为纯白（Color.white），不继承预制体残留的默认灰色 _BaseColor。
+                _tint = Color.white;
                 _hasTint = true;
             }
+            _block.SetColor(BaseColor, _tint);
             _block.SetFloat(FarBody, far ? 1 : 0);
             _block.SetColor(BodyColor, _bodyColor);
             _renderer.SetPropertyBlock(_block);
@@ -463,6 +472,30 @@ namespace DarwinPark.UI
 
         internal MeshRenderer BodyRenderer => _renderer;
         internal Mesh CurrentRenderMesh => _filter != null ? _filter.sharedMesh : null;
+        // ★ 性能优化（阶段 3.1）：静止/休眠实体缓存 Bounds + localToWorldMatrix + layer，避免 2000 株植物每帧重复触发 Unity 原生 C++ 矩阵查询。
+        private bool _renderCacheValid;
+        private Bounds _cachedBounds;
+        private Matrix4x4 _cachedMatrix;
+        private int _cachedLayer;
+        private Mesh _cachedBoundsMesh;
+
+        internal void ReadRenderTransform(MeshRenderer renderer, out Bounds bounds, out Matrix4x4 matrix, out int layer)
+        {
+            var tr = renderer.transform;
+            var curMesh = CurrentRenderMesh;
+            if (!_renderCacheValid || tr.hasChanged || _cachedBoundsMesh != curMesh)
+            {
+                _cachedBounds = renderer.bounds;
+                _cachedMatrix = renderer.localToWorldMatrix;
+                _cachedLayer = renderer.gameObject.layer;
+                _cachedBoundsMesh = curMesh;
+                _renderCacheValid = true;
+                tr.hasChanged = false;
+            }
+            bounds = _cachedBounds;
+            matrix = _cachedMatrix;
+            layer = _cachedLayer;
+        }
         internal bool IsFarDetail => _far;
         internal static Material BodyMaterial => _material;
         internal Color InstanceTint => _tint;

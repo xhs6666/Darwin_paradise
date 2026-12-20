@@ -93,8 +93,18 @@ namespace DarwinPark.Entities.Ecology
         public int Infants, Adults, Elders;
         public int Producers, Consumers, Decomposers, Microbes, Unclassified;
         public int LandCount, WaterCount, AmphibiousCount;
+        // ★ 新增：细分化食性生态位与基因等级（T1/T2/T3）演进统计，使生态位分化与高阶基因跃迁可观测。
+        public int Herbivores, Carnivores, Omnivores, Scavengers, ActivePopulationCount;
+        public int Tier1DistinctTypes, Tier2DistinctTypes, Tier3DistinctTypes;
+        public int Tier2Carriers, Tier3Carriers;
+        public int Tier1TotalSlots, Tier2TotalSlots, Tier3TotalSlots;
         public int HealthyCount, DiseasedCount, ControlledCount;
         public int SurvivalLineageCount;
+        // ★ 新增（阶段 2.1 遥测）：特异性免疫、病死尸体/水域传播与动物食果种子播撒统计。
+        public int AntibodyCarrierCount;
+        public long TropismRejectCount, SpecificBlockCount, CrossBlockCount, ImmuneKillCount;
+        public long CorpseTransmissions, WaterTransmissions, InfectedCorpsesRegistered, WaterZonesCreated;
+        public long IngestedSeeds, DispersedSeedlings;
         public readonly Dictionary<string, int> DiseaseCounts = new(StringComparer.Ordinal);
         public readonly List<GeneStatRow> Genes = new();
         public readonly List<OriginStrainRow> Strains = new();
@@ -105,7 +115,17 @@ namespace DarwinPark.Entities.Ecology
         {
             var snap = new GlobalStatisticsSnapshot
             {
-                SampleGameTime = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.GameTime : 0f
+                SampleGameTime = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.GameTime : 0f,
+                TropismRejectCount = SpecificImmunityBank.TropismRejectCount,
+                SpecificBlockCount = SpecificImmunityBank.SpecificBlockCount,
+                CrossBlockCount = SpecificImmunityBank.CrossBlockCount,
+                ImmuneKillCount = SpecificImmunityBank.ImmuneKillCount,
+                CorpseTransmissions = DiseaseTransmissionSystem.CorpseTransmissions,
+                WaterTransmissions = DiseaseTransmissionSystem.WaterTransmissions,
+                InfectedCorpsesRegistered = DiseaseTransmissionSystem.InfectedCorpsesRegistered,
+                WaterZonesCreated = DiseaseTransmissionSystem.WaterZonesCreated,
+                IngestedSeeds = SeedCarrier.IngestedSeeds,
+                DispersedSeedlings = SeedCarrier.DispersedSeedlings
             };
 
             var geneMap = new Dictionary<string, GeneStatRow>(StringComparer.Ordinal);
@@ -128,6 +148,7 @@ namespace DarwinPark.Entities.Ecology
             var seenGeneIds = new HashSet<string>(StringComparer.Ordinal);
             var seenExpressedIds = new HashSet<string>(StringComparer.Ordinal);
             var seenOriginIds = new HashSet<string>(StringComparer.Ordinal);
+            var activeGroups = new HashSet<string>(StringComparer.Ordinal);
 
             // 预加载已知始祖档案
             foreach (var rec in GlobalGeneOriginArchive.AllFounders.Values)
@@ -192,7 +213,22 @@ namespace DarwinPark.Entities.Ecology
                 else if (habitat == SpawnHabitat.Amphibious) snap.AmphibiousCount++;
                 else snap.LandCount++;
 
+                // ★ 新增：细分化移动动物食性生态位（草食/肉食/杂食/食腐）。
+                if (!isMicrobe && !genes.Capabilities.IsSessilePlant)
+                {
+                    if (EcologyQueries.Active(genes, "gene_scavenging") != null) snap.Scavengers++;
+                    else
+                    {
+                        string diet = GeneCapabilities.Diet(genes);
+                        if (diet == "herbivore") snap.Herbivores++;
+                        else if (diet == "carnivore") snap.Carnivores++;
+                        else snap.Omnivores++;
+                    }
+                }
+
                 var diseaseHost = EntityDiseaseHost.Read(entity);
+                var immunityBank = SpecificImmunityBank.Read(entity);
+                if (immunityBank != null && immunityBank.HasAnyActiveAntibody()) snap.AntibodyCarrierCount++;
                 bool diseased = diseaseHost != null && diseaseHost.IsDiseased;
                 bool controlled = diseaseHost != null && diseaseHost.IsControlParasitized;
                 if (controlled) snap.ControlledCount++;
@@ -234,6 +270,7 @@ namespace DarwinPark.Entities.Ecology
                 string stateLabel = stateCtrl?.Current?.displayName ?? "自由";
                 var pop = OptionalComponent.Read<PopulationBehavior>(entity);
                 string groupId = pop != null && pop.Active ? pop.GroupId : null;
+                if (!string.IsNullOrEmpty(groupId)) activeGroups.Add(groupId);
 
                 var entityRow = new EntityRow
                 {
@@ -255,6 +292,7 @@ namespace DarwinPark.Entities.Ecology
                 seenExpressedIds.Clear();
                 seenOriginIds.Clear();
 
+                bool hasTier2 = false, hasTier3 = false;
                 if (genes.Evaluation?.Genes != null)
                 {
                     var evalGenes = genes.Evaluation.Genes;
@@ -264,6 +302,13 @@ namespace DarwinPark.Entities.Ecology
                         if (ev.Definition == null) continue;
                         string defId = ev.Definition.Id;
                         entityRow.GeneIds.Add(defId);
+                        if (ev.IsActive)
+                        {
+                            int tier = ev.Definition.Tier;
+                            if (tier <= 1) snap.Tier1TotalSlots++;
+                            else if (tier == 2) { snap.Tier2TotalSlots++; hasTier2 = true; }
+                            else { snap.Tier3TotalSlots++; hasTier3 = true; }
+                        }
 
                         if (geneMap.TryGetValue(defId, out var gRow))
                         {
@@ -335,10 +380,22 @@ namespace DarwinPark.Entities.Ecology
                     }
                 }
 
+                if (hasTier2) snap.Tier2Carriers++;
+                if (hasTier3) snap.Tier3Carriers++;
                 snap.Entities.Add(entityRow);
             }
 
-            foreach (var g in snap.Genes) g.Failed = Mathf.Max(0, g.Carriers - g.Expressed);
+            snap.ActivePopulationCount = activeGroups.Count;
+            foreach (var g in snap.Genes)
+            {
+                g.Failed = Mathf.Max(0, g.Carriers - g.Expressed);
+                if (g.Carriers > 0)
+                {
+                    if (g.Tier <= 1) snap.Tier1DistinctTypes++;
+                    else if (g.Tier == 2) snap.Tier2DistinctTypes++;
+                    else snap.Tier3DistinctTypes++;
+                }
+            }
 
             // 为每个基因的变异株系分配可读编号 (#01, #02...)，并回填始祖存活与起源株系清单
             var strainCounters = new Dictionary<string, int>(StringComparer.Ordinal);

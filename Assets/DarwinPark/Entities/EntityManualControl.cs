@@ -109,21 +109,26 @@ namespace DarwinPark.Entities
             float scale = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.MotionTimeScale : 1;
             if (scale <= 0) return;
             Vector3 up = (transform.position - _planet.position).normalized;
-            // ★ 修复（防Bug回归）：陆地行动基因不提供游泳能力，入水后保留下沉而停止切向推进。
-            bool underwater=_gravity?.Grounding.ReadForAnchor(_planet).underwater??(_hazard?.IsSubmerged==true);
-            Vector3 direction = CanMove ? Vector3.ProjectOnPlane(MoveDirection,up).normalized * MoveDirection.magnitude : Vector3.zero;
-            // ★ 适配：保留经过接地验证的跳跃上升速度，其余向外冲量仍被防飞天约束清除。
+            // ★ 修复：沿真实地形法线投影移动方向并保留浅水爬坡/跳跃能力，消除朝水面走撞空气墙及落水后爬不上岸卡死的问题。
+            var sample = _gravity != null ? _gravity.Grounding.ReadForAnchor(_planet) : default;
+            bool underwater = _gravity != null ? sample.underwater : (_hazard?.IsSubmerged == true);
+            Vector3 movePlaneNormal = (sample.hasSurface && sample.altitude <= 1.8f && Vector3.Dot(sample.normal, up) > 0.35f) ? sample.normal : up;
+            Vector3 direction = CanMove ? Vector3.ProjectOnPlane(MoveDirection, movePlaneNormal).normalized * MoveDirection.magnitude : Vector3.zero;
             if (_jump == null) _jump = GetComponent<EntityJumpMotor>();
-            if(underwater) _jump?.Cancel();
-            float radial = Vector3.Dot(_body.linearVelocity,up);
-            // ★ 修复：移除玩家手动控制走向水体时的海岸空气墙拦截；无游泳能力入水后以缓慢涉水速度移动并自然触发溺水规则。
+            if (underwater && sample.immersion > 1.2f) _jump?.Cancel();
+            float radial = Vector3.Dot(_body.linearVelocity, up);
             float swimSpeed = SwimmingSpeed;
             float groundSpeed = _genes.GetAttribute("moveSpeed");
-            float moveRate = underwater ? (swimSpeed > 0 ? swimSpeed : groundSpeed * 0.35f) : groundSpeed;
-            Vector3 tangent = direction * (moveRate * scale);
-            float vertical=underwater&&swimSpeed>0?radial:
-                _jump != null ? _jump.RadialVelocity(up,radial) : Mathf.Min(0,radial);
-            _body.linearVelocity = tangent + up*vertical;
+            float moveRate = underwater ? (swimSpeed > 0 ? swimSpeed : groundSpeed * 0.55f) : groundSpeed;
+            Vector3 moveVel = direction * (moveRate * scale);
+            float slopeUp = Vector3.Dot(moveVel, up);
+            float vertical = underwater && swimSpeed > 0 ? radial :
+                (_jump != null ? _jump.RadialVelocity(up, radial) : Mathf.Min(0, radial));
+            // 贴地爬坡（含水底斜坡上岸）时允许正向上坡分量，不被水平速度归零锁死
+            if (slopeUp > 0f && sample.hasSurface && sample.altitude <= 1.8f)
+                vertical = Mathf.Max(vertical, slopeUp);
+            Vector3 tangent = Vector3.ProjectOnPlane(moveVel, up);
+            _body.linearVelocity = tangent + up * vertical;
         }
         private void OnDisable() => Release();
     }

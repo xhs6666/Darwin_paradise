@@ -400,9 +400,10 @@ namespace DarwinPark.Entities.Logic
                 var planet=Ecology.EcologyQueries.Planet;
                 if(planet!=null&&planet.Data?.Navigation!=null)
                 {
-                    if(planet.IsSubmerged(spawnPos)||(spawnPos-planet.transform.position).magnitude<=planet.LocalWaterRadius(spawnPos)+0.5f)return false;
+                    // ★ 修复（v14 沿岸植物高频溺亡根因）：提升陆生固着植物幼苗水位安全高度（+1.2m）与岸线缓冲（2.2m）。
+                    if(planet.IsSubmerged(spawnPos)||(spawnPos-planet.transform.position).magnitude<=planet.LocalWaterRadius(spawnPos)+1.2f)return false;
                     Vector3 localDir=planet.transform.InverseTransformPoint(spawnPos).normalized;
-                    if(!Ecology.EntityWaterNavigation.HasSafeShoreBuffer(planet.Data.Navigation,localDir,1.0f))return false;
+                    if(!Ecology.EntityWaterNavigation.HasSafeShoreBuffer(planet.Data.Navigation,localDir,2.2f))return false;
                 }
             }
             // ★ 新增：遗传形体、离散模式和部位参数随基因一起复制，不能出生时退回默认身体。

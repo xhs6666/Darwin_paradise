@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_antibody_inheritance",
+  "displayName": "母源抗体基因",
+  "category": "Growth",
+  "parentGeneId": "gene_immune",
+  "isBaseGene": false,
+  "tier": 3,
+  "logicScriptId": "ImmuneGeneLogic",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "maternalAntibodyDays", "minValue": 30, "maxValue": 90 }
+  ],
+  "states": [
+    {
+      "stateId": "maternal_transfer",
+      "displayName": "母源抗体传递",
+      "center": 50,
+      "color": [0.32, 0.78, 0.92]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_immune"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

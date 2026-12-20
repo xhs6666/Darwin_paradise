@@ -181,6 +181,10 @@ namespace DarwinPark.Entities.Ecology
 
                 if (speed < 1e-4f) return desiredTangent;
 
+                // ★ 新增（阶段 4.2 多核优化）：优先命中本帧并行海岸前瞻缓存，免去主线程 11 角度 Segment 遍历。
+                if (ownerKey != null && ParallelShoreLookahead.TryConsume(ownerKey, desiredTangent / speed, speed, out Vector3 cachedVel, out shoreBlocked))
+                    return cachedVel;
+
                 // 2) 多帧前瞻检查（至少 0.35s 或身体半径 + 1.25m，上限 3.2m）
                 float lookDist = Mathf.Clamp(Mathf.Max(speed * 0.35f, bodyRadius + 1.25f), 0.6f, 3.2f);
                 if (IsLandDirectionSafe(graph, toLocal, toWorld, startLocal, desiredTangent.normalized, lookDist, bodyRadius))

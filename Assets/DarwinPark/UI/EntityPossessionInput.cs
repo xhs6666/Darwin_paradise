@@ -9,6 +9,8 @@ namespace DarwinPark.UI
     public sealed class EntityPossessionInput : MonoBehaviour
     {
         public static EntityPossessionInput Instance { get; private set; }
+        public bool IsPossessing => _active && _manual != null && _manual.IsControlled;
+        public DarwinEntity ControlledEntity => _manual != null ? _manual.GetComponent<DarwinEntity>() : null;
         private void Awake() => Instance = this;
         private void OnDestroy() { if (Instance == this) Instance = null; }
         // ★ 适配：设置中的绑定直接用于输入，不保留另一套Inspector按键导致界面修改无效。
@@ -93,6 +95,17 @@ namespace DarwinPark.UI
                 DarwinPark.Entities.Logic.ReproductionGeneLogic.TryManualReproduce(genes, out _reproToast);
                 _reproToastUntil = Time.unscaledTime + 3.5f;
             }
+            // ★ 新增：玩家空闲期主动交互（C 休整蓄力 / Q 生态感知 / V 族群呼唤与求偶鸣叫）。
+            if (running && _manual != null)
+            {
+                var controlled = _manual.GetComponent<DarwinEntity>();
+                bool isMoving = (x * x + y * y) > 0.01f || (_acceptAttack && ControlBindings.Held(ControlAction.Attack));
+                if (Input.GetKeyDown(KeyCode.C)) DarwinPark.Entities.Ecology.PlayerIdleActions.ToggleRest(controlled);
+                if (Input.GetKeyDown(KeyCode.Q)) DarwinPark.Entities.Ecology.PlayerIdleActions.TriggerSensePulse(controlled);
+                if (Input.GetKeyDown(KeyCode.V)) DarwinPark.Entities.Ecology.PlayerIdleActions.TriggerRallyOrMatingCall(controlled);
+                float simDt = ServiceLocator.TryGet<SimulationClock>(out var clk) ? clk.GameDeltaTime : Time.deltaTime;
+                DarwinPark.Entities.Ecology.PlayerIdleActions.TickControlled(controlled, simDt, isMoving);
+            }
         }
         public void SetCursorReleased(bool held){if(!_active||CursorReleased==held)return;CursorReleased=held;_manual?.SetInput(Vector3.zero,false);_manual?.ClearAttack();SetCaptured(!held);}
         public void ApplyLook(Vector2 delta,Vector3 up,ref Vector3 forward)
@@ -128,6 +141,7 @@ namespace DarwinPark.UI
             if (!_active) return;
             // ★ 修复（防Bug回归）：停用输入也清除待消费攻击，防止失焦/重新进入后补打一击。
             _active = false; _acceptAttack = false; _manual?.SetInput(Vector3.zero, false); _manual?.ClearAttack(); _jump?.Cancel();
+            DarwinPark.Entities.Ecology.PlayerIdleActions.CancelRest();
             Cursor.lockState = _savedLock; Cursor.visible = _savedVisible;
             if (_crosshair != null) { _crosshair.SetActive(false); Destroy(_crosshair); _crosshair = null; }
         }

@@ -245,8 +245,8 @@ namespace DarwinPark.UI
             // ★ 修改：高度回调至 100，因为去掉了生命阶段
             var baseInfoText = UIFactory.NewText("BaseInfo", _contentParent, baseInfo, 14, TextAnchor.UpperLeft);
             _baseInfo=baseInfoText;
-            // ★ 适配：新增环境状态行，按 9 行文本预留高度，避免内容被截断。
-            baseInfoText.gameObject.AddComponent<LayoutElement>().minHeight = 198;
+            // ★ 适配：新增最佳捕猎与环境状态行，预留 222px 高度避免内容截断。
+            baseInfoText.gameObject.AddComponent<LayoutElement>().minHeight = 222;
             // ★ 适配：摘要预留独立活动状态行，分栏数值和细进度条代替连续正文。
             baseInfoText.enabled=false;
             var refreshSummary=EntitySummaryView.Build(baseInfoText.transform,entity);

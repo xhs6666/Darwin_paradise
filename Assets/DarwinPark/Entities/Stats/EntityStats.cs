@@ -68,10 +68,18 @@ namespace DarwinPark.Entities.Stats
                 var materials=r.sharedMaterials;
                 if (materials.Length>0&&materials[0]!=null)
                 {
+                    // ★ 修复：挂接 EntityBodyView 的实体由顶点色与 _bodyColor 表达真实色彩，其 _BaseColor 乘法叠色基线必须为 Color.white，
+                    // 避免在 EntityBodyView 替换材质前误捕获预制体默认灰材质导致植物受击/刷新后变灰，误导为已死亡。
+                    bool hasBodyView = GetComponent("EntityBodyView") != null;
                     // 受击时才创建独立材质，静止且未受击的个体继续共享资源
                     Color[] colors = new Color[materials.Length];
                     for (int i = 0; i < materials.Length; i++)
                     {
+                        if (hasBodyView)
+                        {
+                            colors[i] = Color.white;
+                            continue;
+                        }
                         r.GetPropertyBlock(_colorBlock,i);if(_colorBlock.isEmpty)r.GetPropertyBlock(_colorBlock);
                         // ★ 修复（防Bug回归）：部件着色器没有_Color；先查实际属性，避免每次出生报错并破坏部件固有颜色。
                         colors[i] = _colorBlock.HasColor("_BaseColor")?_colorBlock.GetColor("_BaseColor"):_colorBlock.HasColor("_Color")?_colorBlock.GetColor("_Color"):materials[i]!=null&&materials[i].HasProperty("_BaseColor")?materials[i].GetColor("_BaseColor"):materials[i]!=null&&materials[i].HasProperty("_Color")?materials[i].GetColor("_Color"):Color.white;

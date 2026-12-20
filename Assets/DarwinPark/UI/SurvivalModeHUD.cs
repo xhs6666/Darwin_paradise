@@ -46,6 +46,7 @@ namespace DarwinPark.UI
             if (GetComponent<SurvivalCombatDiplomacyUI>() == null) gameObject.AddComponent<SurvivalCombatDiplomacyUI>();
             if (GetComponent<SurvivalVictoryUI>() == null) gameObject.AddComponent<SurvivalVictoryUI>();
             if (GetComponent<SurvivalDisasterBannerUI>() == null) gameObject.AddComponent<SurvivalDisasterBannerUI>();
+            if (GetComponent<PlayerNutritionAlertUI>() == null) gameObject.AddComponent<PlayerNutritionAlertUI>();
         }
 
         private void OnEnable()

@@ -55,6 +55,10 @@ namespace DarwinPark.Entities.Ecology
                 _nextMicrobeCheckTime = gameTime + MicrobeFloorCheckInterval;
                 EnsureMicrobeFloor();
             }
+
+            // ★ 适配：复用全局生态 Tick 低频推进水域/尸体传染与动物食果播撒种子（零额外 Update）。
+            DiseaseTransmissionSystem.Tick(gameTime);
+            SeedCarrier.Tick(gameTime);
         }
 
         private static void RefreshCoupling()

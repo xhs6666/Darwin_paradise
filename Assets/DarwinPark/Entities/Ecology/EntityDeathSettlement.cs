@@ -48,7 +48,7 @@ namespace DarwinPark.Entities.Ecology
             float remaining=ColonyResource.Biomass(victim);remaining-=NutritionTransfer.Digest(attacker,remaining);
             var member=attacker!=null?DarwinPark.Core.OptionalComponent.Read<AntColonyMember>(attacker):null;
             string group=AntColonyCombat.IsSoldier(member)?member.GroupId:"";
-            ColonyResource corpse=null;if(remaining>0){corpse=ColonyResource.LeaveCorpse(victim,group);corpse.State.energy=remaining;}
+            ColonyResource corpse=null;if(remaining>0){corpse=ColonyResource.LeaveCorpse(victim,group);corpse.State.energy=remaining;DiseaseTransmissionSystem.OnInfectedEntityDied(victim,corpse);}
             DarwinPark.Core.OptionalComponent.Read<NutritionParasite>(victim)?.Detach();DarwinPark.Core.OptionalComponent.Read<EntityManualControl>(victim)?.Release();
             // ★ 修复：实体死亡销毁时同步清理 StationaryBodyRest 刚体接触缓存，防止长时运行积压数千条已销毁刚体键。
             StationaryBodyRest.Remove(victim.GetComponent<Rigidbody>());

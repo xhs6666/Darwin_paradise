@@ -57,6 +57,13 @@ namespace DarwinPark.Entities.Ecology
             {
                 efficiency*=(genes.Plant?.Production??1f)*EntityAgeSizeModifiers.AgePlantProductionMultiplier(genes.CurrentAge);
                 if(EntityDiseaseHost.Read(genes)?.HasVascularWilt==true)efficiency*=0.45f;
+                // ★ 新增：适度放牧超补偿再生——根系健康(hp>=25%)但营养刚被采食偏低(<50%)的固着植物获得 1.35x 快速光合恢复。
+                if(genes.Capabilities.IsSessilePlant
+                    && stats.TryGet("health",out float hp)&&stats.TryGetMaximum("health",out float maxHp)&&maxHp>0f&&hp>=maxHp*0.25f
+                    && stats.TryGet(settings.nutrientAttribute,out float curNut)&&stats.TryGetMaximum(settings.nutrientAttribute,out float maxNut)&&maxNut>0f&&curNut<maxNut*0.50f)
+                {
+                    efficiency*=1.35f;
+                }
                 if(efficiency<=0)return;
                 stats.Feed(efficiency*settings.photoProductionRate*dt*Mathf.Max(0,Vector3.Dot(EcologyQueries.Up(genes.transform.position),SunSystem.LightDirection))*GameplayTuning.Current.nutritionGainMultiplier/EntityNeighborhood.ProductionCompetition(genes));
             }
@@ -99,14 +106,20 @@ namespace DarwinPark.Entities.Ecology
             var immuneEval = EcologyQueries.Active(genes, "gene_immune");
             if (immuneEval?.State != null)
             {
-                bioMetabScale *= immuneEval.State.StateId switch
+                float immuneSurcharge = immuneEval.State.StateId switch
                 {
-                    "adaptive_immunity" => 1.10f,
-                    "fever_response" => 1.07f,
-                    _ => 1.05f
+                    "adaptive_immunity" => 0.10f,
+                    "fever_response" => 0.07f,
+                    _ => 0.05f
                 };
+                // ★ 新增（阶段 1.3）：免疫耐受共生个体不主动清除病原，免疫维持附加代谢降低 70%；烈性排异额外 +4%。
+                if (EcologyQueries.Active(genes, "gene_immune_tolerance") != null) immuneSurcharge *= 0.30f;
+                else if (EcologyQueries.Active(genes, "gene_cytokine_burst") != null) immuneSurcharge += 0.04f;
+                bioMetabScale *= 1f + immuneSurcharge;
             }
             float total = baseRate*settings.baseMetabolismScale*tuning.baseMetabolismMultiplier*bioMetabScale+movementRate*settings.movementMetabolismScale*speed*tuning.movementMetabolismMultiplier;
+            // ★ 新增：玩家休整蓄力状态下基础代谢降至 0.45x，减少空闲期饱食度焦虑。
+            if (PlayerIdleActions.IsResting(genes)) total *= 0.45f;
             if (EcologyRoles.Classify(genes) == EcologyRole.Consumer) total *= ProducerConsumerCoupling.ConsumerMetabolismScale;
             return total;
         }

@@ -54,7 +54,8 @@ namespace DarwinPark.Entities.Logic
             float reserve = nutrientCost * size * Count(genes);
             // ★ 修复：微生物分裂繁殖储粮门槛降至 0.25x，避免在宿主免疫清除前无法完成繁殖。
             if (genes != null && genes.Capabilities.IsMicrobe) return reserve * 0.25f;
-            // ★ 升级：非微生物按五档体型门槛系数缩放（微型 0.65x → 巨型 1.45x）。
+            // ★ 修复（v14 植物再生受压根因）：五档体型储粮缩放仅作用于移动动物，不再对大型木本植物额外加收 20%~45% 储粮门槛。
+            if (genes != null && genes.Capabilities.IsSessilePlant) return reserve;
             return reserve * EntityAgeSizeModifiers.SizeReserveScale(size);
         }
 

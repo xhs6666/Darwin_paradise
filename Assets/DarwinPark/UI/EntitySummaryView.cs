@@ -67,8 +67,10 @@ namespace DarwinPark.UI
             var fields=UIVisualTheme.Data.summaryStats;var (values,fills)=BuildFields(parent);
             var stage=Label(parent,"Stage","",96,14,UIVisualTheme.Text);
             var activity=Label(parent,"Activity","",120,14,UIVisualTheme.Text);
-            var climate=Label(parent,"Climate","",146,13,UIVisualTheme.Muted);
-            var environment=Label(parent,"Environment","",170,12,UIVisualTheme.Muted);
+            var bestPrey=Label(parent,"BestPrey","",144,13,new Color(0.95f,0.82f,0.42f));
+            var immunity=Label(parent,"Immunity","",166,12,new Color(0.56f,0.88f,0.96f));
+            var climate=Label(parent,"Climate","",186,12,UIVisualTheme.Muted);
+            var environment=Label(parent,"Environment","",204,12,UIVisualTheme.Muted);
             return ()=>
             {
                 if(entity==null)return;
@@ -90,6 +92,8 @@ namespace DarwinPark.UI
                 stage.text="阶段/体型  <color=#"+accent+">"+sizeTier+" · "+age+"</color>"+(sexLabel.Length==0?"":"    性别  "+sexLabel);
                 activity.text="状态  <color=#"+accent+">"+EntityStatePresentation.Current(entity)+"</color>";
                 if(entity.Genes.IsGestating)activity.text+=" · 孕育中";
+                bestPrey.text="最佳捕猎  "+EntityInfoText.BestPreyLabel(entity);
+                immunity.text=EntityInfoText.ImmunityOrTropismLabel(entity);
                 if(PlanetClimateSystem.Instance!=null)
                 {var sample=PlanetClimateSystem.Instance.GetClimateAt(entity.transform.position);climate.text=$"温度  {sample.Temperature:F1} °C     湿度  {sample.Humidity:F0}%";}
                 var hazard=entity.GetComponent<EntityEnvironmentHazard>();environment.text=hazard!=null?hazard.GetStatusLine():"";

@@ -158,8 +158,8 @@ namespace DarwinPark.UI
             string playerGroup = PopulationDiplomacyManager.GetPlayerPopulationGroupId();
             int activeWarCount = PopulationDiplomacyManager.CountActiveWarsFor(playerGroup, out int pendingSurrenders);
 
-            // 1) 绘制位于底栏上方偏右位置（左起 65% 处，紧贴底栏上沿）的圆形战斗显示快捷按钮
-            if (!GameInputGate.Blocked || Visible)
+            // 1) 仅当存在活跃交战、待处理投降请求或弹窗已打开时才显示圆形战斗快捷按钮，平时无战斗时隐藏
+            if ((activeWarCount > 0 || pendingSurrenders > 0 || Visible) && (!GameInputGate.Blocked || Visible))
             {
                 GUI.depth = -220;
                 float cx = Screen.width * 0.65f;

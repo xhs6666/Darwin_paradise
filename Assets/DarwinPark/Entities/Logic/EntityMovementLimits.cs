@@ -17,6 +17,13 @@ namespace DarwinPark.Entities.Logic
                 float swimming=genes.GetAttribute("swimSpeed");
                 if(swimming<=0)
                     swimming=Simulation.ActiveSimulationBatch.Read<EntityManualControl>(genes)?.SwimmingSpeed??0;
+                // ★ 修复：无游泳基因的陆生实体落水后，只要水中体力条尚未耗尽，允许以 0.55x 陆地速度应急游泳与脱困；体力耗尽后才无法移动。
+                if(swimming<=0)
+                {
+                    var stamina=Simulation.ActiveSimulationBatch.Read<Vitals.EntityWaterStamina>(genes);
+                    if(stamina!=null&&!stamina.IsExempt&&!stamina.IsExhausted)
+                        swimming=value*0.55f;
+                }
                 return Speed(swimming);
             }
             if(id!="jumpAbility")return value;

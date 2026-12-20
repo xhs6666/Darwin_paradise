@@ -305,6 +305,8 @@ namespace DarwinPark.UI
             spawnPanel.DefaultEntityPrefab = this.EntityPrefab;
             // ★ 适配：种群列表属于第二页的独立只读入口，不随创造权限隐藏。
             var population=UIFactory.NewRect("PopulationList",parent,typeof(Image));population.AddComponent<MapPopulationListUI>();
+            // ★ 新增：控制栏第二页独立「生态位面板」卡片，支持高亮查看收藏、玩家种群与谱系种群。
+            var nichePanel=UIFactory.NewRect("EcologicalNichePanel",parent,typeof(Image));nichePanel.AddComponent<MapEcologicalNicheUI>();
         }
 
         // ---------------------------------------------
@@ -361,6 +363,20 @@ namespace DarwinPark.UI
                 _uiBuilt = false;
                 BuildAll(_uiRoot);
             }
+
+            // ★ 新增：进入实体控制模式时自动隐藏底部控制栏，退出控制模式自动恢复原状态。
+            bool possessing = EntityPossessionInput.Instance != null && EntityPossessionInput.Instance.IsPossessing;
+            if (possessing && !_wasPossessing)
+            {
+                _hiddenBeforeControl = _bottomPanelHidden;
+                _bottomPanelHidden = true;
+                DestroyMenus();
+            }
+            else if (!possessing && _wasPossessing)
+            {
+                _bottomPanelHidden = _hiddenBeforeControl;
+            }
+            _wasPossessing = possessing;
 
             KeepBottomPanelVisible();
 
@@ -448,6 +464,30 @@ namespace DarwinPark.UI
 
             // ★ 修复（防Bug回归）：每帧抢最高层会把后打开的菜单盖住，表现为按钮没反应。
             // 底栏已在构建时排序；弹窗按打开顺序置顶，布局校正不再改兄弟顺序。
+        }
+
+        private bool _wasPossessing;
+        private bool _hiddenBeforeControl;
+
+        /// <summary>★ 新增：控制模式下在屏幕最左侧中下方绘制纯图标「显示/隐藏控制栏」切换按钮（不显示文字）。</summary>
+        private void OnGUI()
+        {
+            if (!WorldRuntimeGate.Ready || WorldRuntimeGate.Loading || WorldRuntimeGate.Recording) return;
+            if (!_wasPossessing) return;
+            if (GameInputGate.Blocked) return;
+
+            RuntimeMenuTheme.Apply();
+            GUI.depth = -215;
+            const float size = 34f;
+            float x = 12f;
+            float y = Mathf.Min(Screen.height - 210f - size - 14f, Screen.height * 0.62f);
+            string icon = _bottomPanelHidden ? "▲" : "▼";
+            if (GUI.Button(new Rect(x, y, size, size), icon))
+            {
+                _bottomPanelHidden = !_bottomPanelHidden;
+                if (_bottomPanelHidden) DestroyMenus();
+                KeepBottomPanelVisible();
+            }
         }
 
 

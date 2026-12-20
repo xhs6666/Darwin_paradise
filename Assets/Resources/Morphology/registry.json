@@ -23,7 +23,13 @@
     "herb_stem_basic",
     "tree_trunk_basic",
     "canopy_cone_basic",
-    "canopy_cluster_basic"
+    "canopy_cluster_basic",
+    "fang_basic",
+    "fin_dorsal",
+    "beak_scavenge",
+    "antenna_basic",
+    "crest_leader",
+    "bark_ridge"
   ],
   "bodies": [
     "organism_basic"

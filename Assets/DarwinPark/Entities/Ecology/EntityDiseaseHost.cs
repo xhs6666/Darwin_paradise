@@ -38,6 +38,24 @@ namespace DarwinPark.Entities.Ecology
         public bool HasRespiratoryPlague => ActiveDiseaseId == "respiratory_plague";
         public DarwinEntity SpreadTarget { get; private set; }
         private float _immunePulseTimer;
+        // ★ 新增（阶段 1.1/1.3）：水源污染上报节流计时器 + 烈性排异冷却计时器。
+        private float _waterReportTimer;
+        private float _cytokineCooldown;
+
+        /// <summary>★ 新增（阶段 1.1）：宿主当前主导病原的 64 位抗原哈希（优先附着微生物，其次病程状态机主导病例）。</summary>
+        public ulong PrimaryAntigenHash
+        {
+            get
+            {
+                for (int i = 0; i < _infections.Count; i++)
+                {
+                    var p = _infections[i];
+                    if (p != null && p.isActiveAndEnabled && p.AntigenHash != 0UL) return p.AntigenHash;
+                }
+                var prog = OptionalComponent.Read<EntityDiseaseProgression>(this);
+                return prog != null ? prog.DominantAntigenHash : 0UL;
+            }
+        }
         public int InfectionCount
         {
             get
@@ -120,6 +138,7 @@ namespace DarwinPark.Entities.Ecology
             if (_infections.Count > 0 && dt > 0f)
                 AdvanceImmuneClearance(dt);
             RefreshState();
+            ReportWaterContamination(dt);
             if (!IsControlParasitized || dt <= 0f)
             {
                 SpreadTarget = null;
@@ -200,6 +219,18 @@ namespace DarwinPark.Entities.Ecology
             else _stateController.SetExternalDiseaseState(stateId);
         }
 
+        /// <summary>★ 新增（阶段 1.1）：患病个体浸水时每 3 游戏秒向流域污染系统上报一次（零 GC，节流）。</summary>
+        private void ReportWaterContamination(float dt)
+        {
+            if (_dominantDisease == null || IsControlParasitized) return;
+            _waterReportTimer -= dt;
+            if (_waterReportTimer > 0f) return;
+            _waterReportTimer = 3f;
+            var haz = OptionalComponent.Read<Vitals.EntityEnvironmentHazard>(this);
+            if (haz == null || !haz.IsSubmerged) return;
+            DiseaseTransmissionSystem.ReportWaterExposure(transform.position, ActiveDiseaseId, PrimaryAntigenHash);
+        }
+
         /// <summary>★ 新增：宿主免疫系统对附着微生物的持续特异性清除（1 秒脉冲，零 GC，杀灭后写入 64 位抗原抗体记忆）。</summary>
         private void AdvanceImmuneClearance(float dt)
         {
@@ -213,7 +244,25 @@ namespace DarwinPark.Entities.Ecology
             var bank = SpecificImmunityBank.Read(this);
             if (immuneEval == null && (bank == null || !bank.HasAnyActiveAntibody())) return;
 
+            // ★ 新增（阶段 1.3）：免疫耐受共生——不主动杀灭附着微生物，宿主成为无症状携带者。
+            if (EcologyQueries.Active(_genes, "gene_immune_tolerance") != null)
+            {
+                for (int i = 0; i < _infections.Count; i++)
+                    if (_infections[i] != null) _infections[i].IsUnderImmuneAttack = false;
+                return;
+            }
+
             var hostStats = GetComponent<Stats.EntityStats>();
+            // ★ 新增（阶段 1.3）：烈性排异反应——冷却 10s，触发时对附着微生物 3.0× 爆发伤害，代价为自损当前生命 12%。
+            _cytokineCooldown -= step;
+            float burstMult = 1f;
+            if (_cytokineCooldown <= 0f && _infections.Count > 0 && EcologyQueries.Active(_genes, "gene_cytokine_burst") != null)
+            {
+                _cytokineCooldown = 10f;
+                burstMult = Mathf.Clamp(_genes.GetAttribute("cytokineBurstPower"), 2.4f, 3.6f);
+                if (hostStats != null && hostStats.TryGet("health", out float selfHp) && selfHp > 1f)
+                    hostStats.Modify("health", -selfHp * 0.12f, false);
+            }
             float hungerMult = (hostStats != null && hostStats.TryGet("nutrient", out float nut) && nut < 3.0f) ? 0.35f : 1.0f;
             float ageMult = EntityAgeSizeModifiers.AgeImmunityMultiplier(_genes.CurrentAge);
             float baseClear = Mathf.Max(0.45f, _genes.GetAttribute("immuneClearRate"));
@@ -243,7 +292,7 @@ namespace DarwinPark.Entities.Ecology
                     else if (lvl == ImmunityMatchLevel.CrossReactive) matchBoost = 1.8f;
                 }
 
-                float dmg = baseClear * stateMult * matchBoost * ageMult * hungerMult * 3.5f * step;
+                float dmg = baseClear * stateMult * matchBoost * ageMult * hungerMult * burstMult * 3.5f * step;
                 if (dmg <= 0f) continue;
 
                 p.IsUnderImmuneAttack = true;

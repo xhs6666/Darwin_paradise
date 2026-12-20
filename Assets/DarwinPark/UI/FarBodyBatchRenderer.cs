@@ -36,6 +36,7 @@ namespace DarwinPark.UI
         // ★ 多核优化（P1）：预分配连续视锥剔除缓冲，高实体量（≥400）下纯数学并行执行 6 平面 AABB 裁剪与屏幕像素投影。
         private Vector3[] _cullCenter = Array.Empty<Vector3>();
         private Vector3[] _cullExtents = Array.Empty<Vector3>();
+        private Matrix4x4[] _cullMatrices = Array.Empty<Matrix4x4>();
         private MeshRenderer[] _cullRenderers = Array.Empty<MeshRenderer>();
         private int[] _cullLayers = Array.Empty<int>();
         private byte[] _cullFlags = Array.Empty<byte>(); // 0=跳过/裁剪, 1=中景合批, 2=远景简化合批
@@ -91,6 +92,7 @@ namespace DarwinPark.UI
                         int cap = Mathf.Max(512, views.Count);
                         _cullCenter = new Vector3[cap];
                         _cullExtents = new Vector3[cap];
+                        _cullMatrices = new Matrix4x4[cap];
                         _cullRenderers = new MeshRenderer[cap];
                         _cullLayers = new int[cap];
                         _cullFlags = new byte[cap];
@@ -118,12 +120,12 @@ namespace DarwinPark.UI
                         if (renderer == null || !renderer.enabled || renderer.sharedMaterial != material) continue;
                         bool hidden = renderer.forceRenderingOff;
                         if (hidden && !_hidden.Contains(renderer)) continue;
-                        int viewLayer = renderer.gameObject.layer;
+                        view.ReadRenderTransform(renderer, out var bounds, out var matrix, out int viewLayer);
                         if ((cullingMask & (1 << viewLayer)) == 0) continue;
 
-                        var bounds = renderer.bounds;
                         _cullCenter[i] = bounds.center;
                         _cullExtents[i] = bounds.extents;
+                        _cullMatrices[i] = matrix;
                         _cullRenderers[i] = renderer;
                         _cullLayers[i] = viewLayer;
                         _cullFlags[i] = 1; // 标记待并行评估
@@ -194,7 +196,7 @@ namespace DarwinPark.UI
 
                         bucket.Layer = viewLayer;
                         int idx = bucket.Count;
-                        bucket.Matrices[idx] = renderer.localToWorldMatrix;
+                        bucket.Matrices[idx] = _cullMatrices[i];
                         bucket.Colors[idx] = view.InstanceBodyColor;
                         bucket.Tints[idx] = view.InstanceTint;
                         bucket.FarFlags[idx] = isSmallFar || view.IsFarDetail ? 1f : 0f;

@@ -231,6 +231,13 @@ namespace DarwinPark.UI
 
             GUILayout.EndHorizontal();
             GUILayout.FlexibleSpace();
+            // ★ 新增：生态位食性细分与基因等级（T1/T2/T3）实时摘要。
+            GUILayout.Label(
+                $"食性：草食 {_snapshot.Herbivores} / 肉食 {_snapshot.Carnivores} / 杂食 {_snapshot.Omnivores} / 食腐 {_snapshot.Scavengers} · 种群 {_snapshot.ActivePopulationCount}",
+                RuntimeMenuTheme.Muted);
+            GUILayout.Label(
+                $"基因等级：T1 {_snapshot.Tier1DistinctTypes}种 · T2 {_snapshot.Tier2DistinctTypes}种({_snapshot.Tier2Carriers}只) · T3 {_snapshot.Tier3DistinctTypes}种({_snapshot.Tier3Carriers}只)",
+                RuntimeMenuTheme.Muted);
             GUILayout.EndVertical();
             CheckOverviewCardDoubleClick(GUILayoutUtility.GetLastRect(), OverviewTrendCard.NicheDistribution);
 
@@ -267,6 +274,13 @@ namespace DarwinPark.UI
                     GUILayout.Label($"• {kv.Key}：{kv.Value} 个体");
             }
             GUILayout.FlexibleSpace();
+            // ★ 新增（阶段 2.1）：特异性免疫、水域/尸体传播与种子播撒紧凑遥测条。
+            GUILayout.Label(
+                $"抗体携带 {_snapshot.AntibodyCarrierCount} · 特异拦截 {_snapshot.SpecificBlockCount} / 交叉 {_snapshot.CrossBlockCount} / 免疫杀灭 {_snapshot.ImmuneKillCount} / 靶向拒染 {_snapshot.TropismRejectCount}",
+                RuntimeMenuTheme.Muted);
+            GUILayout.Label(
+                $"尸传 {_snapshot.CorpseTransmissions}（登记 {_snapshot.InfectedCorpsesRegistered}）· 水传 {_snapshot.WaterTransmissions}（区 {_snapshot.WaterZonesCreated}）· 播苗 {_snapshot.DispersedSeedlings}/{_snapshot.IngestedSeeds}",
+                RuntimeMenuTheme.Muted);
             GUILayout.EndVertical();
             CheckOverviewCardDoubleClick(GUILayoutUtility.GetLastRect(), OverviewTrendCard.HealthAndParasite);
 

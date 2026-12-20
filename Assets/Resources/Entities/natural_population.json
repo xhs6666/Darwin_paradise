@@ -31,5 +31,7 @@
   "chronicStressReferenceSecondsPerDay": 1,
   // 种源模板ID，来自生态模板库；移动先驱使用默认异养移动模板，避免会行动类实体携带自养基因。
   "producerTemplate": "producer",
-  "mobileTemplate": "mobile"
+  "mobileTemplate": "mobile",
+  // 初始植物是否采用集群斑块分布（true=全球多陆地集群成簇，false=全球均匀单株分布）
+  "clusteredInitialPlants": true
 }

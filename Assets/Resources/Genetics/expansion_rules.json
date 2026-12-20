@@ -155,6 +155,41 @@
       "minValue": 35,
       "maxValue": 100,
       "requiredGenes": ["gene_repair"]
+    },
+    {
+      "source": "gene_immune",
+      "target": "gene_antibody_inheritance",
+      "kind": "evolution",
+      "minValue": 50,
+      "maxValue": 100,
+      "requiredGenes": ["gene_immune", "gene_reproduction"]
+    },
+    {
+      "source": "gene_immune",
+      "target": "gene_immune_tolerance",
+      "kind": "error",
+      "minValue": 0,
+      "maxValue": 100,
+      "requiredGenes": ["gene_immune"],
+      "forbiddenGenes": ["gene_cytokine_burst"]
+    },
+    {
+      "source": "gene_immune",
+      "target": "gene_cytokine_burst",
+      "kind": "evolution",
+      "minValue": 75,
+      "maxValue": 100,
+      "requiredGenes": ["gene_immune"],
+      "forbiddenGenes": ["gene_immune_tolerance"]
+    },
+    {
+      "source": "gene_woody_trunk",
+      "target": "gene_bark_armor",
+      "kind": "evolution",
+      "minValue": 40,
+      "maxValue": 100,
+      "requiredGenes": ["gene_woody_trunk"],
+      "forbiddenGenes": ["gene_locomotion"]
     }
   ]
 }

@@ -56,10 +56,10 @@ namespace DarwinPark.Core
             if (IsRunning && Time.frameCount>_resumeFrame && (!WorldRuntimeGate.Managed || WorldRuntimeGate.Ready))
             {
                 // GameDeltaTime = 真实时间 * 时间流速
-                // ★ 适配：补算设上限，日历只累计实际完成的统一模拟步长；暂停不新增积压。
+                // ★ 修复：高倍速（>10x）下按倍率动态放宽单帧最大模拟步长（最高 4.0s），避免 32x/64x/100x 加速时被 0.5s 上限死锁导致怀孕/成长不加速。
                 float incoming=Time.unscaledDeltaTime*_timeScale;
-                // ★ 修复（防Bug回归）：恢复负载或降低倍率后渐进补算，物理与日历一起按交付倍率推进，不能突然几十倍追赶。
-                float limit=Mathf.Min(Mathf.Max(.1f,maximumGameDelta),incoming*Mathf.Max(1,maximumCatchUpMultiplier));
+                float effectiveMaxDelta=Mathf.Clamp(Mathf.Max(maximumGameDelta,_timeScale*0.04f),0.1f,4.0f);
+                float limit=Mathf.Min(effectiveMaxDelta,incoming*Mathf.Max(1,maximumCatchUpMultiplier));
                 GameDeltaTime = incoming>0?_budget.Consume(Time.unscaledDeltaTime,_timeScale,limit):0;
                 _budgetedFrame=true;
                 GameTime += GameDeltaTime;
