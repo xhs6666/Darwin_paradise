@@ -36,23 +36,28 @@ namespace DarwinPark.Entities.Vitals
             AdvanceShared(dt);
         }
 
-        // ★ 新增（阶段 4.1 多核优化）：采集可走纯数学并行线性代谢的输入（非休眠、非孵蛋、满血）。
-        internal bool TryGatherLinearInput(out float rate, out float nutrient)
+        // ★ 新增（阶段 4.1 + Phase B Burst SIMD）：采集线性代谢与 4 维特殊营养输入。
+        internal bool TryGatherLinearInput(out float rate, out float nutrient, out Vector4 special)
         {
             rate = 0f;
             nutrient = 0f;
+            special = default;
             if (_genes == null || _stats == null || Simulation.EntityWorkScheduler.Dormant(_genes) || IsIncubating())
                 return false;
             if (_stats.CapacityRemaining("health") > 0f || !_stats.TryGet("nutrient", out nutrient) || nutrient <= 4f)
                 return false;
             rate = Ecology.EcologyEnergyBudget.Consumption(_genes, baseMetabolism, moveMetabolism);
+            special = _stats.SpecialNutrients;
             return true;
         }
 
-        internal void CommitFastLinearMetabolism(float consumed)
+        internal void CommitFastLinearMetabolism(float consumed, Vector4 updatedSpecial, byte gateMask)
         {
             if (gameObject.activeInHierarchy && _stats != null)
+            {
                 _stats.TryAdvanceLinearMetabolism(consumed, false);
+                _stats.CommitSpecialNutrients(updatedSpecial, gateMask);
+            }
         }
 
         // ★ 适配：同一次生命结算内物理姿态不变，移动代谢只取样一次。饱食、修复和伤害仍按原小步结算。
@@ -64,7 +69,7 @@ namespace DarwinPark.Entities.Vitals
             using var performance=PerformanceTimings.Measure(PerformanceTimings.Area.Vitals);
             float rate=Ecology.EcologyEnergyBudget.Consumption(_genes,baseMetabolism,moveMetabolism);
             // ★ 适配：1 倍速通常只有一个子步。稳定生命状态可直接扣粮，省去每个活体的修复和仓储重复读取。
-            if(gameObject.activeInHierarchy&&_stats.TryAdvanceLinearMetabolism(rate*dt,steps>1))return;
+            if(gameObject.activeInHierarchy&&_stats.TryAdvanceLinearMetabolism(rate*dt,steps>1)){_stats.DecaySpecialNutrients(dt);return;}
             for(int i=0;i<steps&&gameObject.activeInHierarchy;i++)
                 ApplyVitalsStep(SimulationSubsteps.Slice(dt,i,steps),rate);
         }

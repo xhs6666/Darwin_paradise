@@ -32,6 +32,7 @@ namespace DarwinPark.UI
         private Vector2 _settingsScroll;
         private readonly WorldSaveDetailsPage _saveDetails=new WorldSaveDetailsPage();
         private readonly Dictionary<string,Rect> _saveCardRects=new Dictionary<string,Rect>();
+        private readonly Dictionary<string,Rect> _saveButtonRects=new Dictionary<string,Rect>();
         private Rect _saveHitViewport;
         public Rect SettingsWindowRect=>new Rect((Screen.width-Mathf.Min(480,Screen.width-32))/2,(Screen.height-Mathf.Min(560,Screen.height-32))/2,Mathf.Min(480,Screen.width-32),Mathf.Min(560,Screen.height-32));
         public Rect SettingsReturnRect {get{var r=SettingsWindowRect;return new Rect(r.x+8,r.yMax-48,r.width-16,38);}}
@@ -60,6 +61,7 @@ namespace DarwinPark.UI
             _=GameplayTuning.Current;
             if (PlayerPrefs.HasKey("FullScreen")) Screen.fullScreen = PlayerPrefs.GetInt("FullScreen") != 0;
             if (PlayerPrefs.HasKey("QualityLevel")) QualitySettings.SetQualityLevel(Mathf.Clamp(PlayerPrefs.GetInt("QualityLevel"), 0, QualitySettings.names.Length - 1), true);
+            SimulationClock.LoadDayNightPreferences();
             // ★ 适配：在画质恢复之后应用锁帧，避免画质档位覆盖帧率节奏。
             FramePacingSettings.Apply();RuntimePerformanceCapture.Ensure(this);
         }
@@ -150,6 +152,7 @@ namespace DarwinPark.UI
         private void RefreshSaves()
         {
             _saveCardRects.Clear();
+            _saveButtonRects.Clear();
             try { _saves = WorldSaveStore.List(); }
             catch (Exception ex) { _message = "无法读取存档目录：" + ex.Message; Debug.LogException(ex); }
         }
@@ -230,10 +233,18 @@ namespace DarwinPark.UI
         private bool HandleSaveContext(Event evt)
         {
             // ★ 修复（防Bug回归）：非主键的控件事件可被 Unity 标记为 Ignore，原始 MouseDown 仍有效；已消费的事件仍不得重用。
-            if(evt.rawType!=EventType.MouseDown||evt.type==EventType.Used||evt.button!=1||_session.Busy)return false;
+            // ★ 新增：支持右键任意区域或左键双击卡片空白处（避开内部按钮）打开存档详情页。
+            if(evt.rawType!=EventType.MouseDown||evt.type==EventType.Used||_session.Busy)return false;
+            bool isRightClick=evt.button==1;
+            bool isDoubleClick=evt.button==0&&evt.clickCount>=2;
+            if(!isRightClick&&!isDoubleClick)return false;
             var screen=GUIUtility.GUIToScreenPoint(evt.mousePosition);if(!_saveHitViewport.Contains(screen))return false;
-            foreach(var entry in _saves)if(_saveCardRects.TryGetValue(entry.path,out var rect)&&rect.Contains(screen))
-            {_saveDetails.Open(entry);_page="savedetails";_scroll=Vector2.zero;evt.Use();return true;}
+            foreach(var entry in _saves)
+            {
+                if(!_saveCardRects.TryGetValue(entry.path,out var rect)||!rect.Contains(screen))continue;
+                if(isDoubleClick&&_saveButtonRects.TryGetValue(entry.path,out var btnRect)&&btnRect.Contains(screen))return false;
+                _saveDetails.Open(entry);_page="savedetails";_scroll=Vector2.zero;evt.Use();return true;
+            }
             return false;
         }
         private void DrawPageHeading()
@@ -250,7 +261,7 @@ namespace DarwinPark.UI
         }
         private void DrawSaves()
         {
-            GUILayout.Label("选择一个世界，继续演化 · 右键存档查看详情和删除",RuntimeMenuTheme.Muted);
+            GUILayout.Label("选择一个世界，继续演化 · 右键或双击卡片空白处查看详情和删除",RuntimeMenuTheme.Muted);
             if (RuntimeMenuTheme.Button("创建新世界",null,true,44)) NewWorldForm();
             if (_saves.Count == 0) GUILayout.Label("还没有存档，创建一个新世界开始游戏。");
             foreach (var entry in _saves)
@@ -274,6 +285,8 @@ namespace DarwinPark.UI
                         if(RuntimeMenuTheme.Button("需要升级 · 查看详情","save",true,38)){_saveDetails.Open(entry);_page="savedetails";_scroll=Vector2.zero;}
                     }
                     else if (RuntimeMenuTheme.Button("进入世界","play",true,38)) TryStart(() => _session.Open(WorldSaveStore.Read(entry.path)));
+                    if(Event.current.type==EventType.Repaint)
+                        _saveButtonRects[entry.path]=GUIUtility.GUIToScreenRect(GUILayoutUtility.GetLastRect());
                 }
                 GUILayout.EndVertical();
                 // ★ 修复（防Bug回归）：只缓存 Repaint 完成后的整张卡片，标题、元数据和进入按钮共用同一点击区域。
@@ -404,9 +417,17 @@ namespace DarwinPark.UI
                 GUILayout.EndHorizontal();
             }
             GUILayout.Label("开启后模拟持续推进，静止观察时按间隔抽帧提交 3D 渲染；操作镜头或菜单时自动恢复满帧。", new GUIStyle(RuntimeMenuTheme.Muted) { wordWrap = true });
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("昼夜视觉与逻辑解耦");
+            GUILayout.FlexibleSpace();
+            bool sunDecouple = SimulationClock.SunVisualDecoupleEnabled;
+            if (GUILayout.Button(sunDecouple ? "●  开" : "○  关", sunDecouple ? RuntimeMenuTheme.Primary : GUI.skin.button, GUILayout.Width(80), GUILayout.Height(30)))
+                SimulationClock.SetSunVisualDecoupleEnabled(!sunDecouple);
+            GUILayout.EndHorizontal();
+            GUILayout.Label("开启：高倍速下限速视觉太阳防止天空盒闪烁（若规则中开启「控制模式24分钟昼夜」则由规则覆盖）；关闭：视觉与逻辑不解耦。", new GUIStyle(RuntimeMenuTheme.Muted) { wordWrap = true });
             GUILayout.Label($"视角移动速度 {Mathf.RoundToInt(OrbitCamera.MovementSpeed*100)}%");
             OrbitCamera.MovementSpeed=RuntimeMenuTheme.Slider(OrbitCamera.MovementSpeed,.25f,3f);
-            if (RuntimeMenuTheme.Button("保存设置","save",true,40)) { FramePacingSettings.Save(); RenderDecouplingRuntime.Save(); OrbitCamera.SaveMovementSpeed(); PlayerPrefs.SetFloat("MasterVolume", _volume); PlayerPrefs.SetInt("FullScreen", Screen.fullScreen ? 1 : 0); PlayerPrefs.SetInt("QualityLevel", QualitySettings.GetQualityLevel()); PlayerPrefs.Save(); _message = "设置已保存"; }
+            if (RuntimeMenuTheme.Button("保存设置","save",true,40)) { FramePacingSettings.Save(); RenderDecouplingRuntime.Save(); SimulationClock.SaveSunVisualDecoupleSetting(); OrbitCamera.SaveMovementSpeed(); PlayerPrefs.SetFloat("MasterVolume", _volume); PlayerPrefs.SetInt("FullScreen", Screen.fullScreen ? 1 : 0); PlayerPrefs.SetInt("QualityLevel", QualitySettings.GetQualityLevel()); PlayerPrefs.Save(); _message = "设置已保存"; }
             GUILayout.Label("游戏数值配置："+GameplayTuning.FilePath,new GUIStyle(RuntimeMenuTheme.Muted){wordWrap=true});
             if(RuntimeMenuTheme.Button("重新载入数值配置",null,false,32)){GameplayTuning.Reload();_message="已载入有效配置；外部修改也会自动生效";}
         }
@@ -426,10 +447,13 @@ namespace DarwinPark.UI
         public void ReturnToMainMenu()
         {
             if(!_visible||_page!="pause"||_session.Busy)return;
-            if(LanSession.Instance?.IsClient==true){LanSession.Instance.LeaveToMenu();return;}
+            if(LanSession.Instance?.IsClient==true){EntityViewController.Instance?.ExitView(autoPause:false);LanSession.Instance.LeaveToMenu();return;}
             if(LanSession.Instance?.IsHost==true)LanSession.Instance.CloseHost();
             try
             {
+                // ★ 修复（控制模式退出重进镜头错位）：保存并卸载世界前先退出第一人称实体操控，
+                // 让轨道相机回归实体上方安全视角并恢复 nearClip，避免把 0.3m 贴地眼位写入存档导致下次进入镜头穿地错位。
+                EntityViewController.Instance?.ExitView(autoPause:false);
                 _session.ReturnToMenu(_wasRunning);
                 _page="main";_settingsBack="main";_message="世界已保存";_scroll=Vector2.zero;
                 Cursor.lockState=CursorLockMode.None;Cursor.visible=true;
@@ -441,8 +465,8 @@ namespace DarwinPark.UI
         {_visible=true;_page="main";_message=message;_scroll=Vector2.zero;GameInputGate.Blocked=true;Capture();}
         private void Quit()
         {
-            // ★ 修复（防Bug回归）：保存失败必须留在游戏内显示原因，避免退出时静默丢失进度。
-            try { if (_session.Current != null) _session.SaveNow(_visible ? _wasRunning : (bool?)null); }
+            // ★ 修复（防Bug回归）：保存失败必须留在游戏内显示原因，避免退出时静默丢失进度；退出前先退出实体操控以保存有效轨道镜头。
+            try { if (_session.Current != null) { EntityViewController.Instance?.ExitView(autoPause:false); _session.SaveNow(_visible ? _wasRunning : (bool?)null); } }
             catch (Exception ex) { _message = "保存失败，尚未退出：" + ex.Message; Debug.LogException(ex); return; }
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

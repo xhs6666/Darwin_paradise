@@ -1,0 +1,11 @@
+{
+  "id": "herb_grass_clump",
+  "primitive": "grass_clump",
+  "modelResource": "",
+  "color": "#58BA42",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 4, "y": 4, "z": 4 },
+  "efficiencyAttribute": "absorbEfficiency",
+  "efficiencyMaximum": 15,
+  "efficientColor": "#27822E"
+}

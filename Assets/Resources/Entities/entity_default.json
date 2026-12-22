@@ -1,14 +1,14 @@
 {
-  "entityName": "初代达尔文生物",
+  "entityName": "原始基础生物",
   "genes": [
     {
       "definitionId": "gene_growth",
-      "value": 50,
+      "value": 35,
       "tier": 0
     },
     {
       "definitionId": "gene_reproduction",
-      "value": 50,
+      "value": 45,
       "tier": 0
     },
     {
@@ -23,7 +23,7 @@
     },
     {
       "definitionId": "gene_photosynthesis",
-      "value": 50,
+      "value": 45,
       "tier": 1
     }
   ]

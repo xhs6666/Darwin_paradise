@@ -1,0 +1,8 @@
+{
+  "id": "fruit_berry_pendant",
+  "primitive": "fruit_berry_pendant",
+  "modelResource": "",
+  "color": "#F0562B",
+  "minimumScale": { "x": 0.04, "y": 0.04, "z": 0.04 },
+  "maximumScale": { "x": 2, "y": 2, "z": 2 }
+}

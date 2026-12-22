@@ -106,6 +106,7 @@ namespace DarwinPark.Entities.Simulation
         public static void Ensure(GameObject owner){if(_instance==null)owner.AddComponent<EntityWorkScheduler>();}
         private void Awake(){if(_instance!=null&&_instance!=this){Destroy(this);return;}_instance=this;}
         private void OnDestroy(){if(_instance==this)_instance=null;_entries.Clear();}
+        public static bool IsActive => _instance != null && _instance.isActiveAndEnabled;
         public static bool Handled(EntityGeneController genes)=>_instance!=null&&_instance.isActiveAndEnabled&&_instance._entries.TryGetValue(genes,out var entry)&&entry.frame==Time.frameCount;
         // ★ 适配：环境与代谢均只查一次调度条目，避免同帧重复散列相同实体。
         public static bool Dormant(EntityGeneController genes)=>_instance!=null&&_instance.isActiveAndEnabled&&
@@ -139,6 +140,8 @@ namespace DarwinPark.Entities.Simulation
             if(hasClock&&clock.IsRunning)
             {
                 ParallelPerceptionBatch.UpdateIfNeeded(clock.GameTime);
+                CoreSim.BatchForagingPerceptionJob.UpdateIfNeeded(clock.GameTime);
+                CoreSim.PlanetBurstClimateCache.UpdateIfNeeded(clock.GameTime);
                 ParallelShoreLookahead.UpdateForFrame();
             }
             Advance(hasClock?clock.GameDeltaTime:Time.deltaTime);
@@ -166,7 +169,13 @@ namespace DarwinPark.Entities.Simulation
             if(_signaturesDirty)TrimSignatures();
             // 三档优先级用线性分桶，普通实体不再付出O(n log n)组件查询成本。
             foreach(var group in _groups)foreach(var member in group.members)member.count=group.members.Count;
-            AdvanceActive(_controlled,dt,tuning,false);AdvanceActive(_injured,dt,tuning,false);AdvanceActive(_active,dt,tuning,true);
+            // ★ 关键修复：高人口下 _injured（含大量被啃食植物与轻伤个体）若禁止分片会完全绕过 4 分片，导致每帧 370+ 次全量 AdvanceSimulation！
+            // 仅玩家主控实体（_controlled）保持每帧 100% 更新；_injured 与 _active 共用总活跃人口档位自动 2/4 分片（精确累加 dt 零误差）。
+            int totalActive = _injured.Count + _active.Count;
+            int sharedMask = totalActive > 240 ? 3 : (totalActive > 100 ? 1 : 0);
+            AdvanceActive(_controlled, dt, tuning, 0);
+            AdvanceActive(_injured, dt, tuning, sharedMask);
+            AdvanceActive(_active, dt, tuning, sharedMask);
             // 最久未结算者优先，持续生成近邻组不会饿死远处组。
             SettleGroups(tuning);
         }
@@ -296,11 +305,10 @@ namespace DarwinPark.Entities.Simulation
             else if(entry.stats!=null&&entry.stats.CapacityRemaining("health")>0)_injured.Add(entry);
             else _active.Add(entry);
         }
-        private static void AdvanceActive(List<EntityScheduleEntry> entries,float dt,GameplayTuning tuning,bool allowStagger)
+        private static void AdvanceActive(List<EntityScheduleEntry> entries,float dt,GameplayTuning tuning,int mask)
         {
-            // ★ 架构优化（2000 实体活跃动物分帧时间片）：>160 只普通活跃个体自动 2 分片，>320 只自动 4 分片，
-            // 非当前分片帧仅累加 pending 时间，轮到分片帧时合并补算 dt+owed，总模拟时间零误差且主线程 AI 负载直降 50%~75%。
-            int mask = allowStagger ? (entries.Count > 320 ? 3 : (entries.Count > 160 ? 1 : 0)) : 0;
+            // ★ 架构优化：按总活跃实体数统一 2/4 分片，非当前分片帧仅累加 pending 时间，轮到分片帧时合并 1 步补算 dt+owed，
+            // 彻底消除“大量轻伤/被啃食实体进入 _injured 绕过分片”导致的主线程 34ms 瓶颈。
             int activeSlice = Time.frameCount & mask;
             foreach(var entry in entries)
             {
@@ -312,8 +320,10 @@ namespace DarwinPark.Entities.Simulation
                     continue;
                 }
                 float owed=Mathf.Min(entry.pending,tuning.mergeMaximumCatchupSeconds);entry.pending-=owed;
+                // ★ 关键修复：非休眠分片活跃实体的 Vitals/Environment 已由 EntityCoreTickBatch 逐帧通过 Burst/分片推进，
+                // 不应在此重复调用 StationaryCohortKernel.AdvanceCore(owed)（否则会造成代谢与环境双倍重算并绕过 Burst）！
                 entry.genes.AdvanceSimulation(dt+owed);
-                if(owed>0&&entry.genes!=null&&entry.genes.gameObject.activeInHierarchy)StationaryCohortKernel.AdvanceCore(entry.genes,owed);
+                if(mask==0&&owed>0&&entry.genes!=null&&entry.genes.gameObject.activeInHierarchy)StationaryCohortKernel.AdvanceCore(entry.genes,owed);
             }
         }
         private static bool CanShare(StationaryCohort group,EntityScheduleEntry first)

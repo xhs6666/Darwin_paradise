@@ -224,6 +224,9 @@ namespace DarwinPark.Planet
             // 4. 配置渲染器并传递 Shader 参数
             var mr = GetComponent<MeshRenderer>();
             if (TerrainMaterial != null) mr.sharedMaterial = TerrainMaterial;
+            // ★ 关键优化：200 万面级球面地形无需向级联阴影贴图投射阴影（光照由星球 Shader 解析法线计算），
+            // 关闭后直接削减每帧 400 万~800 万阴影三角面，解决 0 实体下也无法稳定 60 FPS 的 GPU 瓶颈。
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
             // ★ 核心修复：把当前配置传给 Shader，防止 Shader 里写死
             var block = new MaterialPropertyBlock();
@@ -238,10 +241,12 @@ namespace DarwinPark.Planet
             mr.SetPropertyBlock(block);
 
             // 5. 配置碰撞体 (只获取一次，绝不重复)
-            // ★ 修复（防Bug回归）：超过2,097,152三角形时禁用Fast Midphase，保留其余选项；小网格按Inspector偏好恢复。
+            // ★ 修复（防Bug回归）：超过 2,000,000 三角形时先清空 sharedMesh 再禁用 Fast Midphase，避免 Unity 复用旧 cookingOptions 报超限警告。
+            int triCount = Data.Triangles.Length / 3;
             var cooking = mc.cookingOptions & ~MeshColliderCookingOptions.UseFastMidphase;
-            if (useFastMidphase && Data.Triangles.Length / 3 <= FastMidphaseTriangleLimit)
+            if (useFastMidphase && triCount < FastMidphaseTriangleLimit)
                 cooking |= MeshColliderCookingOptions.UseFastMidphase;
+            mc.sharedMesh = null;
             mc.cookingOptions = cooking;
             mc.sharedMesh = _mesh;
 

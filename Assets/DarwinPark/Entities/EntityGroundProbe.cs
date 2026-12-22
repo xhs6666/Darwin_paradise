@@ -25,6 +25,7 @@ namespace DarwinPark.Entities
         private float _sweepRadius,_sweepClearance,_sweepWaterUpper;
         private bool _exactWater,_hasLastDry;
         private Vector3 _lastDryPosition;
+        private float _lastRecoverTime = -10f;
         internal bool NearWater(float distance)=>_sample.underwater||_shoreClearance<=distance;
         // ★ 新增：记录非游泳陆生个体最近一次确认干爽的坐标；若在相邻移动中被碰撞推入浅水，可瞬间回退岸上避免原地溺死锁。
         internal void RecordDryPosition(in EntityGroundSample sample)
@@ -38,8 +39,10 @@ namespace DarwinPark.Entities
         internal bool TryRecoverShallowShore(in EntityGroundSample sample,Vector3 current,out Vector3 dryPosition)
         {
             dryPosition=default;
-            if(!_hasLastDry||!sample.underwater||sample.immersion>.75f)return false;
+            // ★ 修复（防原地闪退）：限制浅滩回退冷却（0.45s），防止河岸处逐物理步反复瞬移拉回造成鬼畜抖动。
+            if(!_hasLastDry||!sample.underwater||sample.immersion>.75f||Time.fixedTime-_lastRecoverTime<0.45f)return false;
             if((current-_lastDryPosition).sqrMagnitude>16f){_hasLastDry=false;return false;}
+            _lastRecoverTime=Time.fixedTime;
             dryPosition=_lastDryPosition;
             return true;
         }

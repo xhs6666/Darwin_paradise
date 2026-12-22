@@ -30,13 +30,15 @@ namespace DarwinPark.UI
         private float _distance, _height, _lastClickTime = -10;
         private DarwinEntity _lastClicked;
         private bool _active;
+        private bool _pausedByExitView;
         private EntityPossessionInput _input;
         private EntityFirstPersonCamera _firstPerson;
         private void Awake() { Instance = this; _input = GetComponent<EntityPossessionInput>(); _firstPerson = gameObject.AddComponent<EntityFirstPersonCamera>();
             // ★ 适配：无界面的Q输入独立接入，不再安装免费生成补给的按钮工具。
             if(GetComponent<EnergyBlockInput>()==null)gameObject.AddComponent<EnergyBlockInput>();
-            // ★ 适配：控制模式下在屏幕右下方显示快捷键图标提示列。
-            if(GetComponent<PossessionHotkeyHUD>()==null)gameObject.AddComponent<PossessionHotkeyHUD>(); }
+            // ★ 适配：控制模式下在屏幕右下方显示快捷键图标提示列，并挂载顶部居中准星目标简略信息面板与命中反馈。
+            if(GetComponent<PossessionHotkeyHUD>()==null)gameObject.AddComponent<PossessionHotkeyHUD>();
+            if(GetComponent<TargetCrosshairInfoHUD>()==null)gameObject.AddComponent<TargetCrosshairInfoHUD>(); }
         private void Update()
         {
             if (_active && (Target == null || !Target.isActiveAndEnabled ||
@@ -93,12 +95,20 @@ namespace DarwinPark.UI
             _distance = followDistance; _height = followHeight;
             Target = entity; _manual = entity.GetComponent<EntityManualControl>() ?? entity.gameObject.AddComponent<EntityManualControl>();
             _manual.BeginControl(_planet); _active = true; _orbit.EntityViewActive = true;
+            SimulationClock.ControlModeActive = true;
             DarwinPark.Entities.Ecology.PlayerLineageTracker.EnsureInitial(entity);
             // ★ 适配：清理旧输入框焦点，进入时立即锁鼠标并生成准星。
             EventSystem.current?.SetSelectedGameObject(null);
             _input.Begin(_manual,_planet,_height,_distance);
             // ★ 适配：锁定眼位，不再用偏肩追随镜头。
             _firstPerson.Begin(entity, camera);
+            // ★ 修复：退出控制模式自动暂停后，重新进入实体控制时自动恢复时间流动。
+            if (_pausedByExitView && !WorldAuthority.Online && WorldRuntimeGate.Ready && !WorldRuntimeGate.Loading
+                && ServiceLocator.TryGet<SimulationClock>(out var resumeClock) && !resumeClock.IsRunning)
+            {
+                resumeClock.Play();
+            }
+            _pausedByExitView = false;
             // ★ 修复（防Bug回归）：按用户要求不创建操控提示栏或按钮，仅保留键盘操作。
             return true;
         }
@@ -116,6 +126,7 @@ namespace DarwinPark.UI
         {
             if (!_active) return;
             _active = false;
+            SimulationClock.ControlModeActive = false;
             _input?.End();
             _firstPerson?.End();
             if (_manual != null) _manual.Release();
@@ -130,6 +141,7 @@ namespace DarwinPark.UI
                 && ServiceLocator.TryGet<SimulationClock>(out var clock) && clock.IsRunning)
             {
                 clock.Pause();
+                _pausedByExitView = true;
             }
         }
         private static bool IsTyping()

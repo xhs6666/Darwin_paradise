@@ -51,7 +51,15 @@ namespace DarwinPark.Entities
 
             float reach=_combatSettings.attackReach+tuning.manualAttackReachBonus;
             var target=EntityAttackAim.Pick(gameObject,_aimRay.Value,aimRayDistance,tuning.manualAimPadding,_genes,actor,_collider,reach);
-            if(target==null||Ecology.EntityCombat.Ensure(target.gameObject).Receive(actor,damage)<=0)return;
+            if(target==null)return;
+            // ★ 新增：精确采样射线命中点以支持分部位伤害（头部要害 / 护甲 / 肢体 / 储囊 / 果实）。
+            Vector3? hitPoint=null;
+            var targetCol=target.CachedCollider;
+            if(targetCol!=null&&targetCol.Raycast(_aimRay.Value,out var rayHit,aimRayDistance+reach))
+                hitPoint=rayHit.point;
+            else
+                hitPoint=_aimRay.Value.GetPoint(Vector3.Distance(_aimRay.Value.origin,target.transform.position));
+            if(Ecology.EntityCombat.Ensure(target.gameObject).Receive(actor,damage,hitPoint)<=0)return;
             _genes.AttackCooldown=_combatSettings.attackInterval;
             if(!Ecology.EcologyQueries.Alive(target))Ecology.AntColonyCombat.SettleSoldierAttack(_genes,target,true);
         }

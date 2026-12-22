@@ -1,0 +1,8 @@
+{
+  "id": "shell_carapace_dome",
+  "primitive": "shell_carapace_dome",
+  "modelResource": "",
+  "color": "#6E5A44",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 4, "y": 4, "z": 4 }
+}

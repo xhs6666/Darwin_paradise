@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_parental_care",
+  "displayName": "护幼育幼基因",
+  "category": "Social",
+  "parentGeneId": "gene_reproduction",
+  "isBaseGene": false,
+  "tier": 2,
+  "logicScriptId": "",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "juvenileProtectionRadius", "minValue": 8, "maxValue": 20 },
+    { "attributeId": "offspringCareBonus", "minValue": 0.10, "maxValue": 0.25 }
+  ],
+  "states": [
+    {
+      "stateId": "kin_avoidance",
+      "displayName": "血缘避食",
+      "center": 30,
+      "color": [0.38, 0.82, 0.68]
+    },
+    {
+      "stateId": "brood_guard",
+      "displayName": "护幼反击",
+      "center": 75,
+      "color": [0.92, 0.58, 0.26]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_reproduction", "gene_locomotion"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

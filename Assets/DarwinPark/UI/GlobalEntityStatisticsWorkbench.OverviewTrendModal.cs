@@ -32,7 +32,6 @@ namespace DarwinPark.UI
         private OverviewTrendCard _activeTrendCard = OverviewTrendCard.None;
         private int _trendRangeIndex = 2; // 0=近30天, 1=近1年, 2=全部历程
         private int _trendHiddenMask;
-        private float _nextBackgroundTrendSample;
 
         private readonly List<OverviewTrendSample> _filteredTrendSamples = new(360);
         private static GUIStyle _modalTitleStyle, _modalSubStyle, _modalAxisStyle, _modalTipStyle, _modalChipStyle;
@@ -98,14 +97,22 @@ namespace DarwinPark.UI
             }
         }
 
-        private void TickOverviewTrendSampling()
+        private static float _nextGlobalOverviewTrendSample;
+
+        /// <summary>★ 修复（防Bug回归）：即使玩家尚未打开全局统计工作台，也在后台定期采集总览历史趋势样本，避免首次双击卡片始终显示「历史采样点积累中」。</summary>
+        internal static void SampleOverviewTrendInBackground()
         {
             if (!WorldRuntimeGate.Ready || WorldRuntimeGate.Loading) return;
-            if (Time.unscaledTime < _nextBackgroundTrendSample) return;
-            _nextBackgroundTrendSample = Time.unscaledTime + 6f;
+            if (Time.unscaledTime < _nextGlobalOverviewTrendSample) return;
+            _nextGlobalOverviewTrendSample = Time.unscaledTime + 6f;
             if (ServiceLocator.TryGet<SimulationClock>(out var clock) && !clock.IsRunning) return;
             var snap = GlobalStatisticsSnapshot.Build();
             GlobalOverviewTrendHistory.Record(snap);
+        }
+
+        private void TickOverviewTrendSampling()
+        {
+            SampleOverviewTrendInBackground();
         }
 
         private void DrawOverviewTrendModal(Rect panelLocalRect)

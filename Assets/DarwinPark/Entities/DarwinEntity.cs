@@ -59,6 +59,23 @@ namespace DarwinPark.Entities
         }
 
         public EntityGeneController Genes { get; private set; }
+        // ★ Phase II：关联至非托管 SoA 仿真内核的轻量句柄（8 字节），用于跨阶段平滑过渡到去 GameObject 化。
+        public CoreSim.EntityHandle SimHandle { get; private set; }
+
+        // ★ 新增（阶段 3.3 实体组件集中缓存 EntityContext）：缓存高频组件引用，消除批外重复 GetComponent/TryGetComponent 跨界调用。
+        private Stats.EntityStats _cachedStats;
+        private Rigidbody _cachedRigidbody;
+        private Collider _cachedCollider;
+        private EntityLifeCycle _cachedLifeCycle;
+        private Ecology.EntityDiseaseHost _cachedDiseaseHost;
+        private Ecology.SpecificImmunityBank _cachedImmunityBank;
+
+        public Stats.EntityStats CachedStats => _cachedStats != null ? _cachedStats : (_cachedStats = GetComponent<Stats.EntityStats>());
+        public Rigidbody CachedRigidbody => _cachedRigidbody != null ? _cachedRigidbody : (_cachedRigidbody = GetComponent<Rigidbody>());
+        public Collider CachedCollider => _cachedCollider != null ? _cachedCollider : (_cachedCollider = GetComponent<Collider>());
+        public EntityLifeCycle CachedLifeCycle => _cachedLifeCycle != null ? _cachedLifeCycle : (_cachedLifeCycle = GetComponent<EntityLifeCycle>());
+        public Ecology.EntityDiseaseHost CachedDiseaseHost => _cachedDiseaseHost != null ? _cachedDiseaseHost : (_cachedDiseaseHost = OptionalComponent.Read<Ecology.EntityDiseaseHost>(this));
+        public Ecology.SpecificImmunityBank CachedImmunityBank => _cachedImmunityBank != null ? _cachedImmunityBank : (_cachedImmunityBank = OptionalComponent.Read<Ecology.SpecificImmunityBank>(this));
 
         public IReadOnlyCollection<string> Traits => _traits;
         private readonly HashSet<string> _traits = new();
@@ -75,11 +92,26 @@ namespace DarwinPark.Entities
         private void Awake()
         {
             Genes = GetComponent<EntityGeneController>();
+            _cachedStats = GetComponent<Stats.EntityStats>();
+            _cachedRigidbody = GetComponent<Rigidbody>();
+            _cachedCollider = GetComponent<Collider>();
+            _cachedLifeCycle = GetComponent<EntityLifeCycle>();
             EnsureEntityHexId();
         }
 
-        private void OnEnable() => EntityRegistry.Register(this);
-        private void OnDisable() => EntityRegistry.Unregister(this);
+        private void OnEnable()
+        {
+            EntityRegistry.Register(this);
+            SimHandle = CoreSim.EntitySimStore.Register(this);
+        }
+
+        private void OnDisable()
+        {
+            CoreSim.EntityPhysicsProxyBudget.Unregister(this);
+            CoreSim.EntitySimStore.Unregister(this);
+            SimHandle = default;
+            EntityRegistry.Unregister(this);
+        }
 
         public void EnableTrait(string id) { if (!string.IsNullOrEmpty(id)) _traits.Add(id); }
         public void DisableTrait(string id) { if (!string.IsNullOrEmpty(id)) _traits.Remove(id); }

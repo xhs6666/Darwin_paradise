@@ -19,6 +19,8 @@ namespace DarwinPark.Planet
             public Material CoreMat;
             public Material PlumeMat;
             public Material RingMat;
+            public ParticleSystem Particles;
+            public Material ParticleMat;
             public CatastrophicDisasterKind Kind;
         }
 
@@ -105,6 +107,8 @@ namespace DarwinPark.Planet
                 CatastrophicDisasterKind.Meteor => new Color(1f, 0.42f, 0.12f, 0.9f),
                 CatastrophicDisasterKind.Volcano => new Color(1f, 0.25f, 0.08f, 0.9f),
                 CatastrophicDisasterKind.Heatwave => new Color(1f, 0.65f, 0.18f, 0.75f),
+                CatastrophicDisasterKind.AcidRain => new Color(0.58f, 0.92f, 0.18f, 0.85f),
+                CatastrophicDisasterKind.Drought => new Color(0.92f, 0.56f, 0.16f, 0.80f),
                 _ => new Color(0.35f, 0.82f, 1f, 0.75f)
             };
             lr.startColor = lr.endColor = ringColor;
@@ -147,6 +151,58 @@ namespace DarwinPark.Planet
                 plumeGo.GetComponent<MeshRenderer>().sharedMaterial = plumeMat;
                 node.Plume = plumeGo.transform;
                 node.PlumeMat = plumeMat;
+            }
+            else if (d.kind == CatastrophicDisasterKind.AcidRain || d.kind == CatastrophicDisasterKind.Drought)
+            {
+                // ★ 新增（阶段 2.6）：酸雨/干旱专属气候染色云盖 + 专属降酸/扬尘粒子特效。
+                bool isAcid = d.kind == CatastrophicDisasterKind.AcidRain;
+                var canopyGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                canopyGo.name = isAcid ? "AcidCloudCanopy" : "DroughtHeatHaze";
+                canopyGo.transform.SetParent(root.transform, false);
+                canopyGo.layer = gameObject.layer;
+                var cCol = canopyGo.GetComponent<Collider>();
+                if (cCol != null) Destroy(cCol);
+                var cMat = new Material(_litShader);
+                cMat.color = isAcid
+                    ? new Color(0.46f, 0.78f, 0.18f, 0.42f)
+                    : new Color(0.88f, 0.54f, 0.18f, 0.30f);
+                canopyGo.GetComponent<MeshRenderer>().sharedMaterial = cMat;
+                node.Core = canopyGo.transform;
+                node.CoreMat = cMat;
+
+                var psGo = new GameObject(isAcid ? "AcidRainParticles" : "DroughtDustParticles");
+                psGo.transform.SetParent(root.transform, false);
+                psGo.layer = gameObject.layer;
+                var ps = psGo.AddComponent<ParticleSystem>();
+                var main = ps.main;
+                main.loop = true;
+                main.simulationSpace = ParticleSystemSimulationSpace.Local;
+                main.maxParticles = 96;
+                main.startLifetime = isAcid ? 1.2f : 2.6f;
+                main.startSpeed = isAcid ? 18f : 3.2f;
+                main.startSize = isAcid ? 0.35f : 0.85f;
+                main.startColor = isAcid
+                    ? new Color(0.68f, 0.98f, 0.24f, 0.85f)
+                    : new Color(0.92f, 0.66f, 0.30f, 0.58f);
+
+                var emission = ps.emission;
+                emission.rateOverTime = isAcid ? 48f : 26f;
+
+                var shape = ps.shape;
+                shape.shapeType = ParticleSystemShapeType.Circle;
+                shape.radius = Mathf.Clamp(_planet.radius * Mathf.Sin(Mathf.Clamp(d.radiusRadians, 0.03f, 0.6f)), 6f, 32f);
+                // 酸雨从高空向下滴落（-Y），干旱扬尘从地表缓慢升腾（+Y）
+                shape.rotation = isAcid ? new Vector3(90f, 0f, 0f) : new Vector3(-90f, 0f, 0f);
+
+                var psRend = psGo.GetComponent<ParticleSystemRenderer>();
+                var psMat = new Material(_lineShader);
+                psMat.color = main.startColor.color;
+                psRend.sharedMaterial = psMat;
+                psRend.renderMode = isAcid ? ParticleSystemRenderMode.Stretch : ParticleSystemRenderMode.Billboard;
+                if (isAcid) psRend.lengthScale = 3.2f;
+
+                node.Particles = ps;
+                node.ParticleMat = psMat;
             }
 
             RebuildRing(node, d.centerDirection, d.radiusRadians);
@@ -218,6 +274,22 @@ namespace DarwinPark.Planet
                 node.Plume.localRotation = Quaternion.FromToRotation(Vector3.up, dir);
                 node.Plume.localScale = new Vector3(2.8f + 0.6f * pulse, plumeH * 0.5f, 2.8f + 0.6f * pulse);
             }
+            else if ((node.Kind == CatastrophicDisasterKind.AcidRain || node.Kind == CatastrophicDisasterKind.Drought) && node.Core != null)
+            {
+                bool isAcid = node.Kind == CatastrophicDisasterKind.AcidRain;
+                float span = Mathf.Clamp(_planet.radius * Mathf.Sin(Mathf.Clamp(d.radiusRadians, 0.03f, 0.6f)), 6f, 32f);
+                float alt = isAcid ? 18f : 4.5f;
+                node.Core.localPosition = dir * (surface + alt);
+                node.Core.localRotation = Quaternion.FromToRotation(Vector3.up, dir);
+                node.Core.localScale = new Vector3(span * 1.4f * pulse, isAcid ? 3.2f : 1.6f, span * 1.4f * pulse);
+
+                if (node.Particles != null)
+                {
+                    var pTr = node.Particles.transform;
+                    pTr.localPosition = dir * (surface + (isAcid ? 19f : 1.2f));
+                    pTr.localRotation = Quaternion.FromToRotation(Vector3.up, dir);
+                }
+            }
         }
 
         private static void DestroyNode(VisualNode node)
@@ -227,6 +299,7 @@ namespace DarwinPark.Planet
             if (node.CoreMat != null) Destroy(node.CoreMat);
             if (node.PlumeMat != null) Destroy(node.PlumeMat);
             if (node.RingMat != null) Destroy(node.RingMat);
+            if (node.ParticleMat != null) Destroy(node.ParticleMat);
         }
     }
 }

@@ -12,7 +12,7 @@
     { "attributeId": "trunkHeight", "minValue": 0.9, "maxValue": 4.2 },
     { "attributeId": "trunkRadius", "minValue": 0.18, "maxValue": 0.62 },
     { "attributeId": "canopyRadius", "minValue": 0.85, "maxValue": 2.6 },
-    { "attributeId": "woodyHardness", "minValue": 12, "maxValue": 78 },
+    { "attributeId": "woodyHardness", "minValue": 10, "maxValue": 65 },
     { "attributeId": "maxHealth", "minValue": 40, "maxValue": 180 },
     { "attributeId": "maxNutrient", "minValue": 60, "maxValue": 260 }
   ],

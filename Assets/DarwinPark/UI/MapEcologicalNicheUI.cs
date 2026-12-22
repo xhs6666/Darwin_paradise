@@ -16,7 +16,7 @@ namespace DarwinPark.UI
     /// </summary>
     public sealed class MapEcologicalNicheUI : MonoBehaviour
     {
-        public float cardWidth = 260f, cardHeight = 164f, leftOffset = 972f, refreshInterval = 1.0f;
+        public float cardWidth = 260f, cardHeight = 164f, leftOffset = 1216f, refreshInterval = 1.0f;
         public RectTransform Card => (RectTransform)transform;
 
         private Text _summaryText, _highlightText;
@@ -90,9 +90,12 @@ namespace DarwinPark.UI
             if (Card.anchorMin != anchor || Card.anchorMax != anchor || Card.pivot != anchor)
                 Card.anchorMin = Card.anchorMax = Card.pivot = anchor;
 
-            float effectiveLeft = WorldAuthority.CanSandboxEdit ? leftOffset : 376f;
-            var point = new Vector2(Mathf.Min(effectiveLeft, Mathf.Max(12, parent.rect.width - cardWidth - 12)), 0);
-            var size = new Vector2(cardWidth, cardHeight);
+            // ★ 修复：自由模式下由 RandomSpawnPanel 统筹四卡横排；生存模式隐藏生成/维持卡后紧跟种群档案（104 + 260 + 12 = 376）。
+            bool sandbox = WorldAuthority.CanSandboxEdit;
+            float effectiveWidth = sandbox ? cardWidth : 260f;
+            float effectiveLeft = sandbox ? leftOffset : 376f;
+            var point = new Vector2(Mathf.Min(effectiveLeft, Mathf.Max(12, parent.rect.width - effectiveWidth - 12)), 0);
+            var size = new Vector2(effectiveWidth, cardHeight);
             if (Card.anchoredPosition != point) Card.anchoredPosition = point;
             if (Card.sizeDelta != size) Card.sizeDelta = size;
             if (Time.unscaledTime >= _nextRefresh) RefreshCard();
@@ -470,23 +473,26 @@ namespace DarwinPark.UI
 
             GUILayout.BeginArea(new Rect(rect.x + 16f, rect.y + 12f, rect.width - 32f, rect.height - 24f));
 
-            // 顶栏
+            // 顶栏（拆分为两行：第一行标题+操作按钮，第二行图例，彻底消除文本换行与按钮重叠）
             GUILayout.BeginHorizontal(GUILayout.Height(28f));
-            GUILayout.Label("生态位食物网（按基因相似实体聚类 · 可拖拽画布与窗口）", RuntimeMenuTheme.Title, GUILayout.ExpandWidth(false));
-            GUILayout.Space(10f);
-            GUILayout.Label("★收藏(金) ⚑玩家种群(绿) 🧬谱系(蓝) ｜ 绿=啃食 红=捕食 橙=食腐 紫=寄生", RuntimeMenuTheme.Muted);
+            GUILayout.Label("生态位食物网（按基因相似实体聚类）", RuntimeMenuTheme.Title, GUILayout.ExpandWidth(false));
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button(_onlyHighlighted ? "★ 仅看重点" : "显示全部", _onlyHighlighted ? RuntimeMenuTheme.Selected : GUI.skin.button, GUILayout.Width(82f), GUILayout.Height(26f)))
+            if (GUILayout.Button(_onlyHighlighted ? "★ 仅看重点" : "显示全部", _onlyHighlighted ? RuntimeMenuTheme.Selected : GUI.skin.button, GUILayout.Width(86f), GUILayout.Height(26f)))
                 _onlyHighlighted = !_onlyHighlighted;
-            if (GUILayout.Button("重置视图", GUILayout.Width(68f), GUILayout.Height(26f))) { _panOffset = Vector2.zero; _zoom = 1f; }
-            if (GUILayout.Button("刷新", GUILayout.Width(50f), GUILayout.Height(26f))) RebuildFoodWeb();
-            if (GUILayout.Button("关闭", GUILayout.Width(50f), GUILayout.Height(26f))) Close();
+            if (GUILayout.Button("重置视图", GUILayout.Width(78f), GUILayout.Height(26f))) { _panOffset = Vector2.zero; _zoom = 1f; }
+            if (GUILayout.Button("刷新", GUILayout.Width(54f), GUILayout.Height(26f))) RebuildFoodWeb();
+            if (GUILayout.Button("关闭", GUILayout.Width(54f), GUILayout.Height(26f))) Close();
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal(GUILayout.Height(20f));
+            GUILayout.Label("★收藏(金)  ⚑玩家种群(绿)  🧬谱系(蓝)  ｜  绿=啃食  红=捕食  橙=食腐  紫=寄生  ｜  左键拖动画布 · 滚轮缩放 · 拖动顶栏移动窗口", RuntimeMenuTheme.Muted);
             GUILayout.EndHorizontal();
 
             // 主食物网画布（支持左/中键拖拽平移 + 滚轮缩放）
             float innerW = rect.width - 32f;
-            float canvasH = rect.height - 116f;
-            var canvasRect = new Rect(0f, 36f, innerW, canvasH);
+            float canvasTop = 54f;
+            float canvasH = rect.height - 134f;
+            var canvasRect = new Rect(0f, canvasTop, innerW, canvasH);
 
             // 画布拖拽与滚轮缩放事件处理（使用相对 BeginArea 的坐标）
             if (canvasRect.Contains(ev.mousePosition))
@@ -577,7 +583,11 @@ namespace DarwinPark.UI
                         p0 = new Vector2(fromNode.NodeRect.xMax, fromNode.NodeRect.center.y);
                         p1 = new Vector2(toNode.NodeRect.xMax + 14f, toNode.NodeRect.center.y);
                     }
-                    DrawClearArrow(p0, p1, baseCol, thickness, related);
+                    // ★ 修复：Unity IMGUI 旋转矩阵会绕过 BeginGroup 硬件裁剪，绘制前用 Liang-Barsky 线段裁剪至画布内部，彻底杜绝箭头溢出窗口。
+                    var clipRect = new Rect(2f, 2f, canvasRect.width - 4f, canvasRect.height - 4f);
+                    bool endInside = clipRect.Contains(p1);
+                    if (ClipLineToRect(ref p0, ref p1, clipRect))
+                        DrawClearArrow(p0, p1, baseCol, thickness, related && endInside);
                 }
             }
 
@@ -648,6 +658,33 @@ namespace DarwinPark.UI
             }
 
             GUILayout.EndArea();
+        }
+
+        /// <summary>★ 修复：Liang-Barsky 2D 线段裁剪，防止旋转箭头在 IMGUI 中越界绘制到画布窗口外部。</summary>
+        private static bool ClipLineToRect(ref Vector2 a, ref Vector2 b, Rect r)
+        {
+            float dx = b.x - a.x;
+            float dy = b.y - a.y;
+            float t0 = 0f, t1 = 1f;
+
+            bool ClipEdge(float p, float q)
+            {
+                if (Mathf.Abs(p) < 1e-6f) return q >= 0f;
+                float t = q / p;
+                if (p < 0f) { if (t > t1) return false; if (t > t0) t0 = t; }
+                else { if (t < t0) return false; if (t < t1) t1 = t; }
+                return true;
+            }
+
+            if (!ClipEdge(-dx, a.x - r.xMin)) return false;
+            if (!ClipEdge(dx, r.xMax - a.x)) return false;
+            if (!ClipEdge(-dy, a.y - r.yMin)) return false;
+            if (!ClipEdge(dy, r.yMax - a.y)) return false;
+
+            Vector2 origA = a;
+            a = new Vector2(origA.x + dx * t0, origA.y + dy * t0);
+            b = new Vector2(origA.x + dx * t1, origA.y + dy * t1);
+            return true;
         }
 
         /// <summary>★ 升级：高清晰度方向箭头（起点圆点 + 粗线干 + 13px 实心三角箭头）。</summary>

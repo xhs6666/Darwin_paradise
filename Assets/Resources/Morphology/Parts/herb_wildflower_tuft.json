@@ -1,0 +1,8 @@
+{
+  "id": "herb_wildflower_tuft",
+  "primitive": "wildflower_tuft",
+  "modelResource": "",
+  "color": "#F7D458",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 3, "y": 3, "z": 3 }
+}

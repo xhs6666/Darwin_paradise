@@ -5,9 +5,9 @@ namespace DarwinPark.Planet
     public sealed class PlanetFreshWaterMesh:MonoBehaviour
     {
         private Mesh _mesh;private Material _material;private GameObject _surface;
-        public float surfaceSpacing=.6f,surfaceLift=.025f;
+        public float surfaceSpacing=.55f,surfaceLift=.04f;
         public int maximumCellCuts=24;
-        public Color deepWaterColor=new(.018f,.15f,.30f,1);public float shelfDepth=2.5f,waveStrength=.075f,visibility=4.2f;
+        public Color deepWaterColor=new(.015f,.14f,.30f,1);public float shelfDepth=5.5f,waveStrength=.075f,visibility=8.5f;
         public static void Rebuild(PlanetTerrainMeshBuilder planet)
         {var visual=planet.GetComponent<PlanetFreshWaterMesh>()??planet.gameObject.AddComponent<PlanetFreshWaterMesh>();visual.Build(planet.Data);}
         private void Build(PlanetTerrainData data)

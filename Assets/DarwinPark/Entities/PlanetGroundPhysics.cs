@@ -20,6 +20,9 @@ namespace DarwinPark.Entities
             if(owner.planet==null||!awake&&StationaryBodyRest.RemainsAsleep(body,genes))return null;
             var ground=prepared??(frame.HasValue?probe.Read(frame.Value):probe.Read(owner.planet));var inward=-ground.up;
             Vector3? contactExtents=null;
+            // ★ P0 优化：全局物理步序号用于缓存 Bounds 与非玩家远景 Align 2 步降频。
+            int fixedStep = (int)(Time.fixedTime * 50f);
+            bool isPlayerControlled = owner.ManualControl != null && owner.ManualControl.IsControlled;
             // 基础表达为0时所有移动修饰仍为0，不必为静止实体遍历群体、角色和附着组件。
             float moveSpeed=GroundMotionSnapshot.Speed(genes);
             // ★ 适配：同一物理回调内的重力 AddForce 由 PhysX 在求解时应用，摩擦与岸线可共享求解前的速度和投影。
@@ -71,6 +74,7 @@ namespace DarwinPark.Entities
                     if(SimulationOptimization.Current.shoreEscapeGuard&&
                         probe.TryRecoverShallowShore(in ground,body.position,out var dryPos))
                     {
+                        owner.ShoreBlocked=true;
                         body.position=dryPos;
                         var recover=(dryPos-ground.position);
                         recover-=ground.up*Vector3.Dot(recover,ground.up);
@@ -91,13 +95,14 @@ namespace DarwinPark.Entities
             {
                 probe.RecordDryPosition(in ground);
                 // ✦ 修复：玩家手动操控不施加海岸空气墙阻挡；AI 实体继续保留海岸防误入水守卫。
-                if(owner.ManualControl?.IsControlled!=true&&tangentSquared>=1e-8f)
+                // ★ P0 优化：复用 PlanetGravity 缓存的碰撞体尺寸（每 16 步或基因变更刷新），彻底消除每物理步千次 Collider.bounds 原生跨界；
+                // 仍完整执行精确的 ReuseDrySweep / ContainsDryMotionSweep 河道与岸线认证（遵循规则 4 防原地闪退）。
+                if(!isPlayerControlled&&tangentSquared>=1e-8f)
                 {
-                    Bounds? bounds=collider!=null?collider.bounds:null;
-                    contactExtents=bounds?.extents;
-                    float bodyRadius=contactExtents?.magnitude??0;
+                    owner.RefreshCachedBounds(collider, genes, ground.position, fixedStep);
+                    float bodyRadius = owner.CachedBoundRadius;
                     var safe=frame.HasValue
-                        ? GuardVelocity(owner,body,ground,probe,tangent,frame.Value,bounds,bodyRadius)
+                        ? GuardVelocityCached(owner,body,ground,probe,tangent,frame.Value,bodyRadius,owner.CachedExtentsY,owner.CachedCenterOffset)
                         : LandRoutePlan.SafeVelocity(probe.Builder,ground.position,tangent,bodyRadius);
                     owner.ShoreBlocked=safe.sqrMagnitude==0;
                     if(!safe.Equals(tangent))EntityGroundProbe.Velocity(body,velocity,safe+ground.up*radialSpeed);
@@ -106,14 +111,41 @@ namespace DarwinPark.Entities
             }
             // 与旧20米向内射线保持同一资格；穿地由共享安全网处理，不能把地下误当成已接触。
             if(!ground.hasSurface||ground.altitude<0||ground.altitude>20)return ground;
-            float radius=contactExtents?.y??(collider!=null?collider.bounds.extents.y:1);
+            // ★ P0 优化：使用缓存的 CachedExtentsY，且非玩家移动实体每 2 个物理步执行一次 2× 速率 Align，平滑度不变且省去 50% MoveRotation 跨界。
+            float radius=contactExtents?.y??owner.CachedExtentsY;
+            bool doAlign = isPlayerControlled || moveSpeed <= 0 || (((owner.BatchIndex + fixedStep) & 1) == 0);
+            float alignRate = isPlayerControlled || moveSpeed <= 0 ? 15f : 30f;
             if(ground.altitude<=radius+.5f)
             {
-                if(moveSpeed<=0){var contactVelocity=body.linearVelocity;var contactTangent=contactVelocity-ground.normal*Vector3.Dot(contactVelocity,ground.normal);if(contactTangent.sqrMagnitude>.01f)EntityGroundProbe.Velocity(body,contactVelocity,contactVelocity-contactTangent*.9f);}
-                EntityGroundProbe.Align(body,ground.normal,15);StationaryBodyRest.TryRest(body,genes,collider,ground,owner.planet,moveSpeed);
+                if(moveSpeed<=0)
+                {
+                    var contactVelocity=body.linearVelocity;var contactTangent=contactVelocity-ground.normal*Vector3.Dot(contactVelocity,ground.normal);
+                    if(contactTangent.sqrMagnitude>.01f)EntityGroundProbe.Velocity(body,contactVelocity,contactVelocity-contactTangent*.9f);
+                    EntityGroundProbe.Align(body,ground.normal,15);
+                    StationaryBodyRest.TryRest(body,genes,collider,ground,owner.planet,moveSpeed);
+                }
+                else if(doAlign) EntityGroundProbe.Align(body,ground.normal,alignRate);
             }
-            else EntityGroundProbe.Align(body,ground.up,5);
+            else if(doAlign) EntityGroundProbe.Align(body,ground.up,isPlayerControlled ? 5f : 10f);
             return ground;
+        }
+
+        private static Vector3 GuardVelocityCached(PlanetGravity owner,Rigidbody body,EntityGroundSample ground,
+            EntityGroundProbe probe,Vector3 tangent,in PlanetGroundFrame frame,float radius,float extentsY,Vector3 centerOffset)
+        {
+            var graph=frame.data?.Navigation;
+            float? localSweepRadius=null;
+            if(graph!=null&&frame.options.certifiedLandMotion&&frame.direct&&ground.hasSurface&&
+                radius>0&&ground.altitude>=0&&ground.altitude<=extentsY+.5f&&
+                owner.ManualControl?.IsControlled!=true)
+            {
+                float envelope=radius+centerOffset.magnitude+
+                    2*(body.worldCenterOfMass-ground.position).magnitude;
+                localSweepRadius=envelope*frame.localRadiusScale;
+                if(frame.options.queuedGroundUpdates&&probe.ReuseDrySweep(graph,frame.toLocal,tangent,localSweepRadius.Value))
+                    return tangent;
+            }
+            return LandRoutePlan.SafeVelocityLocal(graph,frame.toLocal,frame.toWorld,probe.LocalPosition,tangent,radius,localSweepRadius);
         }
 
         private static Vector3 GuardVelocity(PlanetGravity owner,Rigidbody body,EntityGroundSample ground,

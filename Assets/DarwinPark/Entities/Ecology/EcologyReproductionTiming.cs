@@ -28,6 +28,11 @@ namespace DarwinPark.Entities.Ecology
             var parasite=DarwinPark.Core.OptionalComponent.Read<HostParasitismBehavior>(genes);
             if(parasite!=null&&parasite.IsHealthParasitism&&parasite.ActiveDisease!=null)
                 speedMultiplier*=Mathf.Clamp(parasite.ActiveDisease.gestationTimeMultiplier,0.1f,2f);
+            // ★ 新增（丰年快繁基因 + Phase C 生殖果糖门控）：P/C > 6.5 且不缺生殖果糖时缩短孕育期 15%。
+            var stCheck=genes.GetComponent<EntityStats>();
+            bool hasFruitSugar=stCheck==null||!stCheck.HasNutrientDeficit(Genetics.NutrientGateFlags.LowFruit);
+            if(!EcologyEnergyBudget.IsProducer(genes)&&hasFruitSugar&&ProducerConsumerCoupling.ProducerToConsumerRatio>6.5f&&EcologyQueries.Active(genes,"gene_boom_breeding")!=null)
+                speedMultiplier*=0.85f;
             return Mathf.Max(0.5f,resultDays*speedMultiplier)*LifeCycleSettings.Load().secondsPerDay;
         }
         public static float CooldownSeconds(EntityGeneController genes)
@@ -47,7 +52,15 @@ namespace DarwinPark.Entities.Ecology
                 mult*=Mathf.Clamp(parasite.ActiveDisease.cooldownTimeMultiplier,0.05f,2f);
             // ★ 适配：生态比例不足时加快自然繁殖恢复节奏（0.45x~0.85x 产后冷却）；消费者幼年后代不足时主动加快求偶复产（0.65x）。
             mult*=PopulationMaintenance.UnderQuotaRecoveryMultiplier(genes);
-            if(!isProducer&&AnimalMateSeeking.NeedsOffspringReplenishment(genes))mult*=0.65f;
+            if(!isProducer)
+            {
+                // ★ 新增：ProducerConsumerCoupling 联动产后冷却（P/C > 7.0 缩短至 0.65x）+ 丰年快繁基因叠加（合算下限 0.45x）。
+                float couplingCd=ProducerConsumerCoupling.ConsumerPostpartumCooldownScale;
+                if(ProducerConsumerCoupling.ProducerToConsumerRatio>6.5f&&EcologyQueries.Active(genes,"gene_boom_breeding")!=null)
+                    couplingCd*=Mathf.Clamp(genes.GetAttribute("boomCooldownScale"),0.55f,0.85f);
+                mult*=Mathf.Max(0.45f,couplingCd);
+                if(AnimalMateSeeking.NeedsOffspringReplenishment(genes))mult*=0.65f;
+            }
             return baseSeconds*mult;
         }
         // ★ 新增：附近可食生产者不足时减慢孕育，避免已有储粮在食物衰退期间继续造成数量过冲；不直接增删实体。

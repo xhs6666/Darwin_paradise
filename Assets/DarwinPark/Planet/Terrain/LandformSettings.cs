@@ -11,17 +11,17 @@ namespace DarwinPark.Planet
         public float basinThreshold=.52f,basinTransition=.16f;
         public int lakeMeshSubdivisions=3;
         public float plateauStrength=.9f,plateauFrequency=2.3f,plateauHeight=.25f,plateauThreshold=.45f,plateauTransition=.12f,basinStrength=.06f;
-        public float riverCatchment=38,riverHalfWidth=.8f,riverBedDepth=1.5f,riverSurfaceInset=.25f,lakeMinimumDepth=.8f,bankWidth=2.2f;
-        public float moistureDistance=18,moistureBonus=12;public Color waterColor=new(.08f,.40f,.55f,1);
+        public float riverCatchment=38,riverHalfWidth=1.6f,riverBedDepth=2.8f,riverSurfaceInset=.45f,lakeMinimumDepth=1.5f,bankWidth=3.4f;
+        public float moistureDistance=18,moistureBonus=12;public Color waterColor=new(.08f,.44f,.58f,1);
         // ★ 新增：第三版按汇水量加宽河道，并在内陆缓坡雕刻可蓄水盆地；全部参数随世界存档。
         // ★ 新增：第四版加深实际河床，独立倍率保留旧版种子结果；旧世界须通过现有地貌更新流程应用。
         public float riverDepthMultiplier=3;
-        // ★ 新增：第五版保留浅水陆架，并在离岸推进到深水区时逐渐加深海盆。
-        public float oceanDepthMultiplier=1.65f,oceanShelfStart=.87f,lakeDepthMultiplier=1.7f;
-        public float riverWidthExponent=.38f,riverMaximumWidth=2.6f,channelSmoothing=.32f;
+        // ★ 升级（水生生态水深）：加深海盆、湖盆与河床，支撑完整水生生态系统（浅海礁棚 -> 深海盆地、深湖与宽深河道）。
+        public float oceanDepthMultiplier=3.0f,oceanShelfStart=.82f,lakeDepthMultiplier=3.5f;
+        public float riverWidthExponent=.38f,riverMaximumWidth=5.2f,channelSmoothing=.32f;
         public int riverCurveSegments=4;public float riverCurveStrength=.24f;
         public int basinCount=14,basinCandidates=1024;
-        public float basinRadius=18,basinLakeDepth=4,basinMaximumRelief=6,basinSeparation=3;
+        public float basinRadius=18,basinLakeDepth=9,basinMaximumRelief=6,basinSeparation=3;
         public float basinAspectRatio=.65f,basinIrregularity=.16f;
         // ★ 新增：月降水、水量收支和独立山脊的生成参数随档保存。
         public float annualRainfallScale=2600,annualRainfallMinimum=15,rainfallCurve=2.6f;
@@ -31,9 +31,9 @@ namespace DarwinPark.Planet
         public int isolatedMountainCount=16,mountainCandidateCount=640;
         public float mountainMinimumLength=.045f,mountainMaximumLength=.115f,mountainCrossSection=.025f;
         public float mountainMinimumSpacing=.095f,mountainRelief=.20f,mountainBend=.35f;
-        // ★ 新增：支流从更小汇水量开始显现，湿河道宽度与用于网格采样的岸坡分开。
-        public float riverHeadwaterFactor=.23f,riverWidthFactor=.55f,riverChannelDepth=.85f;
-        public float riverBankShoulder=.68f,riverCoastalDepth=.16f;
+        // ★ 升级（真实河道与水深）：加宽并加深连续河道与岸肩，避免窄河被地形网格截断且为水生生物提供可游动水深。
+        public float riverHeadwaterFactor=.23f,riverWidthFactor=.95f,riverChannelDepth=4.5f;
+        public float riverBankShoulder=2.8f,riverCoastalDepth=1.4f;
         public float riverSourceExtensionFactor=.38f;
         public int minimumRiverNetworkSegments=3;
         public float continentFrequency=2.7f,reliefFrequency=9.1f,detailFrequency=31f;

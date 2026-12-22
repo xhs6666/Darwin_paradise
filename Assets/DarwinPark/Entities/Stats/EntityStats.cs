@@ -15,6 +15,53 @@ namespace DarwinPark.Entities.Stats
         private static readonly string[] CoreNames = { "health", "nutrient", "storedNutrient", "growth", "aging", "size" };
         private readonly float[] _coreValues = { 100f, 10f, 0f, 0f, 0f, 1.0f };
         private readonly float[] _coreMax = { 100f, 10f, 100f, 100f, 100f, 10.0f };
+        // ★ 新增（Phase B 五维营养零 GC 存储）：x=生殖果糖(Fruit), y=动物蛋白(Protein), z=矿质钙磷(Mineral), w=植化免疫素(Phyto)，范围 0~100。
+        private Vector4 _specialNutrients = new Vector4(55f, 55f, 55f, 55f);
+        private byte _nutrientGateMask;
+
+        public Vector4 SpecialNutrients => _specialNutrients;
+        public byte NutrientGateMask => _nutrientGateMask;
+        public bool HasNutrientDeficit(byte flag) => (_nutrientGateMask & flag) != 0;
+
+        /// <summary>按被食部件的 4 维特殊营养产出配方补充特殊营养（零 GC）；高果糖时额外小幅反哺繁殖储备。</summary>
+        public void FeedSpecial(Vector4 yieldProfile, float amount)
+        {
+            if (amount <= 0f) return;
+            float scale = amount * 2.2f;
+            _specialNutrients.x = Mathf.Clamp(_specialNutrients.x + yieldProfile.x * scale, 0f, 100f);
+            _specialNutrients.y = Mathf.Clamp(_specialNutrients.y + yieldProfile.y * scale, 0f, 100f);
+            _specialNutrients.z = Mathf.Clamp(_specialNutrients.z + yieldProfile.z * scale, 0f, 100f);
+            _specialNutrients.w = Mathf.Clamp(_specialNutrients.w + yieldProfile.w * scale, 0f, 100f);
+            RefreshNutrientGateMask();
+        }
+
+        internal void CommitSpecialNutrients(Vector4 updated, byte gateMask)
+        {
+            _specialNutrients = updated;
+            _nutrientGateMask = gateMask;
+        }
+
+        public void DecaySpecialNutrients(float dt)
+        {
+            if (dt <= 0f) return;
+            // 极温和衰减（每 100 秒约消耗 3.5 点，避免高频断粮焦虑，仅在长期单食时触发缺口与轮食）
+            float d = 0.035f * dt;
+            _specialNutrients.x = Mathf.Max(0f, _specialNutrients.x - d);
+            _specialNutrients.y = Mathf.Max(0f, _specialNutrients.y - d);
+            _specialNutrients.z = Mathf.Max(0f, _specialNutrients.z - d * 0.8f);
+            _specialNutrients.w = Mathf.Max(0f, _specialNutrients.w - d * 0.9f);
+            RefreshNutrientGateMask();
+        }
+
+        private void RefreshNutrientGateMask()
+        {
+            byte m = 0;
+            if (_specialNutrients.x < 20f) m |= Genetics.NutrientGateFlags.LowFruit;
+            if (_specialNutrients.y < 20f) m |= Genetics.NutrientGateFlags.LowProtein;
+            if (_specialNutrients.z < 20f) m |= Genetics.NutrientGateFlags.LowMineral;
+            if (_specialNutrients.w < 20f) m |= Genetics.NutrientGateFlags.LowPhyto;
+            _nutrientGateMask = m;
+        }
         private Dictionary<string, float> _extraStats;
         private Dictionary<string, float> _extraMaxStats;
 

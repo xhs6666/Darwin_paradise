@@ -21,6 +21,30 @@ namespace DarwinPark.Genetics
             if(File.Exists(external))return JsonUtility.FromJson<T>(File.ReadAllText(external));
             var asset=Resources.Load<TextAsset>(path);if(asset==null)throw new InvalidDataException("缺少形体配置："+path);return JsonUtility.FromJson<T>(asset.text);
         }
+        // ★ 修复（数据驱动注册）：允许的基础图元类型完全由 Morphology/registry.json 的 primitives 数组声明，
+        // 旧存档快照缺少该字段时自动回退读取默认 registry.json，杜绝在 C# 中硬编码部件 ID 或图元白名单。
+        private static HashSet<string> BuildAllowedPrimitives(PartCatalog settings)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            if (settings?.primitives != null && settings.primitives.Count > 0)
+            {
+                for (int i = 0; i < settings.primitives.Count; i++)
+                    if (!string.IsNullOrWhiteSpace(settings.primitives[i])) set.Add(settings.primitives[i]);
+                return set;
+            }
+            var defaultAsset = Resources.Load<TextAsset>("Morphology/registry");
+            if (defaultAsset != null)
+            {
+                var defCatalog = JsonUtility.FromJson<PartCatalog>(defaultAsset.text);
+                if (defCatalog?.primitives != null)
+                {
+                    for (int i = 0; i < defCatalog.primitives.Count; i++)
+                        if (!string.IsNullOrWhiteSpace(defCatalog.primitives[i])) set.Add(defCatalog.primitives[i]);
+                }
+            }
+            if (set.Count == 0) { set.Add("sphere"); set.Add("cube"); set.Add("capsule"); }
+            return set;
+        }
         private static bool Finite(Vector3 value)=>float.IsFinite(value.x)&&float.IsFinite(value.y)&&float.IsFinite(value.z);
         public static void Warmup() => Ensure();
         public static void Ensure()
@@ -30,8 +54,8 @@ namespace DarwinPark.Genetics
             {
             if(_parts!=null)return;var settings=Read<PartCatalog>("Morphology/registry");
             if(settings.version!=2||settings.maximumParts<1||settings.maximumParts>64||!float.IsFinite(settings.refreshMilliseconds)||settings.refreshMilliseconds<=0||!float.IsFinite(settings.farDistance)||settings.farDistance<=0)throw new InvalidDataException("形体注册表版本或预算无效");
-            var efficiencies=new HashSet<string>();var parts=new Dictionary<string,PartDefinition>();var bodies=new Dictionary<string,BodyDefinition>();
-            foreach(string id in settings.parts){if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("部件ID无效");var part=Read<PartDefinition>("Morphology/Parts/"+id);if(part.id!=id||parts.ContainsKey(id)||!ColorUtility.TryParseHtmlString(part.color,out part.ParsedColor)||!ColorUtility.TryParseHtmlString(part.efficientColor,out part.ParsedEfficientColor)||!Finite(part.minimumScale)||!Finite(part.maximumScale)||part.minimumScale.x<=0||part.minimumScale.y<=0||part.minimumScale.z<=0||part.maximumScale.x<part.minimumScale.x||part.maximumScale.y<part.minimumScale.y||part.maximumScale.z<part.minimumScale.z||!float.IsFinite(part.efficiencyMaximum)||part.efficiencyMaximum<=0)throw new InvalidDataException("部件定义无效："+id);if(string.IsNullOrEmpty(part.modelResource)&&part.primitive!="sphere"&&part.primitive!="cube"&&part.primitive!="capsule"&&part.primitive!="leaf_blade"&&part.primitive!="herb_stem"&&part.primitive!="tree_trunk"&&part.primitive!="canopy_cone"&&part.primitive!="canopy_cluster")throw new InvalidDataException("部件模型类型无效："+id);parts.Add(id,part);if(!string.IsNullOrEmpty(part.efficiencyAttribute))efficiencies.Add(part.efficiencyAttribute);}
+            var efficiencies=new HashSet<string>();var parts=new Dictionary<string,PartDefinition>();var bodies=new Dictionary<string,BodyDefinition>();var allowedPrimitives=BuildAllowedPrimitives(settings);
+            foreach(string id in settings.parts){if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("部件ID无效");var part=Read<PartDefinition>("Morphology/Parts/"+id);if(part.id!=id||parts.ContainsKey(id)||!ColorUtility.TryParseHtmlString(part.color,out part.ParsedColor)||!ColorUtility.TryParseHtmlString(part.efficientColor,out part.ParsedEfficientColor)||!Finite(part.minimumScale)||!Finite(part.maximumScale)||part.minimumScale.x<=0||part.minimumScale.y<=0||part.minimumScale.z<=0||part.maximumScale.x<part.minimumScale.x||part.maximumScale.y<part.minimumScale.y||part.maximumScale.z<part.minimumScale.z||!float.IsFinite(part.efficiencyMaximum)||part.efficiencyMaximum<=0)throw new InvalidDataException("部件定义无效："+id);if(string.IsNullOrEmpty(part.modelResource)&&!allowedPrimitives.Contains(part.primitive))throw new InvalidDataException("部件模型类型无效："+id);parts.Add(id,part);if(!string.IsNullOrEmpty(part.efficiencyAttribute))efficiencies.Add(part.efficiencyAttribute);}
             foreach(string id in settings.bodies)
             {
                 if(!System.Text.RegularExpressions.Regex.IsMatch(id??"","^[A-Za-z0-9_-]+$"))throw new InvalidDataException("形体ID无效");var body=Read<BodyDefinition>("Morphology/Bodies/"+id);if(body.id!=id||body.version!=2||body.slots==null||body.slots.Count>settings.maximumParts)throw new InvalidDataException("实体形体无效："+id);
@@ -67,18 +91,30 @@ namespace DarwinPark.Genetics
             UpgradeBuiltinParts(next);
             var source=_snapshot;var parts=_parts;var bodies=_bodies;var settings=_settings;try{_snapshot=next;_parts=null;_bodies=null;_settings=null;Ensure();}catch{_snapshot=source;_parts=parts;_bodies=bodies;_settings=settings;throw;}
         }
-        // ★ 修复与扩展（阶段 2.5）：自动为旧存档的形体快照补齐新增植物部件与 P1 基因特征部件，彻底杜绝旧档保存报错「未注册部件」。
-        private static readonly string[] BuiltinUpgradePartIds =
-        {
-            "herb_stem_basic", "tree_trunk_basic", "canopy_cone_basic", "canopy_cluster_basic",
-            "fang_basic", "fin_dorsal", "beak_scavenge", "antenna_basic", "crest_leader", "bark_ridge"
-        };
+        // ★ 修复（数据驱动注册）：不再硬编码内置部件列表；自动读取默认 Morphology/registry.json 的 parts 与 primitives，
+        // 后续在 JSON 新增任意部件都会自动补齐旧存档快照，彻底杜绝旧档保存报错「未注册部件」。
         private static void UpgradeBuiltinParts(MorphologySnapshot snapshot)
         {
             if (snapshot?.settings?.parts == null || snapshot.parts == null) return;
-            for (int i = 0; i < BuiltinUpgradePartIds.Length; i++)
+            var defaultAsset = Resources.Load<TextAsset>("Morphology/registry");
+            if (defaultAsset == null) return;
+            var defaultCatalog = JsonUtility.FromJson<PartCatalog>(defaultAsset.text);
+            if (defaultCatalog == null) return;
+            if (defaultCatalog.primitives != null && defaultCatalog.primitives.Count > 0)
             {
-                string partId = BuiltinUpgradePartIds[i];
+                snapshot.settings.primitives ??= new List<string>();
+                for (int i = 0; i < defaultCatalog.primitives.Count; i++)
+                {
+                    string prim = defaultCatalog.primitives[i];
+                    if (!string.IsNullOrWhiteSpace(prim) && !snapshot.settings.primitives.Contains(prim))
+                        snapshot.settings.primitives.Add(prim);
+                }
+            }
+            if (defaultCatalog.parts == null) return;
+            for (int i = 0; i < defaultCatalog.parts.Count; i++)
+            {
+                string partId = defaultCatalog.parts[i];
+                if (string.IsNullOrWhiteSpace(partId)) continue;
                 if (snapshot.settings.parts.Contains(partId) && snapshot.parts.Any(p => p != null && p.id == partId)) continue;
                 var asset = Resources.Load<TextAsset>("Morphology/Parts/" + partId);
                 if (asset == null) continue;

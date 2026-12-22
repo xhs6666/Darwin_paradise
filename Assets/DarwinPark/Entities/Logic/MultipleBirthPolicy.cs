@@ -42,6 +42,11 @@ namespace DarwinPark.Entities.Logic
                 };
                 count=Mathf.Clamp(baseCount+sizeDelta,1,maximum);
             }
+            // ★ 新增（丰年多胎弹性）：当 P/C > 7.5 植物极丰茂时，中小型移动消费者单胎产仔额外 +1（不超上限）。
+            bool isSmallMedConsumer = genes != null && !genes.Capabilities.IsSessilePlant && !genes.Capabilities.IsMicrobe
+                && genes.Capabilities.BaseMoveSpeed > 0f && tier <= BodySizeTier.Medium;
+            if (isSmallMedConsumer && Ecology.ProducerConsumerCoupling.ProducerToConsumerRatio > 7.5f)
+                count = Mathf.Clamp(count + 1, 1, maximum);
             // ★ 新增：血量寄生激活时进一步促进多胎基因，提高单次孕育胚胎数量（不超过存档校验上限16）。
             var parasite=OptionalComponent.Read<Ecology.HostParasitismBehavior>(genes);
             if(parasite!=null&&parasite.IsHealthParasitism&&parasite.ActiveDisease!=null&&parasite.ActiveDisease.extraEmbryos>0)

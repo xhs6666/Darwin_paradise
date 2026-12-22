@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "id": "gene_boom_breeding",
+  "displayName": "丰年快繁基因",
+  "category": "Reproduction",
+  "parentGeneId": "gene_reproduction",
+  "isBaseGene": false,
+  "tier": 2,
+  "logicScriptId": "",
+  "aiModuleId": "",
+  "attributeCurves": [
+    { "attributeId": "boomCooldownScale", "minValue": 0.85, "maxValue": 0.55 }
+  ],
+  "states": [
+    {
+      "stateId": "resource_boom",
+      "displayName": "丰年快繁",
+      "center": 50,
+      "color": [0.95, 0.72, 0.24]
+    }
+  ],
+  "attributeLinkages": [],
+  "suppressionRules": [],
+  "partBindings": [],
+  "partModifiers": [],
+  "requiresGenes": ["gene_reproduction", "gene_locomotion"],
+  "entityStateTagVersion": 1,
+  "entityStateTags": []
+}

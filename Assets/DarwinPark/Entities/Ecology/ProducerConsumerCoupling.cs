@@ -24,6 +24,9 @@ namespace DarwinPark.Entities.Ecology
         public static float PlantGrazingDrainMultiplier { get; private set; } = 1f;
         public static float ConsumerMetabolismScale { get; private set; } = 1f;
         public static float ConsumerReserveScale { get; private set; } = 1f;
+        // ★ 新增：产后冷却联动系数（P/C > 7.0 平滑缩短至 0.65x）与高食物丰度标记（P/C > 6.0 杂食优先食草/护幼）。
+        public static float ConsumerPostpartumCooldownScale { get; private set; } = 1f;
+        public static bool IsPlantAbundant => ProducerToConsumerRatio > 6.0f;
 
         private static double _nextRefreshTime = -1d;
         private static double _nextMicrobeCheckTime = 60d;
@@ -36,6 +39,7 @@ namespace DarwinPark.Entities.Ecology
             PlantGrazingDrainMultiplier = 1f;
             ConsumerMetabolismScale = 1f;
             ConsumerReserveScale = 1f;
+            ConsumerPostpartumCooldownScale = 1f;
             _nextRefreshTime = -1d;
             _nextMicrobeCheckTime = 60d;
         }
@@ -71,6 +75,7 @@ namespace DarwinPark.Entities.Ecology
                 PlantGrazingDrainMultiplier = 1f;
                 ConsumerMetabolismScale = 1f;
                 ConsumerReserveScale = 1f;
+                ConsumerPostpartumCooldownScale = 1f;
                 return;
             }
 
@@ -85,6 +90,8 @@ namespace DarwinPark.Entities.Ecology
                 PlantGrazingDrainMultiplier = Mathf.Lerp(1.0f, 1.45f, excess);
                 ConsumerMetabolismScale = Mathf.Lerp(1.0f, 0.78f, excess);
                 ConsumerReserveScale = Mathf.Lerp(1.0f, 0.78f, excess);
+                float cdExcess = Mathf.Clamp01((ratio - 7.0f) / 8.0f);
+                ConsumerPostpartumCooldownScale = Mathf.Lerp(1.0f, 0.65f, cdExcess);
             }
             else if (ratio < 4.0f)
             {
@@ -94,6 +101,7 @@ namespace DarwinPark.Entities.Ecology
                 PlantGrazingDrainMultiplier = Mathf.Lerp(1.0f, 0.85f, deficit);
                 ConsumerMetabolismScale = Mathf.Lerp(1.0f, 1.16f, deficit);
                 ConsumerReserveScale = Mathf.Lerp(1.0f, 1.15f, deficit);
+                ConsumerPostpartumCooldownScale = Mathf.Lerp(1.0f, 1.15f, deficit);
             }
             else
             {
@@ -101,6 +109,7 @@ namespace DarwinPark.Entities.Ecology
                 PlantGrazingDrainMultiplier = 1f;
                 ConsumerMetabolismScale = 1f;
                 ConsumerReserveScale = 1f;
+                ConsumerPostpartumCooldownScale = 1f;
             }
         }
 

@@ -7,7 +7,7 @@ namespace DarwinPark.Planet
     // ★ 修复（防Bug回归）：河湖共用唯一球面网格，在实际岸线上裁切，不再叠加互相折返/交叉的河带。
     public static class FreshWaterSurfaceMesher
     {
-        private struct Sample {public uint key;public Vector3 surface,current;public float depth,waterDepth;}
+        private struct Sample {public uint key;public Vector3 direction,surface,current;public float ground,waterRadius,depth,waterDepth;}
         // ★ 修复（防Bug回归）：ulong默认将两端异或，连续编号的相邻边会集中到极少桶中，退化为平方查找。
         private sealed class EdgeHash : IEqualityComparer<ulong>
         {
@@ -28,11 +28,14 @@ namespace DarwinPark.Planet
                 float water=hydro.SurfaceWater(direction,out float coverage,out int river,out float along),waterRadius=data.Radius+water*data.HeightScale;
                 float ground=RadialTerrainSurface.TrySampleLocal(data,direction,out var hit)?hit.point.magnitude:data.Radius+PlanetTerrainSampler.SampleHeight(data,direction)*data.HeightScale;
                 // 海平面的水由已有海洋表面负责，淡水只绘制高于海面的部分，避免两层水面深度争抢。
-                // ★ 修复：水面向河岸地形内侧延伸 0.12m 咬合余量，消除水面贴图与地形斜坡不闭合导致的视觉裂缝。
+                // ★ 修复（真实水面无缝贴岸）：
+                // 1) 保持真实物理水位（不再用 *0.85 压低水面），防止斜坡处绿色地形穿插露头；
+                // 2) 给水面向岸坡地形内侧延伸 0.45m 咬合余量，使水体边缘自然嵌入河岸斜坡内部，由深度缓冲干净裁切，彻底消除悬空缝隙与黑边。
                 float seaClearance=(water-data.SeaLevel)*data.HeightScale;
                 if(hydro.Settings.version<8)seaClearance-=lift;
-                const float bankOverlap = 0.12f;
-                var point=new Sample{key=key,surface=direction*(waterRadius+lift),waterDepth=Mathf.Max(0,waterRadius-ground),depth=Mathf.Min(coverage,Mathf.Min(waterRadius-ground+bankOverlap,seaClearance))};
+                const float bankOverlap = 0.45f;
+                float effectiveWaterRadius = waterRadius + lift;
+                var point=new Sample{key=key,direction=direction,ground=ground,waterRadius=effectiveWaterRadius,surface=direction*effectiveWaterRadius,waterDepth=Mathf.Max(0,waterRadius-ground),depth=Mathf.Min(coverage,Mathf.Min(waterRadius-ground+bankOverlap,seaClearance))};
                 point.current=hydro.VisualCurrent(direction,river,along);
                 samples.Add(key,point);return point;
             }
@@ -41,7 +44,11 @@ namespace DarwinPark.Planet
             int Edge(Sample a,Sample b)
             {
                 ulong key=((ulong)Math.Min(a.key,b.key)<<32)|Math.Max(a.key,b.key);if(edgeIndices.TryGetValue(key,out int index))return index;
-                float t=a.depth/(a.depth-b.depth);index=vertices.Count;vertices.Add(Vector3.Lerp(a.surface,b.surface,t));colors.Add(new Color(Mathf.Lerp(a.waterDepth,b.waterDepth,t),0,0,1));currents.Add(Vector3.Lerp(a.current,b.current,t));edgeIndices.Add(key,index);return index;
+                float t=a.depth/(a.depth-b.depth);index=vertices.Count;
+                Vector3 dir=Vector3.Lerp(a.direction,b.direction,t).normalized;
+                float edgeWater=Mathf.Lerp(a.waterRadius,b.waterRadius,t);
+                // 岸线裁切顶点已在 bankOverlap 作用下位于河岸斜坡实体内部，保持真实水位高度即可无缝咬合，不再强行下拽导致斜坡穿帮
+                vertices.Add(dir*edgeWater);colors.Add(new Color(Mathf.Lerp(a.waterDepth,b.waterDepth,t),0,0,1));currents.Add(Vector3.Lerp(a.current,b.current,t));edgeIndices.Add(key,index);return index;
             }
             var input=new Sample[3];var polygon=new int[4];
             void Triangle(Sample a,Sample b,Sample c)
@@ -55,8 +62,8 @@ namespace DarwinPark.Planet
                 }
             }
             float width=hydro.Settings.version>=3?Mathf.Max(radius*1.5f/data.Subdivisions,hydro.Settings.riverMaximumWidth+hydro.Settings.bankWidth):hydro.Settings.riverHalfWidth;
-            if(hydro.Settings.version>=9)width=Mathf.Max(width,hydro.Settings.riverMaximumWidth*
-                hydro.Settings.riverWidthFactor*(1+hydro.Settings.riverWidthVariation)+hydro.Settings.riverBankShoulder);
+            if(hydro.Settings.version>=9)width=Mathf.Max(width,Mathf.Max(radius*2.25f/data.Subdivisions,hydro.Settings.riverMaximumWidth*
+                hydro.Settings.riverWidthFactor*(1+hydro.Settings.riverWidthVariation))+Mathf.Max(hydro.Settings.riverBankShoulder,2.4f));
             int ry=Mathf.Min(hydro.Height-1,2+Mathf.CeilToInt(width/(Mathf.PI*radius/hydro.Height)));
             for(int cell=0;cell<hydro.Bed.Length;cell++)
             {

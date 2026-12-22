@@ -21,6 +21,26 @@ namespace DarwinPark.Entities.Ecology
             var a=predator.GetComponent<EntityStats>();var b=prey.GetComponent<EntityStats>();
             if(a==null||b==null||!a.TryGet(settings.sizeAttribute,out float own)||!b.TryGet(settings.sizeAttribute,out float other))return false;
 
+            // ★ 新增（护幼育幼基因 + 高食物丰度杂食护幼）：
+            // 1) 携带 gene_parental_care 的个体绝不捕猎同谱系或幼年动物；
+            // 2) 当 P/C > 6.0 植物充沛时，非纯肉食（杂食）动物在非濒死（nutrient > 3.0）状态下避食幼体与同谱系，转而优先食草。
+            if(prey.Genes!=null&&!prey.Genes.Capabilities.IsSessilePlant&&!prey.Genes.Capabilities.IsMicrobe)
+            {
+                var predEntity=predator.GetComponent<DarwinEntity>();
+                bool isInfantOrKin=prey.Genes.CurrentAge==AgeState.Infant
+                    ||(predEntity!=null&&!string.IsNullOrEmpty(predEntity.FounderEntityHexId)&&predEntity.FounderEntityHexId==prey.FounderEntityHexId);
+                if(isInfantOrKin)
+                {
+                    if(EcologyQueries.Active(predator,"gene_parental_care")!=null)return false;
+                    if(ProducerConsumerCoupling.IsPlantAbundant)
+                    {
+                        string diet=Logic.GeneCapabilities.Diet(predator);
+                        bool purePredator=diet=="hunt"||diet=="carnivore";
+                        if(!purePredator&&a.TryGet("nutrient",out float predNut)&&predNut>3.0f)return false;
+                    }
+                }
+            }
+
             // ★ 升级：能量经济学——大型/巨型捕食者（size >= 1.80）不再专门追猎过小动物（preySize < own * 0.28），自然保护小型生态位。
             if (own >= 1.80f && other < own * 0.28f) return false;
 

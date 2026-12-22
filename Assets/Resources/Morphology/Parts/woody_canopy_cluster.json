@@ -1,0 +1,11 @@
+{
+  "id": "woody_canopy_cluster",
+  "primitive": "woody_canopy_cluster",
+  "modelResource": "",
+  "color": "#3F9430",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 6, "y": 6, "z": 6 },
+  "efficiencyAttribute": "absorbEfficiency",
+  "efficiencyMaximum": 15,
+  "efficientColor": "#1C6220"
+}

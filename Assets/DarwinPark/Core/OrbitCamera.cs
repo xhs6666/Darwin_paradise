@@ -94,12 +94,33 @@ namespace DarwinPark.Core
         private void SyncAngles(){x=transform.rotation.eulerAngles.y;y=Mathf.DeltaAngle(0,transform.rotation.eulerAngles.x);}
 
         // ★ 适配：读档同步轨道缓存，恢复位置后不会在下一帧跳回旧镜头。
+        // ★ 修复（旧档控制模式退出镜头错位兜底）：若存档中记录的是贴地第一人称眼位（距离低于安全地表高度），自动沿径向抬升至安全轨道并复位朝向。
         public void RestoreView(Vector3 position,Quaternion rotation,float savedDistance)
         {
-            ClearLook();transform.SetPositionAndRotation(position,rotation);distance=targetDistance=savedDistance;x=rotation.eulerAngles.y;y=Mathf.DeltaAngle(0,rotation.eulerAngles.x);_isFocusing=false;
+            ClearLook();
+            float minSafe=Mathf.Max(minDistance,minimumSurfaceRadius+surfaceClearance);
+            bool clippedTooClose=false;
+            if(target!=null)
+            {
+                var offset=position-target.position;
+                float actualDist=offset.magnitude;
+                if(actualDist<minSafe||savedDistance<minSafe)
+                {
+                    clippedTooClose=true;
+                    var outward=actualDist>1e-4f?offset/actualDist:Vector3.up;
+                    savedDistance=Mathf.Max(minSafe,minimumSurfaceRadius+focusAltitude);
+                    position=target.position+outward*savedDistance;
+                    var up=Vector3.ProjectOnPlane(rotation*Vector3.up,-outward);
+                    if(up.sqrMagnitude<1e-6f)up=Vector3.ProjectOnPlane(Vector3.up,-outward);
+                    if(up.sqrMagnitude<1e-6f)up=Vector3.right;
+                    rotation=Quaternion.LookRotation(-outward,up.normalized);
+                }
+            }
+            transform.SetPositionAndRotation(position,rotation);distance=targetDistance=Mathf.Max(savedDistance,minSafe);x=rotation.eulerAngles.y;y=Mathf.DeltaAngle(0,rotation.eulerAngles.x);_isFocusing=false;
             // ★ 修复（防Bug回归）：保存时可能处于原地观察，读档仍按实际径向位置恢复轨道，不能把偏转的视线当作轨道位置。
-            if(target!=null&&(position-target.position).sqrMagnitude>1e-8f)
+            if(!clippedTooClose&&target!=null&&(position-target.position).sqrMagnitude>1e-8f)
             {var forward=(target.position-position).normalized;var up=Vector3.ProjectOnPlane(rotation*Vector3.up,forward);if(up.sqrMagnitude<1e-8f)up=Vector3.ProjectOnPlane(rotation*Vector3.right,forward);_orbitRotation=Quaternion.LookRotation(forward,up);_lookOffset=Quaternion.Inverse(_orbitRotation)*rotation;_lookAdjusted=Quaternion.Angle(_lookOffset,Quaternion.identity)>.05f;}
+            KeepAboveSurface();
         }
         private void ClearLook(){_looking=_lookAdjusted=false;_lookOffset=Quaternion.identity;}
         public bool RotateLook(float yawDegrees,float pitchDegrees)

@@ -1,0 +1,11 @@
+{
+  "id": "shrub_leafy_mound",
+  "primitive": "shrub_mound",
+  "modelResource": "",
+  "color": "#4CA238",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 5, "y": 5, "z": 5 },
+  "efficiencyAttribute": "absorbEfficiency",
+  "efficiencyMaximum": 15,
+  "efficientColor": "#226824"
+}

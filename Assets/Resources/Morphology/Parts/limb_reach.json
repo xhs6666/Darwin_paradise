@@ -1,0 +1,8 @@
+{
+  "id": "limb_reach",
+  "primitive": "capsule",
+  "modelResource": "",
+  "color": "#7A6A53",
+  "minimumScale": { "x": 0.02, "y": 0.02, "z": 0.02 },
+  "maximumScale": { "x": 1.0, "y": 2.2, "z": 1.0 }
+}

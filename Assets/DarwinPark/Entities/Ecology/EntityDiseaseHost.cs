@@ -264,6 +264,8 @@ namespace DarwinPark.Entities.Ecology
                     hostStats.Modify("health", -selfHp * 0.12f, false);
             }
             float hungerMult = (hostStats != null && hostStats.TryGet("nutrient", out float nut) && nut < 3.0f) ? 0.35f : 1.0f;
+            // ★ 新增（Phase C 植化免疫素门控）：长期缺乏草本植化素时，免疫清除速率衰减 30%。
+            if (hostStats != null && hostStats.HasNutrientDeficit(Genetics.NutrientGateFlags.LowPhyto)) hungerMult *= 0.70f;
             float ageMult = EntityAgeSizeModifiers.AgeImmunityMultiplier(_genes.CurrentAge);
             float baseClear = Mathf.Max(0.45f, _genes.GetAttribute("immuneClearRate"));
             string immuneState = immuneEval?.State?.StateId ?? "";

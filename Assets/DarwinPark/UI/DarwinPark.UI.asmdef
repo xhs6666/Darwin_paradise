@@ -9,7 +9,10 @@
     "DarwinPark.Planet",
     "DarwinPark.Environment",
     "DarwinPark.ServerCore",
-    "DarwinPark.Gameplay"
+    "DarwinPark.Gameplay",
+    "Unity.Burst",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

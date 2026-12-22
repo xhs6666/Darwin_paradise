@@ -1,0 +1,8 @@
+{
+  "id": "fin_dorsal_crest",
+  "primitive": "fin_dorsal_crest",
+  "modelResource": "",
+  "color": "#4E8EA8",
+  "minimumScale": { "x": 0.03, "y": 0.03, "z": 0.03 },
+  "maximumScale": { "x": 3, "y": 3, "z": 3 }
+}

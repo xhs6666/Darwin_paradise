@@ -227,7 +227,7 @@ namespace DarwinPark.Entities.Ecology
             if (rallied > 0)
                 EntityCombat.EmitPlayerFeedback($"📣 族群呼唤：附近 {rallied} 只同族成员已响应并向你靠拢", false);
             else
-                EntityCombat.EmitPlayerFeedback($"📣 发出求偶/寻群鸣叫（{RallyRadius:F0}m 内暂无同族响应，可按 Q 感知探索）", false);
+                EntityCombat.EmitPlayerFeedback($"📣 发出求偶/寻群鸣叫（{RallyRadius:F0}m 内暂无同族响应，可按 X 感知探索）", false);
         }
 
         private static string RelativeDir(Vector3 from, Vector3 to, Vector3 up, Vector3 fwd)

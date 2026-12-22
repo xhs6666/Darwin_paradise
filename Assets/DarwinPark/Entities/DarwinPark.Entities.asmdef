@@ -5,7 +5,8 @@
         "DarwinPark.Core",
         "DarwinPark.Genetics",
         "DarwinPark.Planet",
-        "DarwinPark.Environment"
+        "DarwinPark.Environment",
+        "Unity.Burst"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

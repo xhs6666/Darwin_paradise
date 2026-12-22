@@ -50,21 +50,36 @@ namespace DarwinPark.Entities.Ecology
         private static int[] _bucketOf = Array.Empty<int>();
         private static int[] _sortedIndices = Array.Empty<int>();
         private static int[] _mobileWorkList = Array.Empty<int>();
-        private static Result[] _results = Array.Empty<Result>();
+        // ★ 新增（阶段 4.3 帧间双缓冲异步管线）：前后台结果双缓冲，后台 Task.Run 并行计算与主线程物理/渲染完全重叠，零 Fork-Join 阻塞。
+        private static Result[] _resultsFront = Array.Empty<Result>();
+        private static Result[] _resultsBack = Array.Empty<Result>();
+        private static EntityGeneController[] _pendingGenes = Array.Empty<EntityGeneController>();
 
         private static readonly int[] BucketStart = new int[BucketCount];
         private static readonly int[] BucketCountArr = new int[BucketCount];
         private static readonly int[] BucketWrite = new int[BucketCount];
         private static readonly Dictionary<EntityGeneController, int> ResultLookup = new(512);
 
+        private static Task _pendingTask;
+        private static int _pendingMobileCount;
+        private static float _pendingDispatchTime = -999f;
         private static float _lastRunTime = -999f;
+        private static float _lastDispatchTime = -999f;
         private static int _lastMobileCount;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Reset()
         {
+            if (_pendingTask != null)
+            {
+                try { _pendingTask.Wait(200); } catch { }
+                _pendingTask = null;
+            }
             ResultLookup.Clear();
+            _pendingMobileCount = 0;
+            _pendingDispatchTime = -999f;
             _lastRunTime = -999f;
+            _lastDispatchTime = -999f;
             _lastMobileCount = 0;
         }
 
@@ -93,24 +108,52 @@ namespace DarwinPark.Entities.Ecology
             _bucketOf = new int[cap];
             _sortedIndices = new int[cap];
             _mobileWorkList = new int[cap];
-            _results = new Result[cap];
+            _resultsFront = new Result[cap];
+            _resultsBack = new Result[cap];
+            _pendingGenes = new EntityGeneController[cap];
         }
 
-        /// <summary>由 EntityWorkScheduler 每帧调用；高人口下按 0.45s~0.85s 周期执行一次多核全量并行感知。</summary>
+        /// <summary>★ 升级（阶段 4.3）：帧间双缓冲异步多核感知——后台完成即无锁交换缓冲，零主线程 Fork-Join 等待。</summary>
         public static void UpdateIfNeeded(float gameTime)
         {
             if (WorldAuthority.IsReplica || !SimulationOptimization.Current.multicoreGeneEvaluation) return;
+
+            // 1) 若上一轮后台异步感知已完成，主线程零阻塞交换前后台缓冲并刷新 O(1) 查表
+            if (_pendingTask != null)
+            {
+                if (!_pendingTask.IsCompleted) return;
+                bool ok = !_pendingTask.IsFaulted;
+                _pendingTask = null;
+                if (ok)
+                {
+                    var tmp = _resultsFront;
+                    _resultsFront = _resultsBack;
+                    _resultsBack = tmp;
+
+                    ResultLookup.Clear();
+                    int doneCount = _pendingMobileCount;
+                    for (int m = 0; m < doneCount; m++)
+                    {
+                        var g = _pendingGenes[m];
+                        _pendingGenes[m] = null;
+                        if (g != null) ResultLookup[g] = m;
+                    }
+                    _lastMobileCount = doneCount;
+                    _lastRunTime = _pendingDispatchTime;
+                }
+            }
+
             int totalRegistry = EntityRegistry.All.Count;
             if (totalRegistry < MinEntitiesForParallel) return;
 
             float interval = totalRegistry > 1400 ? 0.85f : 0.45f;
-            if (gameTime - _lastRunTime < interval) return;
-            _lastRunTime = gameTime;
+            if (gameTime - _lastDispatchTime < interval) return;
+            _lastDispatchTime = gameTime;
 
             EnsureCapacity(totalRegistry);
             Array.Clear(BucketCountArr, 0, BucketCount);
 
-            // 1) 主线程 Gather：打平存活实体为连续 SoA 数组，同时统计 CSR 桶计数
+            // 2) 主线程 Gather：打平存活实体为连续 SoA 数组，同时统计 CSR 桶计数
             int count = 0;
             int mobileCount = 0;
             foreach (var e in EntityRegistry.All)
@@ -122,7 +165,7 @@ namespace DarwinPark.Entities.Ecology
 
                 _genes[count] = g;
                 _pos[count] = p;
-                var stats = e.GetComponent<EntityStats>();
+                var stats = e.CachedStats;
                 _size[count] = stats != null && stats.TryGet("size", out float s) ? s : 1f;
 
                 byte fl = 0;
@@ -183,107 +226,107 @@ namespace DarwinPark.Entities.Ecology
             var czArr = _cellZ;
             var sorted = _sortedIndices;
             var workList = _mobileWorkList;
-            var outResults = _results;
+            var outResults = _resultsBack;
             var bStart = BucketStart;
             var bCount = BucketCountArr;
 
-            int chunks = (mobileCount + ChunkSize - 1) / ChunkSize;
-            Parallel.For(0, chunks, chunkIdx =>
+            for (int m = 0; m < mobileCount; m++)
+                _pendingGenes[m] = _genes[workList[m]];
+            _pendingMobileCount = mobileCount;
+            _pendingDispatchTime = gameTime;
+
+            int capturedMobile = mobileCount;
+            int chunks = (capturedMobile + ChunkSize - 1) / ChunkSize;
+            _pendingTask = Task.Run(() =>
             {
-                int mStart = chunkIdx * ChunkSize;
-                int mEnd = mStart + ChunkSize;
-                if (mEnd > mobileCount) mEnd = mobileCount;
-
-                for (int m = mStart; m < mEnd; m++)
+                Parallel.For(0, chunks, chunkIdx =>
                 {
-                    int selfIdx = workList[m];
-                    Vector3 selfPos = posArr[selfIdx];
-                    float ownSize = sizeArr[selfIdx];
-                    float threatSizeThreshold = ownSize * 1.08f;
-                    bool isJuv = (flagsArr[selfIdx] & FlagJuvenile) != 0;
-                    int pHash = parentHashArr[selfIdx];
+                    int mStart = chunkIdx * ChunkSize;
+                    int mEnd = mStart + ChunkSize;
+                    if (mEnd > capturedMobile) mEnd = capturedMobile;
 
-                    int scx = cxArr[selfIdx];
-                    int scy = cyArr[selfIdx];
-                    int scz = czArr[selfIdx];
-
-                    int crowding = 0;
-                    int injCount = 0;
-                    Vector3 injCenter = Vector3.zero;
-                    int juvCount = 0;
-                    Vector3 juvCenter = Vector3.zero;
-
-                    for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dz = -1; dz <= 1; dz++)
+                    for (int m = mStart; m < mEnd; m++)
                     {
-                        int bucket = Hash3D(scx + dx, scy + dy, scz + dz);
-                        int start = bStart[bucket];
-                        int len = bCount[bucket];
-                        for (int k = 0; k < len; k++)
+                        int selfIdx = workList[m];
+                        Vector3 selfPos = posArr[selfIdx];
+                        float ownSize = sizeArr[selfIdx];
+                        float threatSizeThreshold = ownSize * 1.08f;
+                        bool isJuv = (flagsArr[selfIdx] & FlagJuvenile) != 0;
+                        int pHash = parentHashArr[selfIdx];
+
+                        int scx = cxArr[selfIdx];
+                        int scy = cyArr[selfIdx];
+                        int scz = czArr[selfIdx];
+
+                        int crowding = 0;
+                        int injCount = 0;
+                        Vector3 injCenter = Vector3.zero;
+                        int juvCount = 0;
+                        Vector3 juvCenter = Vector3.zero;
+
+                        for (int dx = -1; dx <= 1; dx++)
+                        for (int dy = -1; dy <= 1; dy++)
+                        for (int dz = -1; dz <= 1; dz++)
                         {
-                            int otherIdx = sorted[start + k];
-                            if (otherIdx == selfIdx) continue;
-
-                            Vector3 oPos = posArr[otherIdx];
-                            float ddx = oPos.x - selfPos.x;
-                            float ddy = oPos.y - selfPos.y;
-                            float ddz = oPos.z - selfPos.z;
-                            float distSq = ddx * ddx + ddy * ddy + ddz * ddz;
-                            if (distSq > ScanRadiusSq) continue;
-
-                            crowding++;
-
-                            if ((flagsArr[otherIdx] & FlagMobileNonMicrobe) == 0 || distSq > InjuredRadiusSq)
-                                continue;
-
-                            injCenter.x += oPos.x;
-                            injCenter.y += oPos.y;
-                            injCenter.z += oPos.z;
-                            injCount++;
-
-                            if (isJuv && distSq <= JuvenileRadiusSq)
+                            int bucket = Hash3D(scx + dx, scy + dy, scz + dz);
+                            int start = bStart[bucket];
+                            int len = bCount[bucket];
+                            for (int k = 0; k < len; k++)
                             {
-                                if (pHash != 0 && selfHashArr[otherIdx] == pHash)
+                                int otherIdx = sorted[start + k];
+                                if (otherIdx == selfIdx) continue;
+
+                                Vector3 oPos = posArr[otherIdx];
+                                float ddx = oPos.x - selfPos.x;
+                                float ddy = oPos.y - selfPos.y;
+                                float ddz = oPos.z - selfPos.z;
+                                float distSq = ddx * ddx + ddy * ddy + ddz * ddz;
+                                if (distSq > ScanRadiusSq) continue;
+
+                                crowding++;
+
+                                if ((flagsArr[otherIdx] & FlagMobileNonMicrobe) == 0 || distSq > InjuredRadiusSq)
                                     continue;
-                                if (sizeArr[otherIdx] > threatSizeThreshold)
+
+                                injCenter.x += oPos.x;
+                                injCenter.y += oPos.y;
+                                injCenter.z += oPos.z;
+                                injCount++;
+
+                                if (isJuv && distSq <= JuvenileRadiusSq)
                                 {
-                                    juvCenter.x += oPos.x;
-                                    juvCenter.y += oPos.y;
-                                    juvCenter.z += oPos.z;
-                                    juvCount++;
+                                    if (pHash != 0 && selfHashArr[otherIdx] == pHash)
+                                        continue;
+                                    if (sizeArr[otherIdx] > threatSizeThreshold)
+                                    {
+                                        juvCenter.x += oPos.x;
+                                        juvCenter.y += oPos.y;
+                                        juvCenter.z += oPos.z;
+                                        juvCount++;
+                                    }
                                 }
                             }
                         }
+
+                        outResults[m] = new Result
+                        {
+                            Origin = selfPos,
+                            CrowdingCount = crowding,
+                            InjuredThreatCount = injCount,
+                            InjuredThreatCenter = injCenter,
+                            JuvenileThreatCount = juvCount,
+                            JuvenileThreatCenter = juvCenter
+                        };
                     }
-
-                    outResults[m] = new Result
-                    {
-                        Origin = selfPos,
-                        CrowdingCount = crowding,
-                        InjuredThreatCount = injCount,
-                        InjuredThreatCenter = injCenter,
-                        JuvenileThreatCount = juvCount,
-                        JuvenileThreatCenter = juvCenter
-                    };
-                }
+                });
             });
-
-            // 4) 主线程建立 O(1) 结果索引，供 EntityPerceptionCache 直接命中
-            ResultLookup.Clear();
-            for (int m = 0; m < mobileCount; m++)
-            {
-                var g = _genes[_mobileWorkList[m]];
-                if (g != null) ResultLookup[g] = m;
-            }
-            _lastMobileCount = mobileCount;
         }
 
         public static bool TryRead(EntityGeneController genes, float now, out Result result)
         {
-            if (genes != null && _lastMobileCount > 0 && now - _lastRunTime < 1.25f && ResultLookup.TryGetValue(genes, out int idx) && idx < _lastMobileCount)
+            if (genes != null && _lastMobileCount > 0 && now - _lastRunTime < 1.85f && ResultLookup.TryGetValue(genes, out int idx) && idx < _lastMobileCount)
             {
-                result = _results[idx];
+                result = _resultsFront[idx];
                 return true;
             }
             result = default;

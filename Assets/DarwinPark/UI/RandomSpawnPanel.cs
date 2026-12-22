@@ -18,6 +18,7 @@ namespace DarwinPark.UI
         private RandomPlanetSpawner _spawner;private Button _source;private InputField _count;private Button _range,_generate,_cancel,_maintain;private Text _status;
         private RectTransform _maintenanceCard;
         private MapPopulationListUI _populationCard;
+        private MapEcologicalNicheUI _nicheCard;
         private Dropdown _maintenanceChoices;
         private Button _toggleMaintenanceCard;
         private Text _maintenanceStatus,_toggleMaintenanceText;
@@ -76,6 +77,7 @@ namespace DarwinPark.UI
             Place(_maintain.GetComponent<RectTransform>(),0,-126,1,28);
             _maintain.GetComponentInChildren<Text>().fontSize=13;
             _populationCard=transform.parent.parent.Find("PopulationList")?.GetComponent<MapPopulationListUI>();
+            _nicheCard=transform.parent.parent.Find("EcologicalNichePanel")?.GetComponent<MapEcologicalNicheUI>();
             LayoutCards();
             RefreshMaintenanceChoices();
         }
@@ -173,11 +175,28 @@ namespace DarwinPark.UI
         private void LayoutCards()
         {
             float parentWidth=((RectTransform)transform.parent).rect.width;
-            float archiveWidth=_populationCard!=null?_populationCard.cardWidth+CardGap:0;
-            float width=Mathf.Min(preferredWidth,Mathf.Max(120,(parentWidth-leftOffset-CardGap*2-archiveWidth)*.5f));
+            // ★ 修复：自由模式下统筹排布随机生成、生态维持、种群档案与生态位食物网四张卡片，彻底消除重叠。
+            float available=Mathf.Max(480f,parentWidth-leftOffset-CardGap*4f);
+            float basePopW=_populationCard!=null?260f:0f;
+            float baseNicheW=_nicheCard!=null?260f:0f;
+            float baseTotal=preferredWidth*2f+basePopW+baseNicheW;
+            float scale=baseTotal>0.01f?Mathf.Min(1f,available/baseTotal):1f;
+            float width=Mathf.Max(130f,Mathf.Floor(preferredWidth*scale));
+            float popW=_populationCard!=null?Mathf.Max(180f,Mathf.Floor(basePopW*scale)):0f;
+            float nicheW=_nicheCard!=null?Mathf.Max(180f,Mathf.Floor(baseNicheW*scale)):0f;
             PlaceCard((RectTransform)transform,leftOffset,width);
             PlaceCard(_maintenanceCard,leftOffset+width+CardGap,width);
-            if(_populationCard!=null)_populationCard.leftOffset=leftOffset+2*(width+CardGap);
+            float popLeft=leftOffset+2f*(width+CardGap);
+            if(_populationCard!=null)
+            {
+                _populationCard.cardWidth=popW;
+                _populationCard.leftOffset=popLeft;
+            }
+            if(_nicheCard!=null)
+            {
+                _nicheCard.cardWidth=nicheW;
+                _nicheCard.leftOffset=popLeft+(_populationCard!=null?popW+CardGap:0f);
+            }
         }
 
         private void Update()

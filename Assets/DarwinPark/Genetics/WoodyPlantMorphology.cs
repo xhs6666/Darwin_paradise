@@ -25,7 +25,8 @@ namespace DarwinPark.Genetics
             {
                 var p = parts[i];
                 if (p.slotId == "body") bodyPart = p;
-                else if (p.slotId == "leaf_left" || p.slotId == "leaf_right" || p.slotId.StartsWith("herb_blade_"))
+                else if (p.slotId == "leaf_left" || p.slotId == "leaf_right" || p.slotId.StartsWith("herb_blade_")
+                    || p.slotId == "storage" || p.slotId == "cover" || p.slotId == "exchange")
                     parts.RemoveAt(i);
             }
             if (bodyPart == null) return;
@@ -59,14 +60,17 @@ namespace DarwinPark.Genetics
             if (activeSkinColorGene != null && SkinColorGene.TryGetPartColor(activeSkinColorGene, "body", out Color customBark))
                 barkColor = customBark;
 
-            // 1) 主干（body 槽位复用，保证与所有既有系统/肤色基因兼容）
-            if (MorphologyRegistry.TryPart("tree_trunk_basic", out _))
-                bodyPart.partId = "tree_trunk_basic";
+            // 1) 主干（优先使用根基外扩的 woody_trunk_tapered，兼容旧库回退 tree_trunk_basic）
+            string trunkPartId = MorphologyRegistry.TryPart("woody_trunk_tapered", out _)
+                ? "woody_trunk_tapered"
+                : (MorphologyRegistry.TryPart("tree_trunk_basic", out _) ? "tree_trunk_basic" : bodyPart.partId);
+            bodyPart.partId = trunkPartId;
 
-            float visualTrunkH = woodyState == "shrub" ? Mathf.Min(trunkH * 0.45f, 0.85f) : trunkH * 0.72f;
-            float visualTrunkW = trunkR * (woodyState == "shrub" ? 0.7f : 1.15f);
+            // ★ 修复（草本与树木区分）：确保木本主干显著高于草本（灌木 >= 0.95m、乔木 >= 1.55m）并呈现深褐木质色，一眼可辨草木差异。
+            float visualTrunkH = woodyState == "shrub" ? Mathf.Clamp(trunkH * 0.60f, 0.95f, 1.45f) : Mathf.Max(1.55f, trunkH * 0.88f);
+            float visualTrunkW = trunkR * (woodyState == "shrub" ? 0.85f : 1.25f);
             bodyPart.scale = new Vector3(visualTrunkW, visualTrunkH, visualTrunkW);
-            bodyPart.position = new Vector3(0f, visualTrunkH * 0.5f - 0.42f, 0f);
+            bodyPart.position = new Vector3(0f, visualTrunkH * 0.5f - 0.56f, 0f);
             bodyPart.color = barkColor;
 
             float crownBaseY = bodyPart.position.y + visualTrunkH * 0.46f;
@@ -88,7 +92,7 @@ namespace DarwinPark.Genetics
                     parts.Add(new ExpressedPart
                     {
                         slotId = slots[i],
-                        partId = "canopy_cone_basic",
+                        partId = MorphologyRegistry.TryPart("woody_pine_tier", out _) ? "woody_pine_tier" : "canopy_cone_basic",
                         position = new Vector3(0f, y, 0f),
                         rotation = Quaternion.Euler(0f, i * 40f, 0f),
                         scale = new Vector3(layerR, layerH, layerR),
@@ -117,7 +121,7 @@ namespace DarwinPark.Genetics
                     parts.Add(new ExpressedPart
                     {
                         slotId = slots[i],
-                        partId = "canopy_cluster_basic",
+                        partId = MorphologyRegistry.TryPart("shrub_leafy_mound", out _) ? "shrub_leafy_mound" : "canopy_cluster_basic",
                         position = new Vector3(0f, crownBaseY, 0f) + offsets[i] * canopyR,
                         rotation = Quaternion.Euler(0f, i * 72f, 0f),
                         scale = new Vector3(s, s * 0.76f, s),
@@ -136,7 +140,7 @@ namespace DarwinPark.Genetics
                     parts.Add(new ExpressedPart
                     {
                         slotId = b == 0 ? "tree_branch_left" : "tree_branch_right",
-                        partId = "tree_trunk_basic",
+                        partId = trunkPartId,
                         position = new Vector3(sign * visualTrunkW * 0.85f, crownBaseY - 0.12f, 0f),
                         rotation = Quaternion.Euler(0f, b * 180f, sign * -36f),
                         scale = new Vector3(visualTrunkW * 0.48f, visualTrunkH * 0.42f, visualTrunkW * 0.48f),
@@ -161,7 +165,7 @@ namespace DarwinPark.Genetics
                     parts.Add(new ExpressedPart
                     {
                         slotId = slots[i],
-                        partId = "canopy_cluster_basic",
+                        partId = MorphologyRegistry.TryPart("woody_canopy_cluster", out _) ? "woody_canopy_cluster" : "canopy_cluster_basic",
                         position = new Vector3(0f, crownBaseY, 0f) + offsets[i] * canopyR,
                         rotation = Quaternion.Euler(i * 15f, i * 85f, 0f),
                         scale = new Vector3(s, s * 0.78f, s),
@@ -170,21 +174,23 @@ namespace DarwinPark.Genetics
                 }
             }
 
-            // 3) 若表达肉质果实，在树冠外缘挂 3 颗鲜橙红色果实点缀
+            // 3) 若表达肉质果实，在树冠外缘挂 4 颗鲜橙红色带蒂浆果（辨识度与视频对齐）
             if (hasFruit)
             {
-                Color fruitCol = new Color(0.92f, 0.36f, 0.18f, 1f);
-                for (int f = 0; f < 3; f++)
+                Color fruitCol = new Color(0.96f, 0.34f, 0.16f, 1f);
+                string fruitPartId = MorphologyRegistry.TryPart("fruit_berry_pendant", out _) ? "fruit_berry_pendant" : "body_basic";
+                for (int f = 0; f < 4; f++)
                 {
-                    float ang = f * 120f * Mathf.Deg2Rad;
-                    Vector3 fPos = new Vector3(Mathf.Cos(ang) * canopyR * 0.52f, crownBaseY + 0.08f, Mathf.Sin(ang) * canopyR * 0.52f);
+                    float ang = (f * 90f + 22f) * Mathf.Deg2Rad;
+                    float yOff = (f & 1) == 0 ? 0.04f : 0.22f;
+                    Vector3 fPos = new Vector3(Mathf.Cos(ang) * canopyR * 0.54f, crownBaseY + yOff, Mathf.Sin(ang) * canopyR * 0.54f);
                     parts.Add(new ExpressedPart
                     {
                         slotId = "tree_fruit_" + (f + 1),
-                        partId = "body_basic",
+                        partId = fruitPartId,
                         position = fPos,
                         rotation = Quaternion.identity,
-                        scale = Vector3.one * Mathf.Clamp(canopyR * 0.16f, 0.14f, 0.32f),
+                        scale = Vector3.one * Mathf.Clamp(canopyR * 0.20f, 0.18f, 0.36f),
                         color = fruitCol
                     });
                 }

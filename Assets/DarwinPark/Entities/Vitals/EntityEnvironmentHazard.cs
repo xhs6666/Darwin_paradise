@@ -149,6 +149,17 @@ namespace DarwinPark.Entities.Vitals
             var climateSystem = PlanetClimateSystem.Instance;
             if (climateSystem != null)
             {
+                // ★ 阶段 C（Hybrid DOD M3）：优先 O(1) 读取 Burst 预计算的球面温湿度缓存，消除高实体量下逐实体托管气候采样。
+                var owner = _genes != null ? Simulation.ActiveSimulationBatch.Read<DarwinEntity>(_genes) : null;
+                if (owner != null && CoreSim.PlanetBurstClimateCache.TryReadSample(owner.SimHandle, out temperature, out humidity))
+                {
+                    _cachedClimateSystem = climateSystem;
+                    _hasClimateSample = true;
+                    _cachedTemperature = temperature;
+                    _cachedHumidity = humidity;
+                }
+                else
+                {
                 // ★ 适配：未发生显著位移（>2m）、气候系统未重建且在采样刷新周期内时复用温湿度，消除千实体每帧重复双线性气候查表。
                 float interval = SimulationOptimization.Current.environmentSampleSeconds;
                 float now = Time.unscaledTime;
@@ -169,6 +180,7 @@ namespace DarwinPark.Entities.Vitals
                     _climateSamplePos = pos;
                     _cachedTemperature = temperature;
                     _cachedHumidity = humidity;
+                }
                 }
             }
             else if (ServiceLocator.TryGet<EnvironmentSystem>(out var env))

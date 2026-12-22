@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using DarwinPark.Core;
+using DarwinPark.Entities.CoreSim;
 using DarwinPark.Planet;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 
 namespace DarwinPark.Entities
@@ -20,6 +23,36 @@ namespace DarwinPark.Entities
         private RadialSurfaceHit[] _parSurfaces = Array.Empty<RadialSurfaceHit>();
         private float[] _parWaters = Array.Empty<float>();
         private bool[] _parFound = Array.Empty<bool>();
+        // ★ 阶段 A（Hybrid DOD M1）：Burst 并行地形探针非托管缓冲（替代 .NET Parallel.For，零 GC / 无线程池争用）
+        private NativeArray<Vector3> _burstPositions;
+        private NativeArray<BurstGravityProbeOutput> _burstOutputs;
+        private NativeArray<float> _dummyShoreField;
+
+        private void EnsureBurstBuffers(int needed)
+        {
+            if (!_dummyShoreField.IsCreated)
+                _dummyShoreField = new NativeArray<float>(1, Allocator.Persistent);
+            if (_burstPositions.IsCreated && _burstPositions.Length >= needed) return;
+            int cap = Mathf.Max(256, needed + (needed >> 2));
+            if (_burstPositions.IsCreated) _burstPositions.Dispose();
+            if (_burstOutputs.IsCreated) _burstOutputs.Dispose();
+            _burstPositions = new NativeArray<Vector3>(cap, Allocator.Persistent);
+            _burstOutputs = new NativeArray<BurstGravityProbeOutput>(cap, Allocator.Persistent);
+        }
+
+        private void DisposeBurstBuffers()
+        {
+            if (_burstPositions.IsCreated) _burstPositions.Dispose();
+            if (_burstOutputs.IsCreated) _burstOutputs.Dispose();
+            if (_dummyShoreField.IsCreated) _dummyShoreField.Dispose();
+        }
+
+        private void Awake()
+        {
+            // ★ 优化：收紧最大物理追帧上限（默认 0.333s -> 0.04s），防止单次卡顿触发 10+ 次连续 FixedUpdate 雪崩，同时保证每次物理步都完整执行重力贴地不抖动。
+            if (Time.maximumDeltaTime > 0.04f)
+                Time.maximumDeltaTime = 0.04f;
+        }
 
         internal static void Register(PlanetGravity body)
         {
@@ -85,6 +118,78 @@ namespace DarwinPark.Entities
             // ★ 新增：只处理失效样本，在 PhysX 开始前完成，避免移动、传送或地形变化多等一个物理步。
             int reqCount = _groundRequests.Count;
             if (reqCount == 0) return;
+
+            // ★ 阶段 A（Hybrid DOD M1）：优先使用 [BurstCompile] BurstGravityProbeJob（AVX2 SIMD，零线程池争用），
+            // 与 RadialTerrainSurface.TrySampleLocal 几何 100% 等价；近岸（<16m）仍走精确河网水位，远离水体内陆直取海平面半径。
+            if (options.parallelGravityProbe && reqCount >= 32 &&
+                sharedPlanet != null && sharedFrame.direct && sharedFrame.data != null &&
+                PlanetBurstFieldCache.EnsureTerrainMeshBaked(sharedFrame.data))
+            {
+                bool allShared = true;
+                for (int i = 0; i < reqCount; i++)
+                {
+                    if (!ReferenceEquals(_groundRequests[i].planet, sharedPlanet)) { allShared = false; break; }
+                }
+
+                if (allShared)
+                {
+                    EnsureBurstBuffers(reqCount);
+                    for (int i = 0; i < reqCount; i++)
+                        _burstPositions[i] = _groundRequests[i].body.RawPosition;
+
+                    bool hasShore = PlanetBurstFieldCache.IsReady ||
+                        (sharedFrame.builder != null && PlanetBurstFieldCache.EnsureBaked(sharedFrame.builder));
+                    if (PlanetBurstFieldCache.IsTerrainMeshReady || PlanetBurstFieldCache.EnsureTerrainMeshBaked(sharedFrame.data))
+                    {
+                    var job = new BurstGravityProbeJob
+                    {
+                        WorldPositions = _burstPositions,
+                        TerrainVertices = PlanetBurstFieldCache.TerrainVertices,
+                        TerrainTriangles = PlanetBurstFieldCache.TerrainTriangles,
+                        ShoreDistanceField = hasShore ? PlanetBurstFieldCache.ShoreDistance : _dummyShoreField,
+                        ToLocal = sharedFrame.toLocal,
+                        ToWorld = sharedFrame.toWorld,
+                        PlanetRotation = sharedFrame.rotation,
+                        PlanetCenter = sharedFrame.center,
+                        Subdivisions = PlanetBurstFieldCache.TerrainSubdivisions,
+                        NavWidth = hasShore ? PlanetBurstFieldCache.Width : 0,
+                        NavHeight = hasShore ? PlanetBurstFieldCache.Height : 0,
+                        HasShoreField = hasShore ? (byte)1 : (byte)0,
+                        Outputs = _burstOutputs
+                    };
+                    job.Schedule(reqCount, 32).Complete();
+
+                    var data = sharedFrame.data;
+                    for (int i = 0; i < reqCount; i++)
+                    {
+                        var body = _groundRequests[i].body;
+                        var res = _burstOutputs[i];
+                        bool found = res.Found != 0;
+                        if (found || !sharedFrame.enabled)
+                        {
+                            // ★ 修复（防原地闪退）：始终调用精确 PlanetCoordinate.WaterSurfaceRadius（内部已有 _possibleRiver O(1) 掩码），
+                            // 严禁用粗格 ShoreDistance 跳过水位查询，彻底杜绝山涧细河误判导致的落水回退闪跳。
+                            Vector3 dir = res.LocalRadius > 1e-6f ? res.LocalPosition / res.LocalRadius : Vector3.up;
+                            float localWater = PlanetCoordinate.WaterSurfaceRadius(data, dir);
+                            float immersion = localWater - res.LocalRadius;
+                            var sample = new EntityGroundSample(
+                                _burstPositions[i], sharedFrame.center, res.Up,
+                                res.SurfacePointWorld, res.SurfaceNormalWorld,
+                                res.Distance, found, immersion > 0f, sharedFrame.ground, immersion);
+                            var surface = new RadialSurfaceHit(res.SurfacePointLocal, res.SurfaceNormalLocal, res.TriangleIndex);
+                            body.Grounding.CommitParallelDirectSample(in sharedFrame, _burstPositions[i], in sample, res.LocalPosition, in surface, localWater, found);
+                            body.AdvancePhysics(false, sharedFrame, prepared: sample, awake: true);
+                        }
+                        else
+                        {
+                            // 若直采落于网格接缝之外则交回原射线兜底路径
+                            body.AdvancePhysics(false, sharedFrame, awake: true);
+                        }
+                    }
+                    return;
+                    }
+                }
+            }
 
             if (options.parallelGravityProbe && reqCount >= options.geneParallelBatchThreshold &&
                 sharedPlanet != null && sharedFrame.direct && sharedFrame.data != null)
@@ -153,6 +258,7 @@ namespace DarwinPark.Entities
 
         private void OnDestroy()
         {
+            DisposeBurstBuffers();
             if (_instance == this) _instance = null;
         }
 

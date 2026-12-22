@@ -20,8 +20,8 @@
       "source": "gene_territory",
       "target": "gene_population",
       "kind": "evolution",
-      "minValue": 80,
-      "minExclusive": true,
+      "minValue": 35,
+      "minExclusive": false,
       "maxValue": 100,
       "requiredGenes": [
         "gene_territory"
@@ -190,6 +190,22 @@
       "maxValue": 100,
       "requiredGenes": ["gene_woody_trunk"],
       "forbiddenGenes": ["gene_locomotion"]
+    },
+    {
+      "source": "gene_reproduction",
+      "target": "gene_boom_breeding",
+      "kind": "evolution",
+      "minValue": 55,
+      "maxValue": 100,
+      "requiredGenes": ["gene_reproduction", "gene_locomotion"]
+    },
+    {
+      "source": "gene_reproduction",
+      "target": "gene_parental_care",
+      "kind": "evolution",
+      "minValue": 45,
+      "maxValue": 100,
+      "requiredGenes": ["gene_reproduction", "gene_locomotion"]
     }
   ]
 }

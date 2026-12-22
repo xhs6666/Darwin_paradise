@@ -2,13 +2,13 @@
   // 顺序计划的后续目标上限；当前货物和补给不因查询节奏改变而丢失。
   "staggerRoutineDecisions": true,
   "gameTimeDecisionStagger": true,
-  "decisionFrameBuckets": 3,
+  "decisionFrameBuckets": 4,
   "shoreSampleReuse": true,
   "shoreWaterUpperBounds": true,
   "shorePriorityDistance": 2,
   "farBodyBatches": true,
   "colonyMarkerBatches": true,
-  "farBodyScreenPixels": 24,
+  "farBodyScreenPixels": 36,
   "version": 1,
   "taskQueue": true,
   // 活跃实体跳过确定的空行为，组件仅在同步批次内复用；可分别关闭作性能对照。
@@ -20,7 +20,7 @@
   // 局部投放连续失败达到此次数，转全局寻找真实陆地，成功后重新优先补种群。
   "localPlacementFailureLimit": 8,
   // 单位均为模拟秒，接地/外观检测为真实秒。约2秒检测外部修改；实例化材质开关在新建资源材质时应用。
-  "decisionSeconds": 0.25,
+  "decisionSeconds": 0.4,
   // 短周期食物搜索缓存允许的实体位移，单位为世界距离；资源变化/耗尽即时失效。
   "foodSearchMoveTolerance": 0.1,
   "mateSearchSeconds": 0.5,
@@ -40,12 +40,12 @@
   "expressionCacheLimit": 256,
   // 基因求值、突变与形态预解析的多核并行开关与最小批阈值；低于阈值直接主线程顺序执行。
   "multicoreGeneEvaluation": true,
-  "geneParallelBatchThreshold": 16,
+  "geneParallelBatchThreshold": 64,
   // 千实体物理多线程预解、中近景同网格合批渲染、陆生浅水脱困与气候抽样节流；均可独立关闭作对照。
   "parallelGravityProbe": true,
   "midBodyBatches": true,
   "shoreEscapeGuard": true,
-  "environmentSampleSeconds": 0.25,
+  "environmentSampleSeconds": 0.5,
   "localCompetition": true,
   "singletonKernel": true,
   "resourceInstancing": true,
@@ -59,6 +59,6 @@
   // 控制/实体视角的无遮挡天空散射倍率，1～32；不增强实体与近地雾。
   "entitySkyDensityMultiplier": 8,
   "weatherProxySubdivisions": 16,
-  "visualRefreshSeconds": 0.25,
+  "visualRefreshSeconds": 0.4,
   "lightDistance": 80
 }

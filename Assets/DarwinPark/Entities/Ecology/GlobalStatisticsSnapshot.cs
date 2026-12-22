@@ -226,8 +226,8 @@ namespace DarwinPark.Entities.Ecology
                     }
                 }
 
-                var diseaseHost = EntityDiseaseHost.Read(entity);
-                var immunityBank = SpecificImmunityBank.Read(entity);
+                var diseaseHost = entity.CachedDiseaseHost;
+                var immunityBank = entity.CachedImmunityBank;
                 if (immunityBank != null && immunityBank.HasAnyActiveAntibody()) snap.AntibodyCarrierCount++;
                 bool diseased = diseaseHost != null && diseaseHost.IsDiseased;
                 bool controlled = diseaseHost != null && diseaseHost.IsControlParasitized;

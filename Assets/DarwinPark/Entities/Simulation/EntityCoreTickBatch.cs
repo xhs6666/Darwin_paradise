@@ -28,9 +28,9 @@ namespace DarwinPark.Entities.Simulation
 
         private static long _lastDisplayRev = -1;
         private static long _lastGroupRev = -1;
-        // ★ 架构优化（2000 实体分帧时间片）：高人口时按 2/4 分片累加精确 dt，削减 50%~75% 逐帧代谢与环境开销且总模拟时间零误差。
-        private static readonly float[] VitalsBucketDt = new float[4];
-        private static readonly float[] HazardsBucketDt = new float[4];
+        // ★ 架构优化（Phase I 8 分片时间片）：高人口时按 2/4/8 分片累加精确 dt，削减 50%~87.5% 逐帧代谢与环境开销且总模拟时间零误差。
+        private static readonly float[] VitalsBucketDt = new float[8];
+        private static readonly float[] HazardsBucketDt = new float[8];
         private static int _lastVitalsMask = 0;
         private static int _lastHazardsMask = 0;
 
@@ -46,8 +46,8 @@ namespace DarwinPark.Entities.Simulation
             StatsIndex.Clear();
             _lastDisplayRev = -1;
             _lastGroupRev = -1;
-            System.Array.Clear(VitalsBucketDt, 0, 4);
-            System.Array.Clear(HazardsBucketDt, 0, 4);
+            System.Array.Clear(VitalsBucketDt, 0, 8);
+            System.Array.Clear(HazardsBucketDt, 0, 8);
             _lastVitalsMask = 0;
             _lastHazardsMask = 0;
         }
@@ -134,13 +134,13 @@ namespace DarwinPark.Entities.Simulation
             float dt = hasClock ? clock.GameDeltaTime : Time.deltaTime;
             if (dt <= 0f) return;
 
-            // ★ 架构优化：>1200 实体 2 分片、>1800 实体 4 分片，确保 2500 实体下代谢与环境危害计算削减 75% 且 dt 守恒。
+            // ★ Phase I 优化：>600 实体 Vitals 2 分片、>1400 实体 4 分片；配合修复后的 ParallelVitalsBatch（无多子步回退）彻底消灭主线程代谢热点。
             int frame = Time.frameCount;
-            int vMask = Vitals.Count > 1800 ? 3 : (Vitals.Count > 1200 ? 1 : 0);
+            int vMask = Vitals.Count > 1400 ? 3 : (Vitals.Count > 600 ? 1 : 0);
             if (vMask != _lastVitalsMask)
             {
                 // 分片模式切换时清零旧桶避免跨档跳变
-                System.Array.Clear(VitalsBucketDt, 0, 4);
+                System.Array.Clear(VitalsBucketDt, 0, 8);
                 _lastVitalsMask = vMask;
             }
             if (vMask == 0)
@@ -174,10 +174,11 @@ namespace DarwinPark.Entities.Simulation
                 }
             }
 
-            int hMask = Hazards.Count > 1800 ? 3 : (Hazards.Count > 1200 ? 1 : 0);
+            // ★ Phase I 优化：环境温度/湿度/溺水本身低频变化，>300 实体即启 4 分片（15Hz），>1200 实体启 8 分片（7.5Hz），精确累加 sliceDt 零误差，直降 75%~87.5% 环境开销。
+            int hMask = Hazards.Count > 1200 ? 7 : (Hazards.Count > 300 ? 3 : 0);
             if (hMask != _lastHazardsMask)
             {
-                System.Array.Clear(HazardsBucketDt, 0, 4);
+                System.Array.Clear(HazardsBucketDt, 0, 8);
                 _lastHazardsMask = hMask;
             }
             if (hMask == 0)
@@ -204,6 +205,9 @@ namespace DarwinPark.Entities.Simulation
                         h.TickFromBatch(sliceDt);
                 }
             }
+
+            // ★ Phase III 优化：维护近景物理代理预算池（上限 64）并对远景已卸载移动实体执行 Burst 球面运动学推进。
+            CoreSim.EntityPhysicsProxyBudget.Tick(dt);
         }
 
         private void LateUpdate()
@@ -225,8 +229,14 @@ namespace DarwinPark.Entities.Simulation
             }
         }
 
+        private void OnDisable() => ParallelVitalsBatch.CompletePending();
+
         private void OnDestroy()
         {
+            ParallelVitalsBatch.CompletePending();
+            CoreSim.SimSpatialAndEventPipeline.DisposeAll();
+            CoreSim.PlanetBurstFieldCache.DisposeAll();
+            CoreSim.EntitySimStore.DisposeAll();
             if (_instance == this) _instance = null;
         }
     }

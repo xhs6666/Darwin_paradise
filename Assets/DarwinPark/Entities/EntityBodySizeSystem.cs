@@ -75,6 +75,14 @@ namespace DarwinPark.Entities
                 if (!stats.TryGet("size", out float current) || Mathf.Abs(current - targetSize) > 0.01f)
                     stats.Modify("size", targetSize - current, false);
 
+                // ★ 新增（Phase A 储粮基因 ↔ 储囊部件联动）：真实储粮上限由烘焙后的储藏器官总容积 StorageVolume 决定。
+                if (!genes.Capabilities.IsMicrobe && genes.OrganProfile.StorageVolume > 0.1f)
+                {
+                    float desiredStoredMax = Mathf.Clamp(45f + genes.OrganProfile.StorageVolume * 22f, 45f, 260f);
+                    if (stats.TryGetMaximum("storedNutrient", out float curMaxStored) && Mathf.Abs(curMaxStored - desiredStoredMax) > 3f)
+                        stats.SetMax("storedNutrient", desiredStoredMax);
+                }
+
                 // ★ 升级：按异速生长(S^1.35)与年龄曲线同步最大生命值（跳过血量寄生中的宿主，避免覆盖寄生扣上限）。
                 var diseaseHost = OptionalComponent.Read<EntityDiseaseHost>(genes);
                 bool healthParasitized = diseaseHost != null && diseaseHost.ActiveDiseaseId == "disease_blood_parasite";

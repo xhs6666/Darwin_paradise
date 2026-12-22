@@ -118,7 +118,15 @@ namespace DarwinPark.Entities.Ecology
             // ★ 升级：叠加年龄分段平滑曲线与体型异速生长修正（小体型敏捷、大体型高攻慢速）。
             EntityAgeSizeModifiers.ReadAgeAndSize(genes, out var age, out float prog, out float sz);
             if (id == "moveSpeed")
+            {
                 value *= EntityAgeSizeModifiers.AgeMoveSpeedMultiplier(age, prog) * EntityAgeSizeModifiers.SizeMoveSpeedMultiplier(sz);
+                // ★ 新增（Phase A 肢体推进 + 储囊负重权衡）：肢体/鳍几何提供推进倍率，储囊满载时产生轻微负重惯性（-0%~-10%）。
+                float thrust = genes.OrganProfile.LocomotionThrust > 0.1f ? genes.OrganProfile.LocomotionThrust : 1f;
+                value *= thrust;
+                var st = ActiveSimulationBatch.Read<Stats.EntityStats>(genes);
+                if (st != null && st.TryGet("storedNutrient", out float stored) && st.TryGetMaximum("storedNutrient", out float maxStored) && maxStored > 1f)
+                    value *= 1f - Mathf.Clamp01(stored / maxStored) * 0.10f;
+            }
             else if (id == "attack")
                 value *= EntityAgeSizeModifiers.AgeAttackMultiplier(age, prog) * EntityAgeSizeModifiers.SizeAttackMultiplier(sz);
             return EntityMovementLimits.Attribute(genes,id,value);

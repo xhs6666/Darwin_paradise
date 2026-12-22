@@ -136,8 +136,9 @@ namespace DarwinPark.UI
             _summary.text = $"实体 {total}  ·  基因 {distinctGenes.Count}";
             _origins.text = $"始祖谱系 {founders}  ·  变异株系 {strains}";
             _habitats.text = $"陆 {land}   水 {water}   两栖 {amph}   微 {micro}";
-            // ★ 适配：定期采集各基因携带数与均值趋势样本。
+            // ★ 适配：定期采集各基因携带数与均值趋势样本，并同步在后台采集全局总览历史趋势（不依赖先打开工作台）。
             GlobalGeneTrendHistory.SampleIfDue();
+            GlobalEntityStatisticsWorkbench.SampleOverviewTrendInBackground();
         }
     }
 }

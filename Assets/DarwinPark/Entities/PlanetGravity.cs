@@ -19,6 +19,12 @@ namespace DarwinPark.Entities
         internal EntityManualControl ManualControl;
         internal bool ShoreBlocked;
         internal int BatchIndex = -1;
+        // ★ P0 优化：缓存碰撞体包围盒半径与半高（按体型/每 16 物理步刷新），消除每物理步 1300+ 次 Unity Collider.bounds 原生跨界调用。
+        internal float CachedBoundRadius = 0.65f;
+        internal float CachedExtentsY = 0.55f;
+        internal Vector3 CachedCenterOffset;
+        internal int CachedBoundsStep = -999;
+        internal int CachedBoundsRevision = -1;
         internal bool HasDynamicBody => _rb != null && !_rb.isKinematic;
         internal Vector3 RawPosition => _rb != null ? _rb.position : transform.position;
         public EntityGroundProbe Grounding=>_grounding??=new EntityGroundProbe(GetComponent<Rigidbody>());
@@ -30,7 +36,8 @@ namespace DarwinPark.Entities
             _col = GetComponent<Collider>();
             _rb.useGravity = false;
             _rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
-            _rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            // ★ P0 优化：普通移动 AI 速度较低，默认使用 Discrete 碰撞检测替代昂贵的 ContinuousDynamic（玩家主控仍按需升级），显著降低 PhysX 求解耗时。
+            _rb.collisionDetectionMode = CollisionDetectionMode.Discrete;
             _rb.interpolation = RigidbodyInterpolation.Interpolate;
 
             // ★ 修复（防Bug回归）：通用引力从未启用游泳光效，不为每个静止实体额外创建GameObject和Light。
@@ -82,6 +89,21 @@ namespace DarwinPark.Entities
             {
                 if(_anchor==null)_anchor=OptionalComponent.Read<EntitySurfaceAnchor>(this);
                 if(_anchor!=null&&_anchor.isActiveAndEnabled)_anchor.AdvanceFromGravity(frame.Value,sample.Value);
+            }
+        }
+
+        internal void RefreshCachedBounds(Collider col, EntityGeneController genes, Vector3 bodyPos, int step)
+        {
+            int rev = genes != null ? genes.LogicRevision : 0;
+            if (CachedBoundsRevision == rev && step - CachedBoundsStep < 16) return;
+            CachedBoundsRevision = rev;
+            CachedBoundsStep = step;
+            if (col != null)
+            {
+                var b = col.bounds;
+                CachedBoundRadius = b.extents.magnitude;
+                CachedExtentsY = b.extents.y;
+                CachedCenterOffset = b.center - bodyPos;
             }
         }
 

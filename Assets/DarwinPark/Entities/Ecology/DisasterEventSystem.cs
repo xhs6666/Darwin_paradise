@@ -573,6 +573,14 @@ namespace DarwinPark.Entities.Ecology
                     started = CatastrophicDisasters.TryStart(CatastrophicDisasterKind.ColdSnap, targetDir,
                         rule.areaPercent, rule.durationDays, rule.temperatureDelta, isGlobal: rule.globalTemperature, fromEventSystem: true);
                     break;
+                case DisasterEventKind.AcidRain:
+                    started = CatastrophicDisasters.TryStart(CatastrophicDisasterKind.AcidRain, targetDir,
+                        rule.areaPercent, rule.durationDays, rule.temperatureDelta, isGlobal: false, fromEventSystem: true);
+                    break;
+                case DisasterEventKind.Drought:
+                    started = CatastrophicDisasters.TryStart(CatastrophicDisasterKind.Drought, targetDir,
+                        rule.areaPercent, rule.durationDays, rule.temperatureDelta, isGlobal: rule.globalTemperature, fromEventSystem: true);
+                    break;
             }
 
             if (!started) return false;

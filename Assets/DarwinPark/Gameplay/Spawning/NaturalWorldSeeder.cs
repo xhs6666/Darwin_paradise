@@ -169,8 +169,15 @@ namespace DarwinPark.UI
                 var point = EcologyQueries.Surface(anchor + tangent * Random.Range(scatterMin, scatterMax));
                 if ((point - center).magnitude <= planet.LocalWaterRadius(point) + 1f) continue;
 
-                string id = isPlant ? cfg.producerTemplate : cfg.mobileTemplate;
+                // ★ 适配：生存模式动物默认使用更底层的 survival_starter 原始模板（若自定义世界未包含则自动回退 mobileTemplate）。
+                string id = isPlant ? cfg.producerTemplate : (survival ? "survival_starter" : cfg.mobileTemplate);
                 var template = templates.FirstOrDefault(x => x.id == id);
+                if (template == null && survival && !isPlant)
+                {
+                    var bundledStarter = Resources.Load<TextAsset>("Entities/ecology_defaults");
+                    template = bundledStarter == null ? null : EcologyDefaults.Parse(bundledStarter.text).templates.FirstOrDefault(x => x.id == "survival_starter");
+                    if (template == null) { id = cfg.mobileTemplate; template = templates.FirstOrDefault(x => x.id == id); }
+                }
                 if (template == null)
                 {
                     var bundled = Resources.Load<TextAsset>("Entities/ecology_defaults");

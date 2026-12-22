@@ -16,8 +16,8 @@
   "tier": 0,
   "logicScriptId": "LocomotionGeneLogic",
   "attributeCurves": [
-    { "attributeId": "moveSpeed", "minValue": 2.0, "maxValue": 15.0 },
-    { "attributeId": "jumpAbility", "minValue": 0.0, "maxValue": 10.0 }
+    { "attributeId": "moveSpeed", "minValue": 1.2, "maxValue": 8.5 },
+    { "attributeId": "jumpAbility", "minValue": 0.0, "maxValue": 7.5 }
   ],
   "attributeLinkages": [
     {

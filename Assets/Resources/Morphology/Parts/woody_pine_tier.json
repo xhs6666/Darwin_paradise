@@ -1,0 +1,11 @@
+{
+  "id": "woody_pine_tier",
+  "primitive": "woody_pine_tier",
+  "modelResource": "",
+  "color": "#266838",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 5, "y": 5, "z": 5 },
+  "efficiencyAttribute": "absorbEfficiency",
+  "efficiencyMaximum": 15,
+  "efficientColor": "#134726"
+}

@@ -1,46 +1,150 @@
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 using DarwinPark.Core;
 using DarwinPark.Genetics;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace DarwinPark.UI
 {
     // ★ 新增：远景与共享网格实体统一通过 RenderMeshInstanced 按网格分桶批量提交，消除 MaterialPropertyBlock 导致的逐实体 Draw Call 膨胀。
+    // ★ 升级（阶段 4.4 Burst & NativeArray SIMD）：6 平面 AABB 视锥裁剪与屏幕像素投影升级为 [BurstCompile] IJobParallelFor + 非托管 NativeArray。
     internal sealed class FarBodyBatchRenderer
     {
-        private const int BatchSize = 256;
+        [BurstCompile]
+        private struct FrustumCullJob : IJobParallelFor
+        {
+            [ReadOnly] public NativeArray<Vector3> Centers;
+            [ReadOnly] public NativeArray<Vector3> Extents;
+            [ReadOnly] public NativeArray<Vector3> PlaneNormals;
+            [ReadOnly] public NativeArray<Vector3> PlaneAbsNormals;
+            [ReadOnly] public NativeArray<float> PlaneDistances;
+            public NativeArray<byte> Flags;
+
+            public Vector3 CameraPosition;
+            public Vector3 Forward;
+            public float Factor;
+            public float NearClip;
+            public float FarPixels;
+            public float NearShadowDistance;
+            public byte Orthographic;
+            public byte BatchMid;
+
+            public void Execute(int i)
+            {
+                if (Flags[i] == 0) return;
+                Vector3 c = Centers[i];
+                Vector3 e = Extents[i];
+                float radius = Mathf.Sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
+                float depth = (c.x - CameraPosition.x) * Forward.x + (c.y - CameraPosition.y) * Forward.y + (c.z - CameraPosition.z) * Forward.z - radius;
+                bool isSmallFar = depth > NearClip && (radius * Factor / (Orthographic != 0 ? 1f : depth)) <= FarPixels;
+                if (!isSmallFar && BatchMid == 0) { Flags[i] = 0; return; }
+
+                bool inside = true;
+                for (int p = 0; p < 6; p++)
+                {
+                    Vector3 n = PlaneNormals[p];
+                    Vector3 an = PlaneAbsNormals[p];
+                    float s = n.x * c.x + n.y * c.y + n.z * c.z + an.x * e.x + an.y * e.y + an.z * e.z + PlaneDistances[p];
+                    if (s < 0f) { inside = false; break; }
+                }
+                if (!inside) { Flags[i] = 0; return; }
+                if (isSmallFar) Flags[i] = 2;
+                else Flags[i] = depth < NearShadowDistance ? (byte)3 : (byte)1;
+            }
+        }
+        // ★ Phase IV 优化：提升单批实例容量至 Unity 原生上限 1023（原 256），合批提交次数与 MaterialPropertyBlock 上传直降 4×。
+        private const int BatchSize = 1023;
+        // ★ 阶段 A（近景柔影分桶）：仅相机 48m 内的非远景实例开启投影，远处保持零阴影开销，兼顾森林柔影层次与大群帧率。
+        private const float NearShadowDistance = 48f;
         private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         private static readonly int BodyColor = Shader.PropertyToID("_BodyColor");
         private static readonly int FarBody = Shader.PropertyToID("_FarBody");
+        private static readonly int OrganDynamicScale = Shader.PropertyToID("_OrganDynamicScale");
+
+        private readonly struct BucketKey : IEquatable<BucketKey>
+        {
+            public readonly Mesh Mesh;
+            public readonly bool CastShadows;
+
+            public BucketKey(Mesh mesh, bool castShadows)
+            {
+                Mesh = mesh;
+                CastShadows = castShadows;
+            }
+
+            public bool Equals(BucketKey other) => ReferenceEquals(Mesh, other.Mesh) && CastShadows == other.CastShadows;
+            public override bool Equals(object obj) => obj is BucketKey other && Equals(other);
+            public override int GetHashCode() => ((Mesh != null ? Mesh.GetHashCode() : 0) * 397) ^ (CastShadows ? 1 : 0);
+        }
 
         private sealed class MeshBucket
         {
             public Mesh Mesh;
+            public bool CastShadows;
             public int Layer = -1;
             public int Count;
-            public Bounds Bounds;
+            public Vector3 MinBounds, MaxBounds;
             public readonly Matrix4x4[] Matrices = new Matrix4x4[BatchSize];
             public readonly Vector4[] Colors = new Vector4[BatchSize];
             public readonly Vector4[] Tints = new Vector4[BatchSize];
+            public readonly Vector4[] OrganStates = new Vector4[BatchSize];
             public readonly float[] FarFlags = new float[BatchSize];
             public readonly MaterialPropertyBlock Block = new();
         }
 
         private readonly Plane[] _planes = new Plane[6];
-        private readonly Vector3[] _planeNormals = new Vector3[6];
-        private readonly Vector3[] _planeAbsNormals = new Vector3[6];
-        private readonly float[] _planeDistances = new float[6];
-        // ★ 多核优化（P1）：预分配连续视锥剔除缓冲，高实体量（≥400）下纯数学并行执行 6 平面 AABB 裁剪与屏幕像素投影。
-        private Vector3[] _cullCenter = Array.Empty<Vector3>();
-        private Vector3[] _cullExtents = Array.Empty<Vector3>();
+        // ★ 升级（阶段 4.4 Burst + NativeArray SIMD）：非托管视锥剔除缓冲，零 GC 且自动在 Restore/退出时安全释放。
+        private NativeArray<Vector3> _planeNormals;
+        private NativeArray<Vector3> _planeAbsNormals;
+        private NativeArray<float> _planeDistances;
+        private NativeArray<Vector3> _cullCenter;
+        private NativeArray<Vector3> _cullExtents;
+        private NativeArray<byte> _cullFlags; // 0=跳过/裁剪, 1=中景无影合批, 2=远景简化合批, 3=近景(<48m)投影合批
         private Matrix4x4[] _cullMatrices = Array.Empty<Matrix4x4>();
         private MeshRenderer[] _cullRenderers = Array.Empty<MeshRenderer>();
         private int[] _cullLayers = Array.Empty<int>();
-        private byte[] _cullFlags = Array.Empty<byte>(); // 0=跳过/裁剪, 1=中景合批, 2=远景简化合批
-        private readonly Dictionary<Mesh, MeshBucket> _buckets = new();
+        private bool _quitHooked;
+
+        private void EnsureNativeBuffers(int needed)
+        {
+            if (!_quitHooked)
+            {
+                _quitHooked = true;
+                Application.quitting += DisposeNative;
+            }
+            if (!_planeNormals.IsCreated)
+            {
+                _planeNormals = new NativeArray<Vector3>(6, Allocator.Persistent);
+                _planeAbsNormals = new NativeArray<Vector3>(6, Allocator.Persistent);
+                _planeDistances = new NativeArray<float>(6, Allocator.Persistent);
+            }
+            if (_cullFlags.IsCreated && _cullFlags.Length >= needed) return;
+            int cap = Mathf.Max(512, needed + (needed >> 2));
+            if (_cullCenter.IsCreated) _cullCenter.Dispose();
+            if (_cullExtents.IsCreated) _cullExtents.Dispose();
+            if (_cullFlags.IsCreated) _cullFlags.Dispose();
+            _cullCenter = new NativeArray<Vector3>(cap, Allocator.Persistent);
+            _cullExtents = new NativeArray<Vector3>(cap, Allocator.Persistent);
+            _cullFlags = new NativeArray<byte>(cap, Allocator.Persistent);
+            _cullMatrices = new Matrix4x4[cap];
+            _cullRenderers = new MeshRenderer[cap];
+            _cullLayers = new int[cap];
+        }
+
+        public void DisposeNative()
+        {
+            if (_planeNormals.IsCreated) _planeNormals.Dispose();
+            if (_planeAbsNormals.IsCreated) _planeAbsNormals.Dispose();
+            if (_planeDistances.IsCreated) _planeDistances.Dispose();
+            if (_cullCenter.IsCreated) _cullCenter.Dispose();
+            if (_cullExtents.IsCreated) _cullExtents.Dispose();
+            if (_cullFlags.IsCreated) _cullFlags.Dispose();
+        }
+        private readonly Dictionary<BucketKey, MeshBucket> _buckets = new();
         private readonly List<MeshBucket> _activeBuckets = new();
         private readonly Stack<MeshBucket> _pool = new();
         private HashSet<MeshRenderer> _hidden = new(), _visibleBatch = new();
@@ -81,22 +185,14 @@ namespace DarwinPark.UI
 
             try
             {
-                int frameSlice = Time.frameCount & 3;
-                bool staggerLod = views.Count > 600;
-                bool useParallelCull = canSubmit && views.Count >= 400 && settings.multicoreGeneEvaluation;
+                int lodMask = views.Count > 400 ? 7 : (views.Count > 200 ? 3 : 0);
+                int frameSlice = Time.frameCount & lodMask;
+                bool staggerLod = lodMask != 0;
+                bool useParallelCull = canSubmit && views.Count >= 200 && settings.multicoreGeneEvaluation;
 
                 if (useParallelCull)
                 {
-                    if (_cullFlags.Length < views.Count)
-                    {
-                        int cap = Mathf.Max(512, views.Count);
-                        _cullCenter = new Vector3[cap];
-                        _cullExtents = new Vector3[cap];
-                        _cullMatrices = new Matrix4x4[cap];
-                        _cullRenderers = new MeshRenderer[cap];
-                        _cullLayers = new int[cap];
-                        _cullFlags = new byte[cap];
-                    }
+                    EnsureNativeBuffers(views.Count);
 
                     for (int p = 0; p < 6; p++)
                     {
@@ -106,20 +202,20 @@ namespace DarwinPark.UI
                         _planeDistances[p] = _planes[p].distance;
                     }
 
-                    // 1) 主线程轻量采集 Bounds 与有效标记
+                    // 1) 主线程轻量采集 Bounds 与有效标记（优先查托管 HashSet，消除每帧 2000+ 次 native forceRenderingOff/sharedMaterial 跨界）
                     int totalViews = views.Count;
                     for (int i = 0; i < totalViews; i++)
                     {
                         _cullFlags[i] = 0;
                         var view = views[i];
                         if (view == null || !view.HasMesh) continue;
-                        if (!staggerLod || (i & 3) == frameSlice)
+                        if (!staggerLod || (i & lodMask) == frameSlice)
                             view.SetDetail(cameraPosition, catalog);
                         if (view == detail) continue;
                         var renderer = view.BodyRenderer;
-                        if (renderer == null || !renderer.enabled || renderer.sharedMaterial != material) continue;
-                        bool hidden = renderer.forceRenderingOff;
-                        if (hidden && !_hidden.Contains(renderer)) continue;
+                        if (renderer == null) continue;
+                        bool alreadyHidden = _hidden.Contains(renderer);
+                        if (!alreadyHidden && (!renderer.enabled || renderer.forceRenderingOff || renderer.sharedMaterial != material)) continue;
                         view.ReadRenderTransform(renderer, out var bounds, out var matrix, out int viewLayer);
                         if ((cullingMask & (1 << viewLayer)) == 0) continue;
 
@@ -131,43 +227,25 @@ namespace DarwinPark.UI
                         _cullFlags[i] = 1; // 标记待并行评估
                     }
 
-                    // 2) 多核静态 64 分块无锁执行屏幕像素估算 + 6 平面 AABB 视锥裁剪（零 Unity API）
-                    var centers = _cullCenter;
-                    var extentsArr = _cullExtents;
-                    var flags = _cullFlags;
-                    var pNorm = _planeNormals;
-                    var pAbs = _planeAbsNormals;
-                    var pDist = _planeDistances;
-                    float farPixels = settings.farBodyScreenPixels;
-                    const int cullChunk = 64;
-                    int chunks = (totalViews + cullChunk - 1) / cullChunk;
-
-                    Parallel.For(0, chunks, cIdx =>
+                    // 2) Burst SIMD IJobParallelFor（64 分块无锁 6 平面 AABB 视锥裁剪与像素投影）
+                    var cullJob = new FrustumCullJob
                     {
-                        int start = cIdx * cullChunk;
-                        int end = start + cullChunk;
-                        if (end > totalViews) end = totalViews;
-                        for (int i = start; i < end; i++)
-                        {
-                            if (flags[i] == 0) continue;
-                            Vector3 c = centers[i];
-                            Vector3 e = extentsArr[i];
-                            float radius = Mathf.Sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
-                            float depth = (c.x - cameraPosition.x) * forward.x + (c.y - cameraPosition.y) * forward.y + (c.z - cameraPosition.z) * forward.z - radius;
-                            bool isSmallFar = depth > nearClip && (radius * factor / (orthographic ? 1f : depth)) <= farPixels;
-                            if (!isSmallFar && !batchMid) { flags[i] = 0; continue; }
-
-                            bool inside = true;
-                            for (int p = 0; p < 6; p++)
-                            {
-                                Vector3 n = pNorm[p];
-                                Vector3 an = pAbs[p];
-                                float s = n.x * c.x + n.y * c.y + n.z * c.z + an.x * e.x + an.y * e.y + an.z * e.z + pDist[p];
-                                if (s < 0f) { inside = false; break; }
-                            }
-                            flags[i] = inside ? (byte)(isSmallFar ? 2 : 1) : (byte)0;
-                        }
-                    });
+                        Centers = _cullCenter,
+                        Extents = _cullExtents,
+                        PlaneNormals = _planeNormals,
+                        PlaneAbsNormals = _planeAbsNormals,
+                        PlaneDistances = _planeDistances,
+                        Flags = _cullFlags,
+                        CameraPosition = cameraPosition,
+                        Forward = forward,
+                        Factor = factor,
+                        NearClip = nearClip,
+                        FarPixels = settings.farBodyScreenPixels,
+                        NearShadowDistance = NearShadowDistance,
+                        Orthographic = orthographic ? (byte)1 : (byte)0,
+                        BatchMid = batchMid ? (byte)1 : (byte)0
+                    };
+                    cullJob.Schedule(totalViews, 64).Complete();
 
                     // 3) 主线程仅对通过裁剪的可见视图进行分桶打包
                     for (int i = 0; i < totalViews; i++)
@@ -178,16 +256,19 @@ namespace DarwinPark.UI
                         var renderer = _cullRenderers[i];
                         int viewLayer = _cullLayers[i];
                         bool isSmallFar = flag == 2;
+                        bool castShadows = flag == 3;
                         Mesh submitMesh = isSmallFar ? simplifiedMesh : view.CurrentRenderMesh;
                         if (submitMesh == null) continue;
 
-                        if (!_buckets.TryGetValue(submitMesh, out var bucket))
+                        var key = new BucketKey(submitMesh, castShadows);
+                        if (!_buckets.TryGetValue(key, out var bucket))
                         {
                             bucket = _pool.Count > 0 ? _pool.Pop() : new MeshBucket();
                             bucket.Mesh = submitMesh;
+                            bucket.CastShadows = castShadows;
                             bucket.Count = 0;
                             bucket.Layer = -1;
-                            _buckets.Add(submitMesh, bucket);
+                            _buckets.Add(key, bucket);
                             _activeBuckets.Add(bucket);
                         }
 
@@ -199,14 +280,21 @@ namespace DarwinPark.UI
                         bucket.Matrices[idx] = _cullMatrices[i];
                         bucket.Colors[idx] = view.InstanceBodyColor;
                         bucket.Tints[idx] = view.InstanceTint;
+                        bucket.OrganStates[idx] = isSmallFar ? new Vector4(0.5f, 0f, 1f, 0.5f) : view.InstanceOrganState;
                         bucket.FarFlags[idx] = isSmallFar || view.IsFarDetail ? 1f : 0f;
-                        var bounds = new Bounds(_cullCenter[i], _cullExtents[i] * 2f);
-                        if (idx == 0) bucket.Bounds = bounds;
-                        else bucket.Bounds.Encapsulate(bounds);
+                        Vector3 c = _cullCenter[i];
+                        Vector3 e = _cullExtents[i];
+                        Vector3 mn = c - e, mx = c + e;
+                        if (idx == 0) { bucket.MinBounds = mn; bucket.MaxBounds = mx; }
+                        else
+                        {
+                            bucket.MinBounds = Vector3.Min(bucket.MinBounds, mn);
+                            bucket.MaxBounds = Vector3.Max(bucket.MaxBounds, mx);
+                        }
                         bucket.Count = idx + 1;
 
                         _visibleBatch.Add(renderer);
-                        if (!renderer.forceRenderingOff) renderer.forceRenderingOff = true;
+                        if (!_hidden.Contains(renderer)) renderer.forceRenderingOff = true;
                         if (bucket.Count == BatchSize)
                             SubmitBucket(camera, bucket, material);
                     }
@@ -217,7 +305,7 @@ namespace DarwinPark.UI
                     var view = views[i];
                     if (view == null || !view.HasMesh) continue;
                     // ★ 架构优化：高实体量（>600）下将距离 LOD 切换分摊到 4 帧（每帧仅检 1/4），每帧照常合批提交所有可见实例。
-                    if (!staggerLod || (i & 3) == frameSlice)
+                    if (!staggerLod || (i & lodMask) == frameSlice)
                         view.SetDetail(cameraPosition, catalog);
                     if (!canSubmit || view == detail) continue;
                     var renderer = view.BodyRenderer;
@@ -236,13 +324,16 @@ namespace DarwinPark.UI
                     Mesh submitMesh = isSmallFar ? simplifiedMesh : view.CurrentRenderMesh;
                     if (submitMesh == null) continue;
 
-                    if (!_buckets.TryGetValue(submitMesh, out var bucket))
+                    bool castShadows = !isSmallFar && depth < NearShadowDistance;
+                    var key = new BucketKey(submitMesh, castShadows);
+                    if (!_buckets.TryGetValue(key, out var bucket))
                     {
                         bucket = _pool.Count > 0 ? _pool.Pop() : new MeshBucket();
                         bucket.Mesh = submitMesh;
+                        bucket.CastShadows = castShadows;
                         bucket.Count = 0;
                         bucket.Layer = -1;
-                        _buckets.Add(submitMesh, bucket);
+                        _buckets.Add(key, bucket);
                         _activeBuckets.Add(bucket);
                     }
 
@@ -254,9 +345,15 @@ namespace DarwinPark.UI
                     bucket.Matrices[idx] = renderer.localToWorldMatrix;
                     bucket.Colors[idx] = view.InstanceBodyColor;
                     bucket.Tints[idx] = view.InstanceTint;
+                    bucket.OrganStates[idx] = isSmallFar ? new Vector4(0.5f, 0f, 1f, 0.5f) : view.InstanceOrganState;
                     bucket.FarFlags[idx] = isSmallFar || view.IsFarDetail ? 1f : 0f;
-                    if (idx == 0) bucket.Bounds = bounds;
-                    else bucket.Bounds.Encapsulate(bounds);
+                    Vector3 mn = bounds.min, mx = bounds.max;
+                    if (idx == 0) { bucket.MinBounds = mn; bucket.MaxBounds = mx; }
+                    else
+                    {
+                        bucket.MinBounds = Vector3.Min(bucket.MinBounds, mn);
+                        bucket.MaxBounds = Vector3.Max(bucket.MaxBounds, mx);
+                    }
                     bucket.Count = idx + 1;
 
                     _visibleBatch.Add(renderer);
@@ -299,15 +396,17 @@ namespace DarwinPark.UI
         {
             bucket.Block.SetVectorArray(BodyColor, bucket.Colors);
             bucket.Block.SetVectorArray(BaseColor, bucket.Tints);
+            bucket.Block.SetVectorArray(OrganDynamicScale, bucket.OrganStates);
             bucket.Block.SetFloatArray(FarBody, bucket.FarFlags);
+            var worldBounds = new Bounds((bucket.MinBounds + bucket.MaxBounds) * 0.5f, bucket.MaxBounds - bucket.MinBounds);
             var parameters = new RenderParams(material)
             {
                 camera = camera,
                 layer = bucket.Layer,
-                worldBounds = bucket.Bounds,
+                worldBounds = worldBounds,
                 matProps = bucket.Block,
-                shadowCastingMode = ShadowCastingMode.Off,
-                receiveShadows = false,
+                shadowCastingMode = bucket.CastShadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                receiveShadows = bucket.CastShadows,
                 lightProbeUsage = LightProbeUsage.Off
             };
             Graphics.RenderMeshInstanced(parameters, bucket.Mesh, 0, bucket.Matrices, bucket.Count);

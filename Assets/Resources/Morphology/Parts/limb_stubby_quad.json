@@ -1,0 +1,8 @@
+{
+  "id": "limb_stubby_quad",
+  "primitive": "limb_stubby_quad",
+  "modelResource": "",
+  "color": "#B89A78",
+  "minimumScale": { "x": 0.03, "y": 0.03, "z": 0.03 },
+  "maximumScale": { "x": 3, "y": 3, "z": 3 }
+}

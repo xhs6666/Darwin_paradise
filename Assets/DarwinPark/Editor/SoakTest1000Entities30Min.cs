@@ -421,7 +421,7 @@ namespace DarwinPark.EditorTools
             File.WriteAllText(reportPath, md, new UTF8Encoding(false));
             string docsReportDir = Path.GetFullPath("Docs/05_测试与压测报告");
             Directory.CreateDirectory(docsReportDir);
-            File.WriteAllText(Path.Combine(docsReportDir, "1000实体120分钟多核并行与2500实体压测报告_v16_25部件与多核优化.md"), md, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(docsReportDir, "1000实体120分钟多核并行与2500实体压测报告_v17_全阶段收官与Burst优化.md"), md, new UTF8Encoding(false));
 
             File.WriteAllText(statusPath, "PASS");
             File.AppendAllText(logPath, $"[{DateTime.Now:HH:mm:ss}] 60 分钟动物稳定繁殖验证压测完成，报告已生成：{reportPath}\n");
@@ -735,6 +735,12 @@ namespace DarwinPark.EditorTools
                 sb.AppendLine($"- **特异性免疫遥测（累计）**：终局抗体携带 `{last.AntibodyCarriers}`；特异拦截 `{last.SpecificBlocks}` / 交叉拦截 `{last.CrossBlocks}` / 免疫杀灭 `{last.ImmuneKills}` / 靶向拒染 `{last.TropismRejects}`");
             }
 
+            sb.AppendLine();
+            sb.AppendLine("> **核心性能指标说明**：");
+            sb.AppendLine("> - **平均 FPS**：3 分钟采样窗口内的平均每秒帧数，反映整体流畅度（越高越好，目标 ≥ 30~60）。");
+            sb.AppendLine("> - **1% Low FPS**：采样窗口内最慢 1% 帧（即 P99 帧耗时）换算的帧率，反映**瞬间卡顿/掉帧下限**；即使平均帧高，1% Low 过低也会感到明显卡顿。");
+            sb.AppendLine("> - **GC (KB/f)**：每帧产生的 C# 托管堆临时内存分配量（KB/帧）；数值越高，Unity 垃圾回收（GC）触发越频繁，越容易造成周期性瞬间卡顿（理想值 < 100 KB/f）。");
+
             // ★ 升级：使用 Mermaid xychart-beta 随时间折线图替代超长 41 行数据表；超过 21 个点时按步长 2 采样（始终保留末点）保证横轴清晰。
             var pts = SampleForChart(records, 21);
 
@@ -769,10 +775,11 @@ namespace DarwinPark.EditorTools
 
             sb.AppendLine("## 四、累计死亡归因随时间趋势");
             sb.AppendLine();
-            AppendLineChart(sb, "六类累计死亡归因曲线", "累计死亡数", pts,
+            AppendLineChart(sb, "主要累计死亡归因（战斗捕食 / 溺水窒息 / 饥饿）", "累计死亡数", pts,
                 ("战斗捕食", r => r.DeathCombat),
                 ("溺水窒息", r => r.DeathDrowning),
-                ("饥饿", r => r.DeathStarvation),
+                ("饥饿", r => r.DeathStarvation));
+            AppendLineChart(sb, "环境与疾病累计死亡归因（温度压力 / 疾病致死 / 寿终）", "累计死亡数", pts,
                 ("温度压力", r => r.DeathTemperature),
                 ("疾病致死", r => r.DeathDisease),
                 ("寿终", r => r.DeathLifespan));
@@ -851,6 +858,9 @@ namespace DarwinPark.EditorTools
             return result;
         }
 
+        private static readonly string[] ChartHexPalette = { "#38bdf8", "#f97316", "#22c55e", "#a855f7", "#ef4444", "#eab308" };
+        private static readonly string[] ChartColorBadges = { "🔵", "🟠", "🟢", "🟣", "🔴", "🟡" };
+
         private static void AppendLineChart(
             StringBuilder sb,
             string title,
@@ -870,7 +880,31 @@ namespace DarwinPark.EditorTools
             }
             long yMax = Math.Max(10L, (long)Math.Ceiling(maxVal * 1.15));
 
+            // ★ 适配：显式锁定 Mermaid xychart-beta 调色板并在图前输出对应色点图例，使每条折线颜色与文字一一对应。
+            var paletteBuilder = new StringBuilder();
+            sb.Append("**图例**：");
+            for (int s = 0; s < series.Length; s++)
+            {
+                if (s > 0) { sb.Append(" ｜ "); paletteBuilder.Append(','); }
+                string hex = ChartHexPalette[s % ChartHexPalette.Length];
+                string badge = ChartColorBadges[s % ChartColorBadges.Length];
+                paletteBuilder.Append(hex);
+
+                double v0 = Math.Max(0.0, series[s].Selector(pts[0]));
+                double vEnd = Math.Max(0.0, series[s].Selector(pts[pts.Count - 1]));
+                double vMax = v0;
+                for (int i = 1; i < pts.Count; i++)
+                {
+                    double vv = series[s].Selector(pts[i]);
+                    if (vv > vMax) vMax = vv;
+                }
+                sb.Append($"{badge} **{series[s].Name}** (`{v0:0.#} → {vEnd:0.#}`, 峰 `{vMax:0.#}`)");
+            }
+            sb.AppendLine();
+            sb.AppendLine();
+
             sb.AppendLine("```mermaid");
+            sb.AppendLine($"%%{{init: {{'themeVariables': {{'xyChart': {{'plotColorPalette': '{paletteBuilder}'}}}}}}}}%%");
             sb.AppendLine("xychart-beta");
             sb.AppendLine($"    title \"{title}\"");
             sb.Append("    x-axis [");

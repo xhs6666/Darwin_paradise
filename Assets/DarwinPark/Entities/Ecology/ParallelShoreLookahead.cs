@@ -19,7 +19,8 @@ namespace DarwinPark.Entities.Ecology
         private const int ParallelThreshold = 32;
         private const int ChunkSize = 16;
 
-        private static readonly float[] SteerAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 110f, -110f, 145f, -145f, 180f };
+        // ★ Phase II 优化：近岸梯度优先 + 精简 4 角度兜底，消除原先每实体 11 角度 Segment/Dry 探测。
+        private static readonly float[] FallbackSteerAngles = { 55f, -55f, 120f, 180f };
 
         private struct InputItem
         {
@@ -83,7 +84,7 @@ namespace DarwinPark.Entities.Ecology
                 if (caps.IsSessilePlant || caps.IsMicrobe || caps.BaseMoveSpeed <= 0f || caps.BaseSwimSpeed > 0f || caps.WaterBreathing > 0f)
                     continue;
 
-                var rb = e.GetComponent<Rigidbody>();
+                var rb = e.CachedRigidbody;
                 if (rb == null || rb.isKinematic) continue;
                 Vector3 vel = rb.linearVelocity;
                 if (vel.sqrMagnitude < 0.04f) continue;
@@ -121,13 +122,57 @@ namespace DarwinPark.Entities.Ecology
 
             if (count == 0) return;
 
-            // 2) 并行 11 角度 Segment 前瞻（纯数学，只读 LandNavigationGraph）
+            // 2) 并行 O(1) 内陆梯度主动避水转向（仅死胡同半岛回退至 4 角度精简探测，削减 ~80% 岸线探测开销）
             var inputs = _inputs;
             var outputs = _outputs;
             Action<int> evalOne = idx =>
             {
                 ref readonly var item = ref inputs[idx];
                 float lookDist = Mathf.Clamp(Mathf.Max(item.Speed * 0.35f, item.BodyRadius + 1.25f), 0.6f, 3.2f);
+                Vector3 startDir = item.StartLocal.normalized;
+
+                // ★ Phase II：若实体靠近水岸且正在向海岸方向移动，先用 O(1) 内陆梯度场平滑偏转回内陆，从源头避免撞岸。
+                if (graph.TryGetInlandGradient(startDir, out float shoreDist, out Vector3 localInland))
+                {
+                    Vector3 worldInland = Vector3.ProjectOnPlane(toWorld.MultiplyVector(localInland), item.RadialWorld).normalized;
+                    if (worldInland.sqrMagnitude > 0.25f)
+                    {
+                        float towardInland = Vector3.Dot(item.DesiredDir, worldInland);
+                        // 正在远离或平行水岸且具备一定岸距 → 直接放行，0 次 Segment/Dry 调用！
+                        if (towardInland >= 0.10f && shoreDist > item.BodyRadius + 0.8f)
+                        {
+                            outputs[idx] = new CachedResult
+                            {
+                                DesiredDir = item.DesiredDir,
+                                SafeDir = item.DesiredDir,
+                                SpeedScale = 1f,
+                                ShoreBlocked = false,
+                                Valid = true
+                            };
+                            return;
+                        }
+                        // ★ 修复（防来回抖动）：仅贴岸（<2.5m）且明显朝水域移动时平滑偏转，不置 ShoreBlocked 避免反复重置寻路路径。
+                        if (shoreDist < 2.5f && towardInland < -0.15f)
+                        {
+                            float inlandBias = shoreDist < 1.2f ? 0.45f : 0.25f;
+                            Vector3 slide = item.DesiredDir - worldInland * towardInland + worldInland * inlandBias;
+                            slide = Vector3.ProjectOnPlane(slide, item.RadialWorld).normalized;
+                            if (slide.sqrMagnitude > 0.25f && IsLandDirectionSafePure(graph, toLocal, toWorld, item.StartLocal, slide, lookDist, item.BodyRadius))
+                            {
+                                outputs[idx] = new CachedResult
+                                {
+                                    DesiredDir = item.DesiredDir,
+                                    SafeDir = slide,
+                                    SpeedScale = 0.90f,
+                                    ShoreBlocked = false,
+                                    Valid = true
+                                };
+                                return;
+                            }
+                        }
+                    }
+                }
+
                 if (IsLandDirectionSafePure(graph, toLocal, toWorld, item.StartLocal, item.DesiredDir, lookDist, item.BodyRadius))
                 {
                     outputs[idx] = new CachedResult
@@ -141,15 +186,15 @@ namespace DarwinPark.Entities.Ecology
                     return;
                 }
 
-                for (int a = 0; a < SteerAngles.Length; a++)
+                for (int a = 0; a < FallbackSteerAngles.Length; a++)
                 {
-                    float angle = SteerAngles[a];
+                    float angle = FallbackSteerAngles[a];
                     Vector3 candDir = Vector3.ProjectOnPlane(Quaternion.AngleAxis(angle, item.RadialWorld) * item.DesiredDir, item.RadialWorld).normalized;
                     if (candDir.sqrMagnitude < 0.5f) continue;
                     float candLook = Mathf.Abs(angle) > 100f ? lookDist * 0.75f : lookDist;
                     if (IsLandDirectionSafePure(graph, toLocal, toWorld, item.StartLocal, candDir, candLook, item.BodyRadius))
                     {
-                        float speedScale = Mathf.Abs(angle) <= 60f ? 0.90f : (Mathf.Abs(angle) <= 100f ? 0.78f : 0.65f);
+                        float speedScale = Mathf.Abs(angle) <= 60f ? 0.88f : 0.70f;
                         outputs[idx] = new CachedResult
                         {
                             DesiredDir = item.DesiredDir,

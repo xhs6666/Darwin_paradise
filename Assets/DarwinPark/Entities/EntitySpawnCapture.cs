@@ -19,6 +19,21 @@ namespace DarwinPark.Entities
             EntityRegistry.OnRegistered += Registered;
             try { DarwinEntity.Spawner?.Invoke(genome, position, name); }
             finally { EntityRegistry.OnRegistered -= Registered; }
+            // ★ 修复：实体出生首帧立即对齐星球径向法线，确保赤道/南半球植物与动物出生即直立，不会横躺或倒插。
+            if (child != null && Ecology.EcologyQueries.Planet != null)
+            {
+                Vector3 up = Ecology.EcologyQueries.Up(child.transform.position);
+                if (up.sqrMagnitude > 0.5f)
+                {
+                    Vector3 fwd = Vector3.ProjectOnPlane(child.transform.forward, up);
+                    if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.Cross(up, Vector3.right);
+                    if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.Cross(up, Vector3.forward);
+                    Quaternion rot = Quaternion.LookRotation(fwd.normalized, up);
+                    child.transform.rotation = rot;
+                    var rb = child.CachedRigidbody;
+                    if (rb != null) rb.rotation = rot;
+                }
+            }
             return child;
         }
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

@@ -1,5 +1,21 @@
 # 更新记录
 
+## 2026-12-22
+
+### 画面表现升级（阶段 A / B / C）
+- **光影与大气（阶段 A）**：升级 `OrganismParts.shader`（零额外顶点 Flat Shading、青蓝天光/暖绿草地半球环境光、暖金轮廓 Rim Light、眼睛高光、叶冠/挂果 GPU 微风摇曳及 `ShadowCaster`）；新增高度自适应 `CinematicAtmosphereController`（ACES Tonemapping、柔和 Bloom、近景 Gaussian DoF 与暖色空气雾，拉远至轨道自动淡出）；`FarBodyBatchRenderer` 新增 `< 48m` 近景投影分桶。
+- **12 种写实低模部件与数据驱动注册（阶段 B）**：新增 `OrganicPartMeshLibrary` 与 12 种动植物写实部件（放射草丛、野花花簇、灌木叶丘、外扩根基树干、多面体云团树冠、锯齿松针塔冠、带蒂橙红挂果、黑亮双眼、流线背鳍/胸鳍、四足短腿、六角甲壳），全部改为由 `Morphology/registry.json` 数据驱动注册与旧档自动补齐（零 C# 硬编码）。
+- **微粒反馈与 3D 展台（阶段 C）**：新增零 GC 环形队列 `SimVisualEventQueue` 与 `< 55m` 裁切微粒池 `EcologyEventVfxPool`（进食碎屑、萌芽星光、变异青金光环）；生存模式变异弹窗接入按需渲染的 3D 实时旋转展台 `MutationPreviewTurntable`。
+
+### Hybrid DOD 高频仿真与水系地形升级
+- **Hybrid DOD M1/M2/M3**：落地 `EntitySimStore` SoA 非托管仓库、`BurstGravityProbeJob`（替代 `.NET Parallel.For` 精确 Cube-Sphere 三角形直采）、`BatchForagingPerceptionJob`（Burst CSR 球面觅食/威胁感知）、`PlanetBurstClimateCache`（Burst 批量温湿度采样），同时关闭 2M 面主地形投影，实机 1,000 实体帧率显著提升。
+- **深水系与无缝河岸**：加深海洋（大陆架→深海盆地 20m~48m）、自然湖泊与 U 形深河道（4.5m~8.0m），修复水面覆盖宽度与斜坡绿脊穿插/黑缝问题，旧档重载与新世界均可支撑完整立体水生生态。
+
+### 操作体验与 Bug 修复
+- 新增规则与设置三态昼夜控制：`规则控制 → 控制模式昼夜`（默认开启：视觉与逻辑 1:1 同步 24 分钟/天，覆盖解耦设置）；关闭后由 `设置 → 声音与画面 → 昼夜视觉与逻辑解耦` 决定是否启用视觉太阳限速防闪烁（双关则恢复最原始 10 秒/天）。
+- 下调基础移动速度至写实节奏（`moveSpeed` `1.2~8.5`，上限 `8.5`）；放大攻击命中提示字体至 `20pt/24pt` 并加描边投影；存档卡片支持双击空白处打开详情页。
+- 修复固着植物悬空（草丛/树干基底下沉与埋根贴地）、`BurstGravityProbeJob` 经度写反导致的寻路反复闪退、`TerrainVertices` 误释放异常，以及控制模式退出重进世界时相机位置错位。
+
 ## 2026-11-06
 
 - 新增项目文件作用索引，逐项说明脚本、配置、资源与工程文件；流程图阅读器新增文件职责页和说明。

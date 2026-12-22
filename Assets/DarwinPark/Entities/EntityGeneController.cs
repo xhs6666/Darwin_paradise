@@ -20,6 +20,14 @@ namespace DarwinPark.Entities
         public GenomeEvaluation Evaluation { get; private set; }
         // ★ 适配：强类型热路径能力快照，随评估更新，避免高频字符串字典查询。
         public EntityCapabilitySnapshot Capabilities { get; private set; }
+        // ★ 新增（基因—部件—营养一体化重构 Phase A）：64B 事件驱动器官机能烘焙快照，热循环 O(1) 只读、零部件遍历。
+        public BakedOrganProfile OrganProfile { get; private set; }
+
+        public void SyncOrganProfile(IReadOnlyList<ExpressedPart> parts)
+        {
+            if (Evaluation == null) return;
+            OrganProfile = OrganProfileBaker.Bake(Evaluation, parts, (ushort)(LogicRevision & 0xFFFF));
+        }
         public int LogicRevision {get;private set;}
         public string EcologySourceId {get;set;}
         // ★ 适配：孵化组件在 Begin 登记，常见非卵实体在子步中无需反复查找缺失组件。
@@ -75,11 +83,12 @@ namespace DarwinPark.Entities
 
         private void Update()
         {
+            // ★ 优化：EntityWorkScheduler 活跃时直接单次静态布尔返回，消除 1,200+ 实体每帧重复 ServiceLocator 与字典哈希查表。
+            if (Simulation.EntityWorkScheduler.IsActive) return;
             // ★ 修复（防Bug回归）：基因逻辑、成长及突变共用模拟时间，不能只让日历加速。
             float dt = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.GameDeltaTime : Time.deltaTime;
-            // ★ 适配：全局调度已按优先级推进；停用调度后沿原入口补清欠下时间。
-            if(Simulation.EntityWorkScheduler.Handled(this))return;
-            Simulation.EntityWorkScheduler.AdvanceUnscheduled(this,dt);
+            if (Simulation.EntityWorkScheduler.Handled(this)) return;
+            Simulation.EntityWorkScheduler.AdvanceUnscheduled(this, dt);
         }
 
         public void AdvanceSimulation(float dt)=>AdvanceSimulation(dt,true);
@@ -98,8 +107,9 @@ namespace DarwinPark.Entities
             // ★ 修复（防Bug回归）：生命与反击组件在实体生命周期内复用，不能每个模拟子步重复GetComponent。
             if(_life==null){_life=GetComponent<EntityLifeCycle>();if(_life==null&&GetComponent<EntityStats>()!=null)_life=gameObject.AddComponent<EntityLifeCycle>();}
             if(_combat==null)_combat=DarwinPark.Core.OptionalComponent.Read<Ecology.CombatIntent>(this)??gameObject.AddComponent<Ecology.CombatIntent>();
-            // ★ 修复（防Bug回归）：按整数步数结算，避免0.5反复减0.1留下浮点残差、额外跑第六轮全部行为。
-            int steps=DarwinPark.Core.SimulationSubsteps.Count(dt);
+            // ★ 关键修复：4 分片累积 dt（通常 0.15~0.40s）若按 0.1s 切 4 个子步，会把分片省下的 75% CPU 算力全部抵消并引发低帧子步雪崩！
+            // 仅在极端单步跨度（>0.45s，如高倍加速或休眠大跨度补算）时才拆分子步，常规分片合并步直接 1 步完成。
+            int steps = dt <= 0.45f ? 1 : DarwinPark.Core.SimulationSubsteps.Count(dt);
             // ★ 适配：行为计时仍逐小步，物理转向只在本批最后一步执行。
             Simulation.ActionMotionBatch.Begin(this,dt);
             // ★ 修复（防Bug回归）：禁用组件复用时不建批缓存；两项均关闭时直接运行原逻辑快照，作为真实回退路径。
@@ -364,6 +374,9 @@ namespace DarwinPark.Entities
 
                 _removedLogics.Clear();
                 Capabilities = EntityCapabilitySnapshot.Build(Evaluation);
+                // ★ 新增（Phase A）：无视图/无头模式先按基因评估烘焙基线器官快照，随后由 EntityBodyView 写入真实部件几何烘焙结果。
+                if (OrganProfile.Revision == 0 || OrganProfile.Revision != (ushort)(LogicRevision & 0xFFFF))
+                    OrganProfile = OrganProfileBaker.Bake(Evaluation, null, (ushort)(LogicRevision & 0xFFFF));
                 // ★ 新增：根据基因表达与年龄阶段动态同步实体真实体型与根缩放，解决体型一致/部件固定问题。
                 EntityBodySizeSystem.Sync(this, Evaluation);
                 OnEvaluationChanged?.Invoke(Evaluation);

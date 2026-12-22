@@ -134,6 +134,7 @@ namespace DarwinPark.UI
 
         private void ReleaseModalLocks()
         {
+            MutationPreviewTurntable.Hide();
             if (_blockedInputByUs)
             {
                 if (TreeOverlay == null || !TreeOverlay.Visible)
@@ -207,6 +208,14 @@ namespace DarwinPark.UI
             DrawTypePill("出错/条件进化 (1/12)", req.MutationKind == PlayerMutationOptionKind.ConditionalOrError);
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
+
+            // ★ 阶段 C（C2 变异 3D 旋转展台）：在右上角嵌入 84×84 实时低模旋转预览（弹窗关闭自动停用，零游戏内开销）
+            var previewTex = MutationPreviewTurntable.RenderPreview(req.Entity);
+            if (previewTex != null)
+            {
+                var prevRect = new Rect(innerW - 88f, 28f, 84f, 84f);
+                GUI.DrawTexture(prevRect, previewTex, ScaleMode.ScaleToFit, false);
+            }
 
             if (req.FallbackFromEmpty && !string.IsNullOrEmpty(req.FallbackReason))
             {

@@ -55,7 +55,9 @@ namespace DarwinPark.Entities.Ecology
             if(efficiency<=0)return;
             if(state==settings.photoState)
             {
-                efficiency*=(genes.Plant?.Production??1f)*EntityAgeSizeModifiers.AgePlantProductionMultiplier(genes.CurrentAge);
+                // ★ 适配（Phase A 器官烘焙联动）：光合产粮乘以实际叶冠受光面积倍率（FoliageArea: 0.72x ~ 1.45x）。
+                float foliageScale = genes.OrganProfile.FoliageArea > 0.1f ? genes.OrganProfile.FoliageArea : 1f;
+                efficiency*=(genes.Plant?.Production??1f)*EntityAgeSizeModifiers.AgePlantProductionMultiplier(genes.CurrentAge)*foliageScale;
                 if(EntityDiseaseHost.Read(genes)?.HasVascularWilt==true)efficiency*=0.45f;
                 // ★ 新增：适度放牧超补偿再生——根系健康(hp>=25%)但营养刚被采食偏低(<50%)的固着植物获得 1.35x 快速光合恢复。
                 if(genes.Capabilities.IsSessilePlant

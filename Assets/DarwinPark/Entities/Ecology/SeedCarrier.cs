@@ -59,10 +59,11 @@ namespace DarwinPark.Entities.Ecology
             // ★ 调优（v15 乔木膨胀收敛）：吞种概率从 30% 下调至 12%，保持远距离扩散而不把植物推高到 2000+ 乔木。
             if (UnityEngine.Random.value > 0.12f) return;
 
-            // 单只动物最多同时携带 2 颗种子
+            // ★ 适配（Phase B 颊囊联动）：普通动物最多同时携带 2 颗种子，拥有 cheek_pouch 颊囊部件者最多可携带 4 颗。
+            int maxOwned = consumer.Genes.OrganProfile.HasCapability(OrganCapabilities.CheekPouch) ? 4 : 2;
             int owned = 0;
             for (int i = 0; i < Pending.Count; i++)
-                if (Pending[i].Carrier == consumer && ++owned >= 2) return;
+                if (Pending[i].Carrier == consumer && ++owned >= maxOwned) return;
 
             float now = ServiceLocator.TryGet<SimulationClock>(out var clock) ? clock.GameTime : Time.time;
             Pending.Add(new CarriedSeed

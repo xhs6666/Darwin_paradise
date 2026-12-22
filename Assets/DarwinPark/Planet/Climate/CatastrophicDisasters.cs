@@ -13,7 +13,9 @@ namespace DarwinPark.Planet
         Meteor = 0,     // 陨石撞击
         Volcano = 1,    // 火山喷发
         Heatwave = 2,   // 气温骤升（极端热浪）
-        ColdSnap = 3    // 气温骤降（极寒冰期）
+        ColdSnap = 3,   // 气温骤降（极寒冰期）
+        AcidRain = 4,   // 酸雨腐蚀
+        Drought = 5     // 持续干旱
     }
 
     /// <summary>
@@ -27,7 +29,9 @@ namespace DarwinPark.Planet
         Meteor = 3,
         Volcano = 4,
         Heatwave = 5,
-        ColdSnap = 6
+        ColdSnap = 6,
+        AcidRain = 7,
+        Drought = 8
     }
 
     [Serializable]
@@ -78,6 +82,8 @@ namespace DarwinPark.Planet
             CatastrophicDisasterKind.Volcano => "火山喷发",
             CatastrophicDisasterKind.Heatwave => "气温骤升",
             CatastrophicDisasterKind.ColdSnap => "气温骤降",
+            CatastrophicDisasterKind.AcidRain => "酸雨",
+            CatastrophicDisasterKind.Drought => "干旱",
             _ => "未知灾害"
         };
 
@@ -90,6 +96,8 @@ namespace DarwinPark.Planet
             DisasterEventKind.Volcano => "火山喷发",
             DisasterEventKind.Heatwave => "气温骤升",
             DisasterEventKind.ColdSnap => "气温骤降",
+            DisasterEventKind.AcidRain => "酸雨",
+            DisasterEventKind.Drought => "干旱",
             _ => "随机灾害"
         };
 
@@ -167,6 +175,16 @@ namespace DarwinPark.Planet
                         break;
                     case CatastrophicDisasterKind.ColdSnap:
                         climate.Temperature -= d.temperatureDelta;
+                        break;
+                    case CatastrophicDisasterKind.AcidRain:
+                        // ★ 新增（阶段 2.6）：酸雨提升局部湿度并略微降温，伴随绿色酸雾视觉与轻度酸蚀。
+                        climate.Humidity = Mathf.Clamp(climate.Humidity + 35f, 0f, 100f);
+                        climate.Temperature -= 3f;
+                        break;
+                    case CatastrophicDisasterKind.Drought:
+                        // ★ 新增（阶段 2.6）：持续干旱大幅削减湿度并抬升气温，伴随琥珀色热霾与扬尘粒子。
+                        climate.Humidity = Mathf.Clamp(climate.Humidity - 45f, 0f, 100f);
+                        climate.Temperature += Mathf.Clamp(d.temperatureDelta * 0.4f, 6f, 16f);
                         break;
                     case CatastrophicDisasterKind.Volcano:
                         climate.Temperature += 42f;

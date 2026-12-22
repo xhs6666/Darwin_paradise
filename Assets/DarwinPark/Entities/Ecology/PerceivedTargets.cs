@@ -31,14 +31,19 @@ namespace DarwinPark.Entities.Ecology
                 foreach(var candidate in ContactCandidates)
                 {
                     if(!Valid(genes,candidate,graze,out var seen,foodOnly,maximumRange))continue;
-                    float squared=(seen-here).sqrMagnitude;if(squared>=distance)continue;
+                    float squared=(seen-here).sqrMagnitude;
+                    if(foodOnly)squared=OrganNutrientForaging.AdjustFoodDistanceSq(genes,candidate,squared);
+                    if(squared>=distance)continue;
                     best=candidate;point=seen;distance=squared;
                 }
                 ContactCandidates.Clear();return best;
             }
             foreach(var sighting in EntityPerceptionHub.Read(genes))
             {
-                if(!Valid(genes,sighting.entity,graze,out var candidate,foodOnly,maximumRange))continue;float squared=(candidate-here).sqrMagnitude;if(squared>=distance)continue;
+                if(!Valid(genes,sighting.entity,graze,out var candidate,foodOnly,maximumRange))continue;
+                float squared=(candidate-here).sqrMagnitude;
+                if(foodOnly)squared=OrganNutrientForaging.AdjustFoodDistanceSq(genes,sighting.entity,squared);
+                if(squared>=distance)continue;
                 best=sighting.entity;point=candidate;distance=squared;
             }
             return best;

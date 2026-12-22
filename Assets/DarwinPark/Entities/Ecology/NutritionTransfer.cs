@@ -48,9 +48,12 @@ namespace DarwinPark.Entities.Ecology
             float eff=Mathf.Max(0.55f,DarwinPark.Core.GameplayTuning.Current.nutritionGainMultiplier*Mathf.Clamp01(attacker.Genes.GetAttribute(NutritionEcologySettings.Current.digestionAttribute))*1.8f);
             float budget=available*Mathf.Min(1.15f,eff)*ProducerConsumerCoupling.ConsumerGrazingYieldMultiplier;
             var population=DarwinPark.Core.OptionalComponent.Read<PopulationBehavior>(attacker);
-            // ★ 新增（阶段 2.4）：老年经验光环——幼体在 16m 内有同种群或同谱系老年个体陪伴时，觅食营养转化 +10%。
-            if(attacker.Genes.CurrentAge==AgeState.Infant&&HasNearbyElderGuide(attacker,population))
-                budget*=ElderAuraBonus;
+            // ★ 新增（阶段 2.4 + 护幼育幼基因）：幼体 16m 内有同种群/同谱系老年个体陪伴时觅食转化 +10%；若周边有护幼反击态亲代额外叠加 +10%~25%。
+            if(attacker.Genes.CurrentAge==AgeState.Infant)
+            {
+                float careBonus=ResolveJuvenileCareBonus(attacker,population);
+                if(careBonus>1f)budget*=careBonus;
+            }
             float absorbed=0;
             if(population!=null&&population.Active)
             {
@@ -69,40 +72,49 @@ namespace DarwinPark.Entities.Ecology
                 }
                 ShareRecipientsBuffer.Clear();
             }
-            return absorbed+Feed(attacker.GetComponent<EntityStats>(),budget-absorbed);
+            return absorbed+Feed(attacker.CachedStats,budget-absorbed);
         }
 
-        private static bool HasNearbyElderGuide(DarwinEntity infant, PopulationBehavior population)
+        private static float ResolveJuvenileCareBonus(DarwinEntity infant, PopulationBehavior population)
         {
             Vector3 pos = infant.transform.position;
+            float bonus = 1f;
+            bool elderFound = false;
+            float careExtra = 0f;
+
             if (population != null && population.Active)
             {
                 foreach (var m in population.GroupMembers)
                 {
                     if (m == null || m == population) continue;
                     var mg = m.GetComponent<EntityGeneController>();
-                    if (mg != null && mg.CurrentAge == AgeState.Elder && EcologyQueries.Distance(pos, m.transform.position) <= ElderAuraRadius)
-                        return true;
+                    if (mg == null || EcologyQueries.Distance(pos, m.transform.position) > ElderAuraRadius) continue;
+                    if (mg.CurrentAge == AgeState.Elder) elderFound = true;
+                    if (mg.CurrentAge != AgeState.Infant && EcologyQueries.Active(mg, "gene_parental_care")?.State?.StateId == "brood_guard")
+                        careExtra = Mathf.Max(careExtra, Mathf.Clamp(mg.GetAttribute("offspringCareBonus"), 0.10f, 0.25f));
                 }
             }
 
             string founder = infant.FounderEntityHexId;
-            if (string.IsNullOrEmpty(founder)) return false;
-            ElderAuraBuffer.Clear();
-            EntityCoordinateGrid.QueryMobile(pos, ElderAuraRadius, ElderAuraBuffer);
-            bool found = false;
-            for (int i = 0; i < ElderAuraBuffer.Count; i++)
+            if (!string.IsNullOrEmpty(founder) && (!elderFound || careExtra <= 0f))
             {
-                var cand = ElderAuraBuffer[i].entity;
-                if (cand == null || cand == infant || !EcologyQueries.Alive(cand) || cand.Genes == null) continue;
-                if (cand.Genes.CurrentAge == AgeState.Elder && cand.FounderEntityHexId == founder)
+                ElderAuraBuffer.Clear();
+                EntityCoordinateGrid.QueryMobile(pos, ElderAuraRadius, ElderAuraBuffer);
+                for (int i = 0; i < ElderAuraBuffer.Count; i++)
                 {
-                    found = true;
-                    break;
+                    var cand = ElderAuraBuffer[i].entity;
+                    if (cand == null || cand == infant || !EcologyQueries.Alive(cand) || cand.Genes == null) continue;
+                    if (cand.FounderEntityHexId != founder) continue;
+                    if (cand.Genes.CurrentAge == AgeState.Elder) elderFound = true;
+                    if (cand.Genes.CurrentAge != AgeState.Infant && EcologyQueries.Active(cand.Genes, "gene_parental_care")?.State?.StateId == "brood_guard")
+                        careExtra = Mathf.Max(careExtra, Mathf.Clamp(cand.Genes.GetAttribute("offspringCareBonus"), 0.10f, 0.25f));
                 }
+                ElderAuraBuffer.Clear();
             }
-            ElderAuraBuffer.Clear();
-            return found;
+
+            if (elderFound) bonus *= ElderAuraBonus;
+            if (careExtra > 0f) bonus *= (1f + careExtra);
+            return bonus;
         }
     }
 }

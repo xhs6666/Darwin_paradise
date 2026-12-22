@@ -67,7 +67,7 @@ namespace DarwinPark.Entities.Simulation
                     if(SurvivalMutationIntervention.TryInterceptMutation(entity))continue;
                     var genes=entity.Genes;var settings=GeneMutationSettings.CreateDefault();AdaptiveMutationPressure.Apply(entity,settings);
                     _state.attempts++;var result=GeneMutator.Mutate(genes.Genome,settings,entity.EnsureEntityHexId());
-                    if(result.Success){_state.successes++;GlobalGeneOriginArchive.ObserveEntityGenes(entity,result.Type.ToString());if(WorldAuthority.IsSurvival&&entity.HasTrait("survival_lineage"))PlayerUnlockedGeneArchive.ObserveEntity(entity,"谱系自然变异");}
+                    if(result.Success){_state.successes++;GlobalGeneOriginArchive.ObserveEntityGenes(entity,result.Type.ToString());if(WorldAuthority.IsSurvival&&entity.HasTrait("survival_lineage"))PlayerUnlockedGeneArchive.ObserveEntity(entity,"谱系自然变异");CoreSim.SimVisualEventQueue.Enqueue(entity.transform.position,entity.transform.up,CoreSim.SimVisualEventKind.Mutation,new Color32(96,238,220,255),1.15f);}
                     genes.Recalculate();
                 }
                 return;
@@ -107,7 +107,7 @@ namespace DarwinPark.Entities.Simulation
                     AdaptiveMutationPressure.Apply(entity,fallbackSettings);
                     _state.attempts++;
                     var res=GeneMutator.Mutate(genes.Genome,fallbackSettings,entity.EnsureEntityHexId());
-                    if(res.Success)_state.successes++;
+                    if(res.Success){_state.successes++;CoreSim.SimVisualEventQueue.Enqueue(entity.transform.position,entity.transform.up,CoreSim.SimVisualEventKind.Mutation,new Color32(96,238,220,255),1.15f);}
                     genes.Recalculate();
                     continue;
                 }
@@ -166,6 +166,8 @@ namespace DarwinPark.Entities.Simulation
                     GlobalGeneOriginArchive.ObserveEntityGenes(batchEntity,"Mutation");
                     if(WorldAuthority.IsSurvival&&batchEntity!=null&&batchEntity.HasTrait("survival_lineage"))
                         PlayerUnlockedGeneArchive.ObserveEntity(batchEntity,"谱系自然变异");
+                    if(batchEntity!=null)
+                        CoreSim.SimVisualEventQueue.Enqueue(batchEntity.transform.position,batchEntity.transform.up,CoreSim.SimVisualEventKind.Mutation,new Color32(96,238,220,255),1.15f);
                 }
                 BatchGenes[i].ApplyEvaluated(in bResults[i],in bInputs[i]);
                 bSettings[i]=null;

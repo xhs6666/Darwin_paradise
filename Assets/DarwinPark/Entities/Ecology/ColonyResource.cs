@@ -22,6 +22,10 @@ namespace DarwinPark.Entities.Ecology
     {
         private static readonly List<ColonyResource> ResourcesInWorld=new List<ColonyResource>();
         private static readonly Dictionary<string,ColonyResource> ById=new Dictionary<string,ColonyResource>();
+        // ★ 新增（阶段 3.2 对象池）：复用高频短命尸体物件与静态 MaterialPropertyBlock，消除数千次 CreatePrimitive/Destroy 与材质块 GC。
+        private static readonly Stack<ColonyResource> CorpsePool=new Stack<ColonyResource>(64);
+        private static readonly MaterialPropertyBlock SharedBlock=new MaterialPropertyBlock();
+        private const int MaxPooledCorpses=128;
         private static Material _material;private ColonyResourcePresentation _presentation;
         public ColonyResourceSave State {get;private set;}
         // ★ 适配：食腐只读领取状态；资源归属与独占状态共用同一判断。
@@ -31,7 +35,7 @@ namespace DarwinPark.Entities.Ecology
         // ★ 适配：出生、读档和启停同步维护能量块索引，资源尚未绑定State时由Create补登记。
         private void OnEnable(){if(!ResourcesInWorld.Contains(this))ResourcesInWorld.Add(this);if(State!=null){ById[State.id]=this;ColonyFoodSources.Register(this);ResourceCoordinates.Observe(this);CorpseInstanceRenderer.Register(this);}}
         private void OnDisable(){CorpseInstanceRenderer.Remove(this);ResourcesInWorld.Remove(this);ColonyFoodSources.Remove(this);ResourceCoordinates.Remove(this);if(State!=null)ById.Remove(State.id);}
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] private static void Reset(){ResourcesInWorld.Clear();ById.Clear();_material=null;}
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)] private static void Reset(){ResourcesInWorld.Clear();ById.Clear();CorpsePool.Clear();_material=null;}
         public static float Biomass(DarwinEntity entity)
         {
             var settings=AntColonySettings.Current;var stats=entity.GetComponent<EntityStats>();stats.TryGet("size",out float size);stats.TryGet("nutrient",out float food);stats.TryGet("storedNutrient",out float reserve);
@@ -47,6 +51,22 @@ namespace DarwinPark.Entities.Ecology
         public static ColonyResource Create(ColonyResourceSave data)
         {
             data.source=CorpseEntityRecord.Normalize(data.source);
+            if(data.kind==ColonyResourceKind.Corpse)
+            {
+                while(CorpsePool.Count>0)
+                {
+                    var pooled=CorpsePool.Pop();
+                    if(pooled==null)continue;
+                    if(EcologyQueries.Planet!=null&&pooled.transform.parent!=EcologyQueries.Planet.transform)
+                        pooled.transform.SetParent(EcologyQueries.Planet.transform,false);
+                    pooled.transform.position=EcologyQueries.ToWorld(data.local);
+                    pooled.transform.localScale=data.scale;
+                    pooled.State=data;
+                    pooled.gameObject.SetActive(true);
+                    pooled._presentation?.Align();
+                    return pooled;
+                }
+            }
             var obj=GameObject.CreatePrimitive(data.kind==ColonyResourceKind.Corpse?PrimitiveType.Sphere:PrimitiveType.Cube);
             obj.name=data.kind==ColonyResourceKind.Corpse?"可搬运尸体":data.kind==ColonyResourceKind.Energy?"能量块":"种群能量块";
             var collider=obj.GetComponent<Collider>();collider.enabled=false;Destroy(collider);
@@ -58,10 +78,10 @@ namespace DarwinPark.Entities.Ecology
                 if(shader==null)throw new InvalidOperationException("能量块缺少可用材质 Shader");
                 _material=new Material(shader){name="Colony Resource",enableInstancing=DarwinPark.Core.SimulationOptimization.Current.resourceInstancing};_material.EnableKeyword("_EMISSION");
             }
-            var renderer=obj.GetComponent<Renderer>();renderer.sharedMaterial=_material;var block=new MaterialPropertyBlock();
+            var renderer=obj.GetComponent<Renderer>();renderer.sharedMaterial=_material;SharedBlock.Clear();
             ColorUtility.TryParseHtmlString(AntColonySettings.Current.energyColor,out var energy);
             var color=data.kind==ColonyResourceKind.Corpse?new Color(.28f,.25f,.2f):energy;
-            block.SetColor("_BaseColor",color);block.SetColor("_Color",color);block.SetColor("_EmissionColor",data.kind==ColonyResourceKind.Corpse?Color.black:energy*AntColonySettings.Current.glowIntensity);renderer.SetPropertyBlock(block);
+            SharedBlock.SetColor("_BaseColor",color);SharedBlock.SetColor("_Color",color);SharedBlock.SetColor("_EmissionColor",data.kind==ColonyResourceKind.Corpse?Color.black:energy*AntColonySettings.Current.glowIntensity);renderer.SetPropertyBlock(SharedBlock);
             if(data.kind!=ColonyResourceKind.Corpse)
             {var light=obj.AddComponent<Light>();light.type=LightType.Point;light.color=energy;light.intensity=AntColonySettings.Current.glowIntensity;light.range=AntColonySettings.Current.glowRange;light.shadows=LightShadows.None;}
             var resource=obj.AddComponent<ColonyResource>();resource.State=data;ById[data.id]=resource;
@@ -109,8 +129,24 @@ namespace DarwinPark.Entities.Ecology
             resource.State.group=member.GroupId;ResourceCoordinates.Observe(resource);
             resource.State.energy-=amount;stats.Feed(amount);if(resource.State.energy<=0)resource.Remove();
         }
-        public void Remove(){gameObject.SetActive(false);Destroy(gameObject);}
-        public static void ClearWorld(){foreach(var resource in All.ToArray())resource.Remove();ResourcesInWorld.Clear();ById.Clear();ColonyFoodSources.Clear();ResourceCoordinates.Clear();}
+        public void Remove()
+        {
+            if(State!=null&&State.kind==ColonyResourceKind.Corpse&&CorpsePool.Count<MaxPooledCorpses)
+            {
+                State.energy=0f;
+                gameObject.SetActive(false);
+                CorpsePool.Push(this);
+                return;
+            }
+            gameObject.SetActive(false);
+            Destroy(gameObject);
+        }
+        public static void ClearWorld()
+        {
+            foreach(var resource in All.ToArray()){resource.gameObject.SetActive(false);Destroy(resource.gameObject);}
+            while(CorpsePool.Count>0){var p=CorpsePool.Pop();if(p!=null)Destroy(p.gameObject);}
+            ResourcesInWorld.Clear();ById.Clear();ColonyFoodSources.Clear();ResourceCoordinates.Clear();
+        }
         public ColonyResourceSave Capture(){State.local=EcologyQueries.ToLocal(transform.position);return JsonUtility.FromJson<ColonyResourceSave>(JsonUtility.ToJson(State));}
     }
 }

@@ -1,5 +1,5 @@
 {
-  "_说明": "新世界启用70%实际生产者、30%实际移动者；种源仅新世界一次建立，此后自然繁殖；可选比例调节只抑制超额新孕育。外部文件支持中文注释；应用后随世界存档保存。",
+  "_说明": "新世界默认采用底层原始基因模板（70%~80%原始生产者、20%~30%原始移动异养者），去除预装高阶储囊/修复/食性/观察等基因，让物种通过自然突变与演化向上解锁基因树；应用后随世界存档保存。",
   "version": 2,
   "enableNewWorldRules": true,
   "minimumPopulation": 10,
@@ -17,424 +17,106 @@
   "templates": [
     {
       "id": "producer",
-      "name": "默认生产者 · 自养繁衍",
+      "name": "原始生产者 · 基础光合",
       "genes": [
-        {
-          "id": "gene_growth",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 45,
-          "tier": 0
-        },
-        {
-          "id": "gene_environment",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_storage",
-          "value": 70,
-          "tier": 0
-        },
-        {
-          "id": "gene_repair",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_nutrition",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_photosynthesis",
-          "value": 50,
-          "tier": 1
-        }
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 50, "tier": 0 },
+        { "id": "gene_photosynthesis", "value": 45, "tier": 1 }
       ]
     },
     {
       "id": "mobile",
-      "name": "默认移动实体 · 消化取食",
+      "name": "原始移动体 · 基础异养",
       "genes": [
-        {
-          "id": "gene_growth",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 45,
-          "tier": 0
-        },
-        {
-          "id": "gene_environment",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_storage",
-          "value": 70,
-          "tier": 0
-        },
-        {
-          "id": "gene_repair",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_locomotion",
-          "value": 75,
-          "tier": 0
-        },
-        {
-          "id": "gene_heterotrophy",
-          "value": 75,
-          "tier": 1
-        },
-        {
-          "id": "gene_nutrient_utilization",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nervous_system",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_observation",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_feeding_preference",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nutrition",
-          "value": 80,
-          "tier": 0
-        }
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 80, "tier": 0 },
+        { "id": "gene_locomotion", "value": 55, "tier": 0 },
+        { "id": "gene_nervous_system", "value": 45, "tier": 0 },
+        { "id": "gene_heterotrophy", "value": 50, "tier": 1 }
+      ]
+    },
+    {
+      "id": "survival_starter",
+      "name": "生存初始体 · 原始爬行异养",
+      "genes": [
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 80, "tier": 0 },
+        { "id": "gene_locomotion", "value": 50, "tier": 0 },
+        { "id": "gene_nervous_system", "value": 45, "tier": 0 },
+        { "id": "gene_heterotrophy", "value": 50, "tier": 1 }
       ]
     },
     {
       "id": "ant_founder",
-      "name": "蚁群创始王后 · 无性繁殖",
+      "name": "原始群居创始者",
       "genes": [
-        {
-          "id": "gene_growth",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 45,
-          "tier": 0
-        },
-        {
-          "id": "gene_environment",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_storage",
-          "value": 70,
-          "tier": 0
-        },
-        {
-          "id": "gene_repair",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_population",
-          "value": 20,
-          "tier": 2
-        },
-        {
-          "id": "gene_locomotion",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_nutrient_utilization",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nervous_system",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_observation",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_feeding_preference",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_heterotrophy",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nutrition",
-          "value": 80,
-          "tier": 0
-        }
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 80, "tier": 0 },
+        { "id": "gene_locomotion", "value": 50, "tier": 0 },
+        { "id": "gene_nervous_system", "value": 45, "tier": 0 },
+        { "id": "gene_heterotrophy", "value": 50, "tier": 1 },
+        { "id": "gene_population", "value": 20, "tier": 2 }
       ]
     },
     {
       "id": "scavenger",
-      "name": "移动清道夫 · 食腐回收",
+      "name": "原始食腐移动体",
       "genes": [
-        {
-          "id": "gene_growth",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 45,
-          "tier": 0
-        },
-        {
-          "id": "gene_environment",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_storage",
-          "value": 70,
-          "tier": 0
-        },
-        {
-          "id": "gene_repair",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_locomotion",
-          "value": 75,
-          "tier": 0
-        },
-        {
-          "id": "gene_scavenging",
-          "value": 50,
-          "tier": 2
-        },
-        {
-          "id": "gene_nutrient_utilization",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nervous_system",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_observation",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_feeding_preference",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_heterotrophy",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nutrition",
-          "value": 80,
-          "tier": 0
-        }
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 80, "tier": 0 },
+        { "id": "gene_locomotion", "value": 55, "tier": 0 },
+        { "id": "gene_nervous_system", "value": 45, "tier": 0 },
+        { "id": "gene_heterotrophy", "value": 50, "tier": 1 },
+        { "id": "gene_scavenging", "value": 50, "tier": 2 }
       ]
     },
     {
       "id": "pioneer_mobile",
-      "name": "初始移动先驱 · 自养繁衍",
+      "name": "原始移动先驱 · 基础异养",
       "genes": [
-        {
-          "id": "gene_growth",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 45,
-          "tier": 0
-        },
-        {
-          "id": "gene_environment",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_storage",
-          "value": 70,
-          "tier": 0
-        },
-        {
-          "id": "gene_repair",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_nutrition",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_locomotion",
-          "value": 75,
-          "tier": 0
-        },
-        {
-          "id": "gene_nervous_system",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_observation",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_photosynthesis",
-          "value": 75,
-          "tier": 1
-        }
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 80, "tier": 0 },
+        { "id": "gene_locomotion", "value": 55, "tier": 0 },
+        { "id": "gene_nervous_system", "value": 45, "tier": 0 },
+        { "id": "gene_heterotrophy", "value": 50, "tier": 1 }
       ]
     },
     {
       "id": "aquatic_swimmer",
-      "name": "海洋游泳生物 · 鳃呼吸",
+      "name": "原始海洋游动体",
       "genes": [
-        {
-          "id": "gene_growth",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 45,
-          "tier": 0
-        },
-        {
-          "id": "gene_environment",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_storage",
-          "value": 70,
-          "tier": 0
-        },
-        {
-          "id": "gene_repair",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_locomotion",
-          "value": 75,
-          "tier": 0
-        },
-        {
-          "id": "gene_heterotrophy",
-          "value": 75,
-          "tier": 1
-        },
-        {
-          "id": "gene_nutrient_utilization",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nervous_system",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_observation",
-          "value": 50,
-          "tier": 0
-        },
-        {
-          "id": "gene_feeding_preference",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_nutrition",
-          "value": 80,
-          "tier": 0
-        },
-        {
-          "id": "gene_swimming",
-          "value": 75,
-          "tier": 1
-        },
-        {
-          "id": "gene_aquatic_respiration",
-          "value": 50,
-          "tier": 1
-        }
+        { "id": "gene_growth", "value": 30, "tier": 0 },
+        { "id": "gene_reproduction", "value": 45, "tier": 0 },
+        { "id": "gene_environment", "value": 50, "tier": 0 },
+        { "id": "gene_nutrition", "value": 80, "tier": 0 },
+        { "id": "gene_locomotion", "value": 55, "tier": 0 },
+        { "id": "gene_nervous_system", "value": 45, "tier": 0 },
+        { "id": "gene_heterotrophy", "value": 50, "tier": 1 },
+        { "id": "gene_swimming", "value": 55, "tier": 1 },
+        { "id": "gene_aquatic_respiration", "value": 50, "tier": 1 }
       ]
     },
     {
       "id": "microbe",
-      "name": "无实体微生物 · 寄生繁衍",
+      "name": "原始微生物 · 寄生繁衍",
       "genes": [
-        {
-          "id": "gene_microorganism",
-          "value": 60,
-          "tier": 0
-        },
-        {
-          "id": "gene_asexual",
-          "value": 20,
-          "tier": 1
-        },
-        {
-          "id": "gene_reproduction",
-          "value": 20,
-          "tier": 0
-        },
-        {
-          "id": "gene_multiple_birth",
-          "value": 60,
-          "tier": 1
-        },
-        {
-          "id": "gene_host_parasitism",
-          "value": 50,
-          "tier": 1
-        },
-        {
-          "id": "gene_storage",
-          "value": 60,
-          "tier": 0
-        },
-        {
-          "id": "gene_growth",
-          "value": 35,
-          "tier": 0
-        }
+        { "id": "gene_microorganism", "value": 50, "tier": 0 },
+        { "id": "gene_reproduction", "value": 25, "tier": 0 },
+        { "id": "gene_growth", "value": 35, "tier": 0 },
+        { "id": "gene_asexual", "value": 20, "tier": 1 },
+        { "id": "gene_host_parasitism", "value": 50, "tier": 1 }
       ]
     }
   ]

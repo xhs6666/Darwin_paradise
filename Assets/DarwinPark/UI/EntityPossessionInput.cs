@@ -95,13 +95,13 @@ namespace DarwinPark.UI
                 DarwinPark.Entities.Logic.ReproductionGeneLogic.TryManualReproduce(genes, out _reproToast);
                 _reproToastUntil = Time.unscaledTime + 3.5f;
             }
-            // ★ 新增：玩家空闲期主动交互（C 休整蓄力 / Q 生态感知 / V 族群呼唤与求偶鸣叫）。
+            // ★ 修复（快捷键冲突）：Q 键已绑定给 ReleaseEnergy（吐出能量），生态感知改绑至空闲键 X；C 休整蓄力 / X 生态感知 / V 族群呼唤与求偶鸣叫。
             if (running && _manual != null)
             {
                 var controlled = _manual.GetComponent<DarwinEntity>();
                 bool isMoving = (x * x + y * y) > 0.01f || (_acceptAttack && ControlBindings.Held(ControlAction.Attack));
                 if (Input.GetKeyDown(KeyCode.C)) DarwinPark.Entities.Ecology.PlayerIdleActions.ToggleRest(controlled);
-                if (Input.GetKeyDown(KeyCode.Q)) DarwinPark.Entities.Ecology.PlayerIdleActions.TriggerSensePulse(controlled);
+                if (Input.GetKeyDown(KeyCode.X)) DarwinPark.Entities.Ecology.PlayerIdleActions.TriggerSensePulse(controlled);
                 if (Input.GetKeyDown(KeyCode.V)) DarwinPark.Entities.Ecology.PlayerIdleActions.TriggerRallyOrMatingCall(controlled);
                 float simDt = ServiceLocator.TryGet<SimulationClock>(out var clk) ? clk.GameDeltaTime : Time.deltaTime;
                 DarwinPark.Entities.Ecology.PlayerIdleActions.TickControlled(controlled, simDt, isMoving);

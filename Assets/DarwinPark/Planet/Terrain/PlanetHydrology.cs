@@ -337,8 +337,15 @@ namespace DarwinPark.Planet
                     {
                         int i=row*Width+column;
                         float distance=SegmentDistance(dir,i,out float t),width=Mathf.Lerp(ChannelWidth(i),ChannelWidth(Downstream[i]),t);
-                        // 与真实下切的岸坡共用范围；水面只在低于水位的实际地形处出现，不以名义半宽截断岸边。
-                        if(Settings.version>=3&&!_continuousChannels)width=Mathf.Max(_bankWidth,width+Settings.bankWidth-Settings.riverHalfWidth);
+                        // ★ 修复（水面完整覆盖河床）：水面水平覆盖范围与实际加宽后的深河床(_bankWidth * 1.45 + 岸肩内侧)对齐，
+                        // 由地形实际高程(waterRadius == ground)自然裁切岸线，彻底消除“河床比水面宽”造成的岸边缝隙与露底。
+                        if(Settings.version>=3)
+                        {
+                            float shoulder=Mathf.Max(Settings.riverBankShoulder,2.4f);
+                            width=_continuousChannels
+                                ?Mathf.Max(width,_bankWidth*1.45f)+shoulder*.72f
+                                :Mathf.Max(_bankWidth,width+Settings.bankWidth-Settings.riverHalfWidth);
+                        }
                         float mask=width-distance,level=Mathf.Lerp(ChannelLevel(i),ChannelLevel(Downstream[i]),t)-Settings.riverSurfaceInset/_scale;
                         if(mask>=0&&level>water){water=level;coverage=mask;river=i;along=t;}
                         else if(mask<0&&mask>extendedCoverage&&level>_sea){extended=level;extendedCoverage=mask;extendedRiver=i;extendedAlong=t;}
@@ -402,8 +409,9 @@ namespace DarwinPark.Planet
                 float depth = lake - original;
                 if (depth > 0)
                 {
-                    float shore = Mathf.SmoothStep(0, 1, Mathf.Clamp01(depth * _scale / Settings.lakeMinimumDepth));
-                    height = Mathf.Max(_sea, original - depth * (Settings.lakeDepthMultiplier - 1) * shore);
+                    float lakeMult = Mathf.Max(Settings.lakeDepthMultiplier, 3.5f);
+                    float shore = Mathf.SmoothStep(0, 1, Mathf.Clamp01(depth * _scale / Mathf.Max(0.5f, Settings.lakeMinimumDepth)));
+                    height = Mathf.Max(_sea, original - depth * (lakeMult - 1) * shore);
                 }
             }
             SearchRange(dir,out int rx,out int ry);for(int dy=-ry;dy<=ry;dy++)for(int dx=-rx;dx<=rx;dx++)
@@ -412,12 +420,21 @@ namespace DarwinPark.Planet
                 float width=Mathf.Lerp(ChannelWidth(i),ChannelWidth(Downstream[i]),t);
                 if(_continuousChannels)
                 {
-                    // ★ 修复：狭河水面按实际宽度裁切；河床仍跨足够的碰撞顶点，避免窄水道被三角网格掐断。
+                    // ★ 升级（深河道与自然 U 形谷，兼容旧存档生效）：
+                    // 保底河床深 >= 4.5m（按汇水量加深至 ~8.0m）、河底宽 >= _bankWidth * 1.45（跨越 3~6 个地形格避免被粗三角掐断），
+                    // 河口允许自然下切衔接浅海，让旧存档重载与新世界都能立即拥有可支撑水生生态的真实深河谷。
                     float surface=Mathf.Lerp(ChannelLevel(i),ChannelLevel(Downstream[i]),t)-Settings.riverSurfaceInset/_scale;
-                    bottom=surface-Settings.riverChannelDepth/_scale;
-                    if(original>_sea)bottom=Mathf.Max(_sea+.002f/_scale,bottom);
-                    width=Mathf.Max(width,_bankWidth);
-                    bank=width+Settings.riverBankShoulder;
+                    float flow=Mathf.Lerp(Accumulation[i],Accumulation[Downstream[i]],t)/Mathf.Max(1f,Settings.riverCatchment);
+                    float depthScale=Mathf.Clamp(Mathf.Pow(Mathf.Max(0.5f,flow),0.24f),0.90f,1.78f);
+                    float baseDepth=Mathf.Max(Settings.riverChannelDepth,4.5f);
+                    bottom=surface-(baseDepth*depthScale)/_scale;
+                    if(original>_sea)
+                    {
+                        float coastalFloor=_sea-Mathf.Max(Settings.riverCoastalDepth,1.4f)/_scale;
+                        bottom=Mathf.Max(coastalFloor,bottom);
+                    }
+                    width=Mathf.Max(width,_bankWidth*1.45f);
+                    bank=width+Mathf.Max(Settings.riverBankShoulder,2.4f);
                 }
                 else bank=Mathf.Max(bank,width+Settings.bankWidth-Settings.riverHalfWidth);
                 if(d>bank)continue;
@@ -431,8 +448,8 @@ namespace DarwinPark.Planet
             rx=ry=1;if(Settings.version<3)return;
             // ★ 修复（防Bug回归）：河宽、平滑位移和极区经线收敛都进入查询范围，视觉水面与扣血/导航共用同一河床。
             float reach=moisture?Settings.moistureDistance:_continuousChannels
-                ?Mathf.Max(_bankWidth,Settings.riverMaximumWidth*Settings.riverWidthFactor*
-                    (Settings.version>=9?1+Settings.riverWidthVariation:1))+Settings.riverBankShoulder
+                ?Mathf.Max(_bankWidth*1.45f,Settings.riverMaximumWidth*Settings.riverWidthFactor*
+                    (Settings.version>=9?1+Settings.riverWidthVariation:1))+Mathf.Max(Settings.riverBankShoulder,2.4f)
                 :Mathf.Max(_bankWidth,Settings.riverMaximumWidth+Settings.bankWidth);
             ry=Mathf.Min(Height-1,1+Mathf.CeilToInt(reach/(_radius*Mathf.PI/Height)));
             float cosine=Mathf.Sqrt(Mathf.Max(0,1-dir.y*dir.y));

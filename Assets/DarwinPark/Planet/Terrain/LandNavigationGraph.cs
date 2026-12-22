@@ -17,6 +17,8 @@ namespace DarwinPark.Planet
         // ★ 新增：预计算海岸有符号距离场（正值=内陆安全距离米数，负值=距岸水域距离）与最近可通行陆地格索引，将近岸缓冲与落水脱困查询降为 O(1)。
         public readonly float[] ShoreDistance;
         public readonly int[] NearestDryCell;
+        // ★ Phase II 优化：预烘焙内陆梯度场（每格指向最高 ShoreDistance 邻格的局部切向单位向量），供寻路与 AI 转向 O(1) 主动避水。
+        public readonly Vector3[] ShoreInlandGradient;
         public readonly float CellSpacingMeters;
         private struct ShoreSample
         {
@@ -47,7 +49,9 @@ namespace DarwinPark.Planet
             CellSpacingMeters=Mathf.Max(0.5f,2f*Mathf.PI*_surfaceRadius/Mathf.Max(1,Width));
             ShoreDistance=new float[n];
             NearestDryCell=new int[n];
+            ShoreInlandGradient=new Vector3[n];
             BuildShoreField(n,queue);
+            BuildInlandGradient(n);
             _shoreSamples=new ShoreSample[8192];
             _motionClearance=settings.shoreClearance;
             if(generatedMesh)_motionCorridors=new LandMotionCorridors(data,_surfaceRadius,_slopeLimit,_motionClearance);
@@ -68,7 +72,7 @@ namespace DarwinPark.Planet
             }
             if(!hasWater)return;
 
-            // 1) 找出所有紧邻水域的海岸干地格作为多源 BFS 起点
+            // 1) 找出所有紧邻水域的海岸干地格作为多源 BFS 起点（不能把内陆陡坡断边标为 0，否则内陆全变海岸导致 ShoreDistance 失效）
             queue.Clear();
             for(int i=0;i<n;i++)
             {
@@ -121,6 +125,61 @@ namespace DarwinPark.Planet
                     queue.Enqueue(next);
                 }
             }
+        }
+
+        // ★ Phase II 优化：基于 ShoreDistance 预烘焙内陆梯度向量，AI 近岸时单次点乘即可平滑转向内陆，避免撞岸触发 ShoreGuard。
+        private void BuildInlandGradient(int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 up = Directions[i];
+                Vector3 p0 = Points[i];
+                float bestGain = 0f;
+                Vector3 grad = Vector3.zero;
+                float d0 = ShoreDistance[i];
+                for (int e = 0; e < 8; e++)
+                {
+                    int nb = Neighbour(i, e);
+                    if (nb < 0) continue;
+                    float diff = ShoreDistance[nb] - d0;
+                    if (diff <= 0f) continue;
+                    Vector3 delta = Points[nb] - p0;
+                    delta -= up * Vector3.Dot(delta, up);
+                    float sqr = delta.sqrMagnitude;
+                    if (sqr < 1e-8f) continue;
+                    grad += (delta / Mathf.Sqrt(sqr)) * diff;
+                    if (diff > bestGain) bestGain = diff;
+                }
+                if (bestGain > 0f && grad.sqrMagnitude > 1e-8f)
+                    ShoreInlandGradient[i] = grad.normalized;
+                else if (!Walkable[i] && NearestDryCell[i] >= 0)
+                {
+                    Vector3 toDry = Points[NearestDryCell[i]] - p0;
+                    toDry -= up * Vector3.Dot(toDry, up);
+                    ShoreInlandGradient[i] = toDry.sqrMagnitude > 1e-8f ? toDry.normalized : Vector3.zero;
+                }
+            }
+        }
+
+        // ★ Phase II 优化：O(1) 查询局部点到海岸的距离及指向内陆的切向单位向量。
+        public bool TryGetInlandGradient(Vector3 localDir, out float shoreDist, out Vector3 localInlandDir)
+        {
+            shoreDist = 0f;
+            localInlandDir = Vector3.zero;
+            if (ShoreDistance == null || ShoreInlandGradient == null || ShoreDistance.Length == 0) return false;
+            int cell = Cell(localDir);
+            if ((uint)cell >= (uint)ShoreDistance.Length) return false;
+            shoreDist = ShoreDistance[cell];
+            localInlandDir = ShoreInlandGradient[cell];
+            return localInlandDir.sqrMagnitude > 0.25f;
+        }
+
+        // ★ Phase I 优化：O(1) 查询局部点到最近海岸/河流/悬崖的保守安全距离（米），用于 SafeVelocityLocal 快速放行内陆移动。
+        public float QueryInteriorSafeMargin(Vector3 localPos)
+        {
+            if (ShoreDistance == null || ShoreDistance.Length == 0) return 0f;
+            int cell = Cell(localPos.normalized);
+            return (uint)cell < (uint)ShoreDistance.Length ? ShoreDistance[cell] : 0f;
         }
 
         public bool ContainsDryMotionSweep(Vector3 start,Vector3 end,float bodyRadius)

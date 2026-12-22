@@ -1,0 +1,8 @@
+{
+  "id": "fin_pectoral_pair",
+  "primitive": "fin_pectoral_pair",
+  "modelResource": "",
+  "color": "#5CA2BC",
+  "minimumScale": { "x": 0.03, "y": 0.03, "z": 0.03 },
+  "maximumScale": { "x": 3, "y": 3, "z": 3 }
+}

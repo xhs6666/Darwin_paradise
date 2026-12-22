@@ -12,6 +12,14 @@ namespace DarwinPark.Planet
         [Min(.1f)] public float solarDiscScale = 3f;
         public Color solarRimColor = new Color(1f,.68f,.28f);
         public static Vector3 LightDirection {get;private set;}=Vector3.forward;
+        // ★ 方案 1（双轨解耦）：逻辑太阳方向供生态/存档保持全速精确；视觉太阳角速度封顶，高倍速下彻底消除天空盒与光照频闪。
+        public static Vector3 LogicalLightDirection {get;private set;}=Vector3.forward;
+
+        [Header("视觉昼夜防闪烁（方案 1 · 双轨解耦）")]
+        [Tooltip("控制模式下视觉太阳最大角速度（度/真实秒），12°/s = 最快 30 秒一昼夜，1x 时严格同步 24 分钟一天")]
+        public float controlMaxVisualDegreesPerSecond = 12f;
+        [Tooltip("轨道观察模式下视觉太阳最大角速度（度/真实秒），24°/s = 最快 15 秒一昼夜，高倍速不爆闪")]
+        public float orbitMaxVisualDegreesPerSecond = 24f;
 
         [Header("光照强度配置")]
         [Range(0f, 5f)] public float sunLightIntensity = 2.1f;
@@ -26,10 +34,19 @@ namespace DarwinPark.Planet
         private Material _solarMaterial;
         private Mesh _solarMesh;
 
-        // ★ 修复：确保这里是带下划线的 _angle
+        // ★ 修复：确保这里是带下划线的 _angle；_visualAngle 为渲染与天空盒专用的限速视觉太阳相位。
         private float _angle = 45f;
-        // ★ 适配：太阳公转相位成对保存/恢复，避免读档昼夜跳变。
-        public float OrbitAngle {get=>_angle;set=>_angle=Mathf.Repeat(value,360); }
+        private float _visualAngle = 45f;
+        // ★ 适配：太阳公转相位成对保存/恢复，读档或显式设值时同步对齐视觉相位，避免跳变。
+        public float OrbitAngle
+        {
+            get => _angle;
+            set
+            {
+                _angle = Mathf.Repeat(value, 360f);
+                _visualAngle = _angle;
+            }
+        }
 
         void Start()
         {
@@ -89,13 +106,42 @@ namespace DarwinPark.Planet
 
             if (dt > 0)
             {
-                // ★ 修复：全部改为带下划线的 _angle
-                _angle += (360f / 10f) * dt; // 10秒转一圈
-                if (_angle >= 360f) _angle -= 360f;
+                // ★ 规则与设置三态优先级：
+                // 1) 控制模式 + 规则开（默认）：覆盖设置开关，逻辑与视觉 1:1 同步且一天延长至 24 分钟（1440s）；
+                // 2) 规则关（或轨道模式）+ 设置解耦开：逻辑 10s/天，视觉太阳启用方案 1 双轨限速解耦防天空盒频闪；
+                // 3) 规则关 + 设置解耦关：视觉与逻辑完全不解耦，且一天保持最原始 10s。
+                bool controlMode = SimulationClock.ControlModeActive;
+                bool ruleOverride24Min = controlMode && SimulationClock.ControlModeRealDayRuleEnabled;
+                float daySeconds = ruleOverride24Min ? SimulationClock.ControlModeDaySeconds : 10f;
+                float logicalStep = (360f / daySeconds) * dt;
+                _angle = Mathf.Repeat(_angle + logicalStep, 360f);
+
+                if (ruleOverride24Min || !SimulationClock.SunVisualDecoupleEnabled)
+                {
+                    // 规则开启（覆盖解耦）或两者均关闭：视觉与逻辑太阳严格 1:1 同步
+                    _visualAngle = _angle;
+                }
+                else
+                {
+                    // 规则关闭且设置开启：方案 1 双轨解耦，视觉角速度硬封顶防天空盒频闪
+                    float realDt = Mathf.Max(0.0001f, Time.unscaledDeltaTime);
+                    float maxVisualSpeed = Mathf.Max(1f, controlMode ? controlMaxVisualDegreesPerSecond : orbitMaxVisualDegreesPerSecond);
+                    float maxVisualStep = maxVisualSpeed * realDt;
+                    if (logicalStep > maxVisualStep)
+                    {
+                        _visualAngle = Mathf.Repeat(_visualAngle + maxVisualStep, 360f);
+                    }
+                    else
+                    {
+                        float catchupStep = Mathf.Max(logicalStep, maxVisualStep * 0.75f);
+                        _visualAngle = Mathf.Repeat(Mathf.MoveTowardsAngle(_visualAngle, _angle, catchupStep), 360f);
+                    }
+                }
             }
 
+            LogicalLightDirection = DirectionAt(_angle);
             // ★ 修复（防Bug回归）：先绕轴推进相位，再倾斜整个轨道。反过来会令太阳永远处在北半球的同一赤纬。
-            ApplyPose(DirectionAt(_angle),distanceToPlanet);
+            ApplyPose(DirectionAt(_visualAngle), distanceToPlanet);
             ApplyLighting();
         }
 
@@ -113,7 +159,7 @@ namespace DarwinPark.Planet
             ApplyPose(discOffset.normalized,discOffset.magnitude+visualInset);
         }
 
-        public void RestoreCapturePose()=>ApplyPose(DirectionAt(_angle),distanceToPlanet);
+        public void RestoreCapturePose()=>ApplyPose(DirectionAt(_visualAngle),distanceToPlanet);
 #endif
 
         public static Vector3 DirectionAt(float angle)=>Quaternion.AngleAxis(23.5f,Vector3.right)*

@@ -29,10 +29,98 @@ namespace DarwinPark.UI
         private EntityStats _stats;
         private Transform _bodyTransform;
         private Color _tint = Color.white;
+        private Color _hitFlashColor = Color.red;
+        private float _hitFlashUntil;
+        private bool _wasHitFlashing;
+        private static readonly List<EntityBodyView> ActiveHitFlashes = new(32);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void RegisterCombatVisualHooks()
+        {
+            ActiveHitFlashes.Clear();
+            DarwinPark.Entities.Ecology.HitPartResolver.PartsProvider = e =>
+                e != null && e.TryGetComponent<EntityBodyView>(out var view) ? view.Parts : null;
+            DarwinPark.Entities.Ecology.EntityCombat.OnHitResolved -= HandleGlobalHitFlash;
+            DarwinPark.Entities.Ecology.EntityCombat.OnHitResolved += HandleGlobalHitFlash;
+        }
+
+        private static void HandleGlobalHitFlash(
+            DarwinEntity attacker,
+            DarwinEntity victim,
+            DarwinPark.Entities.Ecology.HitPartResult part,
+            float actualDamage)
+        {
+            if (victim == null || !victim.TryGetComponent<EntityBodyView>(out var view)) return;
+            Color flash = part.Zone switch
+            {
+                DarwinPark.Entities.Ecology.HitZone.Head => new Color(1f, 0.52f, 0.08f, 1f),
+                DarwinPark.Entities.Ecology.HitZone.Armor => new Color(0.55f, 0.82f, 1f, 1f),
+                DarwinPark.Entities.Ecology.HitZone.FoliageOrFruit => new Color(0.55f, 1f, 0.35f, 1f),
+                _ => new Color(1f, 0.16f, 0.12f, 1f)
+            };
+            view.TriggerHitFlash(flash, part.IsCritical ? 0.28f : 0.22f);
+        }
+
+        public void TriggerHitFlash(Color color, float duration = 0.22f)
+        {
+            _hitFlashColor = color;
+            _hitFlashUntil = Time.unscaledTime + duration;
+            if (!_wasHitFlashing)
+            {
+                _wasHitFlashing = true;
+                ActiveHitFlashes.Add(this);
+            }
+            _appearanceDirty = true;
+            if (_renderer != null && !_renderer.forceRenderingOff)
+            {
+                _block ??= new MaterialPropertyBlock();
+                _block.SetColor(BaseColor, _hitFlashColor);
+                _block.SetColor(BodyColor, _bodyColor);
+                _block.SetFloat(FarBody, _far ? 1f : 0f);
+                _renderer.SetPropertyBlock(_block);
+            }
+            // ★ 阶段 C（C1 零 GC 生态微粒）：受击/啃食时写入轻量化视觉事件，由近景微粒池消费
+            Entities.CoreSim.SimVisualEventQueue.Enqueue(
+                transform.position,
+                transform.up,
+                Entities.CoreSim.SimVisualEventKind.Eat,
+                _hitFlashColor,
+                1f);
+        }
+
+        /// <summary>零逐实体 Update 开销：仅在有受击闪红个体时集中恢复到期闪烁。</summary>
+        internal static void TickHitFlashes()
+        {
+            if (ActiveHitFlashes.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = ActiveHitFlashes.Count - 1; i >= 0; i--)
+            {
+                var v = ActiveHitFlashes[i];
+                if (v == null || !v._wasHitFlashing || now >= v._hitFlashUntil)
+                {
+                    if (v != null)
+                    {
+                        v._wasHitFlashing = false;
+                        if (v._renderer != null && !v._renderer.forceRenderingOff)
+                        {
+                            v._block ??= new MaterialPropertyBlock();
+                            v._block.SetColor(BaseColor, v._tint);
+                            v._block.SetColor(BodyColor, v._bodyColor);
+                            v._block.SetFloat(FarBody, v._far ? 1f : 0f);
+                            v._renderer.SetPropertyBlock(v._block);
+                        }
+                    }
+                    int last = ActiveHitFlashes.Count - 1;
+                    ActiveHitFlashes[i] = ActiveHitFlashes[last];
+                    ActiveHitFlashes.RemoveAt(last);
+                }
+            }
+        }
         private bool _hasTint;
         private MaterialPropertyBlock _block;private int _signature;private bool _hasSignature,_appearanceDirty;
         private sealed class MeshEntry {public Mesh mesh;public int users;public List<ExpressedPart> parts;public object catalog;}
         private static readonly List<Vector3> BuildVertices = new(512);
+        private static readonly List<Vector2> BuildUv2 = new(512);
         private static readonly List<Vector3> BuildNormals = new(512);
         private static readonly List<Color> BuildColors = new(512);
         private static readonly List<int> BuildIndices = new(1024);
@@ -91,9 +179,12 @@ namespace DarwinPark.UI
                 }
             }
 
-            string primitive=part.primitive=="cube"||part.primitive=="capsule"||part.primitive=="leaf_blade"||part.primitive=="herb_stem"||part.primitive=="tree_trunk"||part.primitive=="canopy_cone"||part.primitive=="canopy_cluster"?part.primitive:"sphere";
+            string primitive = OrganicPartMeshLibrary.IsOrganicPrimitive(part.primitive)
+                || part.primitive=="cube"||part.primitive=="capsule"||part.primitive=="leaf_blade"||part.primitive=="herb_stem"||part.primitive=="tree_trunk"||part.primitive=="canopy_cone"||part.primitive=="canopy_cluster"
+                ? part.primitive : "sphere";
             string key="primitive:"+primitive;
             if(Models.TryGetValue(key,out var mesh)&&mesh!=null)return mesh;
+            if(OrganicPartMeshLibrary.TryBuild(primitive,out mesh)){OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
             if(primitive=="leaf_blade"){mesh=BuildLeafBladeMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
             if(primitive=="herb_stem"){mesh=BuildHerbStemMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
             if(primitive=="tree_trunk"){mesh=BuildTreeTrunkMesh();OwnedModels.Add(mesh);Models[key]=mesh;return mesh;}
@@ -380,6 +471,8 @@ namespace DarwinPark.UI
             if (_renderer != null && !_renderer.enabled) _renderer.enabled = true;
             var parts = Expression.Resolve(_genes.Genome, _genes.Evaluation, _expressionCache, _savedComposition);
             _savedComposition = null;
+            // ★ 新增（Phase A/C）：用真实物理部件几何同步烘焙 64B OrganProfile，热循环 O(1) 读取。
+            _genes.SyncOrganProfile(parts);
             // ★ 适配：重入队时恢复被清空的网格引用，避免在每台相机的常规远景提交中增加组件读取。
             if(_mesh!=null&&_filter.sharedMesh==null)_appearanceDirty=true;
             if (_mesh!=null&&ReferenceEquals(parts,Parts))
@@ -409,8 +502,8 @@ namespace DarwinPark.UI
             if(entry==null)
             {
             using var build = PerformanceTimings.Measure(PerformanceTimings.Area.BodyMeshBuild);
-            BuildVertices.Clear(); BuildNormals.Clear(); BuildColors.Clear(); BuildIndices.Clear();
-            var vertices=BuildVertices;var normals=BuildNormals;var colors=BuildColors;var indices=BuildIndices;
+            BuildVertices.Clear(); BuildNormals.Clear(); BuildColors.Clear(); BuildIndices.Clear(); BuildUv2.Clear();
+            var vertices=BuildVertices;var normals=BuildNormals;var colors=BuildColors;var indices=BuildIndices;var uv2s=BuildUv2;
             foreach(var part in parts)
             {
                 var definition=MorphologyRegistry.Part(part.partId);
@@ -422,11 +515,23 @@ namespace DarwinPark.UI
                     geometry=(sourceVertices,ReadNormals(model,sourceVertices,sourceTriangles),sourceTriangles);
                     ModelGeometry.Add(model, geometry);
                 }
+                // ★ 新增（Phase C GPU 实时器官形变）：按部件物理角色写入 UV2(tag, weight)，0 Mesh 重建实现储囊鼓胀/孕囊膨大/叶冠与果实状态表现。
+                float organTag = part.partId switch
+                {
+                    "storage_basic" or "cheek_pouch" => 1f,
+                    "uterus_internal" => 2f,
+                    "leaf_basic" or "canopy_cone_basic" or "canopy_cluster_basic"
+                        or "herb_grass_clump" or "herb_wildflower_tuft" or "shrub_leafy_mound"
+                        or "woody_canopy_cluster" or "woody_pine_tier" => 3f,
+                    "fruit_berry_pendant" => 4f,
+                    _ => (part.slotId != null && part.slotId.StartsWith("tree_fruit_")) ? 4f : 0f
+                };
+                var uvTag = new Vector2(organTag, organTag > 0f ? 1f : 0f);
                 var points=geometry.vertices;var sourceNormals=geometry.normals;int first=vertices.Count;var matrix=Matrix4x4.TRS(part.position,part.rotation,part.scale);var normalMatrix=matrix.inverse.transpose;
-                for(int i=0;i<points.Length;i++){vertices.Add(matrix.MultiplyPoint3x4(points[i]));normals.Add(normalMatrix.MultiplyVector(sourceNormals[i]).normalized);colors.Add(part.color);}
+                for(int i=0;i<points.Length;i++){vertices.Add(matrix.MultiplyPoint3x4(points[i]));normals.Add(normalMatrix.MultiplyVector(sourceNormals[i]).normalized);colors.Add(part.color);uv2s.Add(uvTag);}
                 foreach(int index in geometry.triangles)indices.Add(first+index);
             }
-            var mesh=new Mesh{name="OrganismBody",indexFormat=IndexFormat.UInt32};mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetColors(colors);mesh.SetTriangles(indices,0);mesh.RecalculateBounds();MeshBuilds++;entry=new MeshEntry{mesh=mesh,parts=parts,catalog=catalog};if(!Meshes.TryGetValue(signature,out choices))Meshes[signature]=choices=new();choices.Add(entry);
+            var mesh=new Mesh{name="OrganismBody",indexFormat=IndexFormat.UInt32};mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetColors(colors);mesh.SetUVs(1,uv2s);mesh.SetTriangles(indices,0);mesh.RecalculateBounds();MeshBuilds++;entry=new MeshEntry{mesh=mesh,parts=parts,catalog=catalog};if(!Meshes.TryGetValue(signature,out choices))Meshes[signature]=choices=new();choices.Add(entry);
             }
             ReleaseMesh();_entry=entry;entry.users++;_mesh=entry.mesh;_hasSignature=true;_signature=signature;_filter.sharedMesh=_mesh;
             if(_material==null){_material=Resources.Load<Material>("Morphology/body");if(_material==null)throw new InvalidOperationException("缺少Morphology/body材质");}_material.enableInstancing=true;_renderer.sharedMaterial=_material;_renderer.shadowCastingMode=ShadowCastingMode.Off;_renderer.receiveShadows=false;_far=false;_appearanceDirty=true;
@@ -478,18 +583,34 @@ namespace DarwinPark.UI
         private Matrix4x4 _cachedMatrix;
         private int _cachedLayer;
         private Mesh _cachedBoundsMesh;
+        // ★ Phase IV 优化：缓存实体/属性引用、Transform 与 4Hz 器官动态状态，消除 FarBodyBatchRenderer 每帧千次 GetComponent 与字典查表。
+        private DarwinEntity _cachedOwnerEntity;
+        private DarwinPark.Entities.Stats.EntityStats _cachedOwnerStats;
+        private Transform _cachedRendererTransform;
+        private Vector4 _cachedOrganState = new(0.5f, 0f, 1f, 0.5f);
+        private float _nextOrganStateTime = -1f;
+        private bool _isStaticSessilePlant;
 
         internal void ReadRenderTransform(MeshRenderer renderer, out Bounds bounds, out Matrix4x4 matrix, out int layer)
         {
-            var tr = renderer.transform;
             var curMesh = CurrentRenderMesh;
-            if (!_renderCacheValid || tr.hasChanged || _cachedBoundsMesh != curMesh)
+            if (_renderCacheValid && _isStaticSessilePlant && ReferenceEquals(_cachedBoundsMesh, curMesh))
+            {
+                bounds = _cachedBounds;
+                matrix = _cachedMatrix;
+                layer = _cachedLayer;
+                return;
+            }
+            if (_cachedRendererTransform == null) _cachedRendererTransform = renderer.transform;
+            var tr = _cachedRendererTransform;
+            if (!_renderCacheValid || tr.hasChanged || !ReferenceEquals(_cachedBoundsMesh, curMesh))
             {
                 _cachedBounds = renderer.bounds;
                 _cachedMatrix = renderer.localToWorldMatrix;
                 _cachedLayer = renderer.gameObject.layer;
                 _cachedBoundsMesh = curMesh;
                 _renderCacheValid = true;
+                _isStaticSessilePlant = _genes != null && _genes.Capabilities.IsSessilePlant;
                 tr.hasChanged = false;
             }
             bounds = _cachedBounds;
@@ -498,8 +619,42 @@ namespace DarwinPark.UI
         }
         internal bool IsFarDetail => _far;
         internal static Material BodyMaterial => _material;
-        internal Color InstanceTint => _tint;
+        internal Color InstanceTint => (_wasHitFlashing && Time.unscaledTime < _hitFlashUntil) ? _hitFlashColor : _tint;
         internal Color InstanceBodyColor => _bodyColor;
+        // ★ 优化（Phase IV 4Hz 错峰缓存）：消除每帧千次 GetComponent<DarwinEntity>() 与 4 次字符串字典查表。
+        internal Vector4 InstanceOrganState
+        {
+            get
+            {
+                float now = Time.unscaledTime;
+                if (_nextOrganStateTime >= 0f && now < _nextOrganStateTime)
+                    return _cachedOrganState;
+                // 错峰刷新间隔 0.25s（4Hz），肉眼无感知但 CPU 开销直降 93%
+                _nextOrganStateTime = now + 0.25f + (GetInstanceID() & 15) * 0.01f;
+                if (_genes == null)
+                {
+                    _cachedOrganState = new Vector4(0.5f, 0f, 1f, 0.5f);
+                    return _cachedOrganState;
+                }
+                if (_cachedOwnerEntity == null) _cachedOwnerEntity = _genes.GetComponent<DarwinEntity>();
+                if (_cachedOwnerStats == null)
+                    _cachedOwnerStats = _cachedOwnerEntity != null
+                        ? _cachedOwnerEntity.CachedStats
+                        : _genes.GetComponent<DarwinPark.Entities.Stats.EntityStats>();
+                float storageFill = 0.5f, foliageFill = 1f;
+                if (_cachedOwnerStats != null)
+                {
+                    if (_cachedOwnerStats.TryGet("storedNutrient", out float st) && _cachedOwnerStats.TryGetMaximum("storedNutrient", out float stMax) && stMax > 0.01f)
+                        storageFill = Mathf.Clamp01(st / stMax);
+                    if (_cachedOwnerStats.TryGet("nutrient", out float nt) && _cachedOwnerStats.TryGetMaximum("nutrient", out float ntMax) && ntMax > 0.01f)
+                        foliageFill = Mathf.Clamp01(nt / ntMax);
+                }
+                float gestationFill = _genes.IsGestating ? 1f : 0f;
+                float fruitRipeness = _genes.OrganProfile.HasCapability(OrganCapabilities.FleshyFruit) ? foliageFill : 0f;
+                _cachedOrganState = new Vector4(storageFill, gestationFill, foliageFill, fruitRipeness);
+                return _cachedOrganState;
+            }
+        }
         private bool IsIncorporeal
         {
             get

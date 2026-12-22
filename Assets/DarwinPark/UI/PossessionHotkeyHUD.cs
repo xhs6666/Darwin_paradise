@@ -198,6 +198,10 @@ namespace DarwinPark.UI
             _entries.Add(new HotkeyEntry { KeyText = ShortKey(ControlAction.Jump), ActionText = "跳跃", Highlighted = jumpHeld && canMove, Available = canMove });
             _entries.Add(new HotkeyEntry { KeyText = ShortKey(ControlAction.Attack), ActionText = "攻击", Highlighted = attackHeld && canMove, Available = canMove });
             _entries.Add(new HotkeyEntry { KeyText = "F", ActionText = "繁殖", Highlighted = reproHeld, Available = true });
+            _entries.Add(new HotkeyEntry { KeyText = "C", ActionText = "休整蓄力", Highlighted = PlayerIdleActions.IsResting(target), Available = true });
+            _entries.Add(new HotkeyEntry { KeyText = "X", ActionText = "生态感知", Highlighted = Input.GetKey(KeyCode.X), Available = true });
+            _entries.Add(new HotkeyEntry { KeyText = "V", ActionText = "族群呼唤", Highlighted = Input.GetKey(KeyCode.V), Available = true });
+            _entries.Add(new HotkeyEntry { KeyText = "E", ActionText = "实体状态", Highlighted = Input.GetKey(KeyCode.E), Available = true });
             _entries.Add(new HotkeyEntry { KeyText = ShortKey(ControlAction.ReleaseEnergy), ActionText = "吐出能量", Highlighted = energyHeld && hasEnergyBlock, Available = hasEnergyBlock });
             _entries.Add(new HotkeyEntry { KeyText = ShortKey(ControlAction.ReleaseCursor), ActionText = "按住显鼠", Highlighted = cursorHeld, Available = true });
             _entries.Add(new HotkeyEntry { KeyText = ShortKey(ControlAction.Pause), ActionText = running ? "暂停时间" : "继续时间", Highlighted = !running, Available = WorldAuthority.CanEdit });

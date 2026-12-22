@@ -192,7 +192,11 @@ namespace DarwinPark.Planet
                     if(!graph.Linked(node,e))continue;
                     int next=graph.Neighbour(node,e);
                     if(slot.Closed[next]==stamp)continue;
-                    float cost=baseCost+Vector3.Distance(nodePoint,points[next]);
+                    // ★ Phase II 优化：A* 寻路增加近岸软惩罚（优先走内陆走廊而非紧贴水线/河岸），从源头减少落水与 ShoreGuard 触发频率。
+                    float shoreBuffer = graph.CellSpacingMeters * 2.5f;
+                    float nextShore = graph.ShoreDistance != null && (uint)next < (uint)graph.ShoreDistance.Length ? graph.ShoreDistance[next] : shoreBuffer;
+                    float coastalPenalty = nextShore < shoreBuffer ? (shoreBuffer - Mathf.Max(0f, nextShore)) * 1.8f : 0f;
+                    float cost=baseCost+Vector3.Distance(nodePoint,points[next])+coastalPenalty;
                     if(slot.Seen[next]==stamp&&cost>=slot.Cost[next])continue;
                     slot.Seen[next]=stamp;slot.Cost[next]=cost;slot.Parent[next]=node;
                     open.Push(next,cost+Vector3.Distance(points[next],goalPoint));
@@ -276,8 +280,9 @@ namespace DarwinPark.Planet
             using var measuredCost = DarwinPark.Core.PerformanceTimings.Measure(DarwinPark.Core.PerformanceTimings.Area.ShoreGuard);
             if (graph == null) return Vector3.zero;
             var motion = toLocal.MultiplyVector(velocity);
-            var end = start + motion * Mathf.Max(.0001f, Time.fixedDeltaTime);
-            // ★ 适配：尝试整段扫掠与精确回退共用局部起终点，接缝/近水拒绝后不重复转换。
+            float dt = Mathf.Max(.0001f, Time.fixedDeltaTime);
+            var end = start + motion * dt;
+            // ★ 修复（防原地闪退）：仅使用精确认证的 ContainsDryMotionSweep 快速通道（含细河与坡度认证），不再用粗格 ShoreDistance 跳过检测。
             if(localSweepRadius.HasValue&&graph.ContainsDryMotionSweep(start,end,localSweepRadius.Value))return velocity;
             bool ok = graph.Segment(start, end);
             if (ok && bodyRadius > 0)
@@ -292,7 +297,6 @@ namespace DarwinPark.Planet
             // ★ 修复：干地实体撞到河岸/海岸时，若自身仍在干地，尝试沿海岸切向滑动，避免被硬停在岸边等推撞落水。
             if (DarwinPark.Core.SimulationOptimization.Current.shoreEscapeGuard && motion.sqrMagnitude > 1e-8f && graph.Dry(start))
             {
-                float dt = Mathf.Max(.0001f, Time.fixedDeltaTime);
                 var ortho = Vector3.Cross(start.normalized, motion).normalized;
                 if (ortho.sqrMagnitude > 0.5f)
                 {

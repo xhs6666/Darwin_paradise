@@ -1,0 +1,8 @@
+{
+  "id": "woody_trunk_tapered",
+  "primitive": "woody_trunk_tapered",
+  "modelResource": "",
+  "color": "#64442A",
+  "minimumScale": { "x": 0.05, "y": 0.05, "z": 0.05 },
+  "maximumScale": { "x": 4, "y": 7, "z": 4 }
+}

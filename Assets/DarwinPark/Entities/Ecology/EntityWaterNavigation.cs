@@ -185,14 +185,45 @@ namespace DarwinPark.Entities.Ecology
                 if (ownerKey != null && ParallelShoreLookahead.TryConsume(ownerKey, desiredTangent / speed, speed, out Vector3 cachedVel, out shoreBlocked))
                     return cachedVel;
 
-                // 2) 多帧前瞻检查（至少 0.35s 或身体半径 + 1.25m，上限 3.2m）
+                // ★ Phase II 优化：O(1) 内陆安全距离与内陆梯度主动避水通道。
+                // 1) 处于内陆安全区时直接放行，零 Segment/Dry 调用；
+                // 2) 靠近岸线且朝水移动时，单次内陆梯度投影平滑偏转回内陆，避免触发 11 角度主线程扫描与碰撞体 ShoreGuard。
                 float lookDist = Mathf.Clamp(Mathf.Max(speed * 0.35f, bodyRadius + 1.25f), 0.6f, 3.2f);
-                if (IsLandDirectionSafe(graph, toLocal, toWorld, startLocal, desiredTangent.normalized, lookDist, bodyRadius))
+                Vector3 baseDir = desiredTangent / speed;
+                if (graph.TryGetInlandGradient(startLocal.normalized, out float shoreDist, out Vector3 localInland))
+                {
+                    if (shoreDist > lookDist + bodyRadius + graph.CellSpacingMeters)
+                        return desiredTangent;
+                    Vector3 worldInland = Vector3.ProjectOnPlane(toWorld.MultiplyVector(localInland), radialWorld).normalized;
+                    if (worldInland.sqrMagnitude > 0.25f)
+                    {
+                        float towardInland = Vector3.Dot(baseDir, worldInland);
+                        if (towardInland >= 0.10f && shoreDist > bodyRadius + 0.8f)
+                            return desiredTangent;
+                        // ★ 修复（防来回抖动）：仅当真正贴岸（<2.5m）且明显朝水域移动（towardInland < -0.15）时平滑切向偏转，
+                        // 且平滑滑行不触发 shoreBlocked，避免每帧 Invalidate 寻路路径导致前进又后退的反复折返。
+                        if (shoreDist < 2.5f && towardInland < -0.15f)
+                        {
+                            float inlandBias = shoreDist < 1.2f ? 0.45f : 0.25f;
+                            Vector3 slide = Vector3.ProjectOnPlane(baseDir - worldInland * towardInland + worldInland * inlandBias, radialWorld).normalized;
+                            if (slide.sqrMagnitude > 0.25f && IsLandDirectionSafe(graph, toLocal, toWorld, startLocal, slide, lookDist, bodyRadius))
+                            {
+                                return slide * (speed * 0.90f);
+                            }
+                        }
+                    }
+                }
+                else if (graph.QueryInteriorSafeMargin(startLocal) > lookDist + bodyRadius + graph.CellSpacingMeters)
+                {
+                    return desiredTangent;
+                }
+
+                // 2) 多帧前瞻检查（至少 0.35s 或身体半径 + 1.25m，上限 3.2m）
+                if (IsLandDirectionSafe(graph, toLocal, toWorld, startLocal, baseDir, lookDist, bodyRadius))
                     return desiredTangent;
 
                 // 3) 扇形角度平滑绕岸：优先按上次成功绕岸侧尝试，降低 60%+ 地形段检测并消除凹岸抖动
                 shoreBlocked = true;
-                Vector3 baseDir = desiredTangent.normalized;
                 int preferSign = 1;
                 SteerMemory mem = null;
                 if (ownerKey != null)

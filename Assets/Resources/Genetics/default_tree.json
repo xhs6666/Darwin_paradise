@@ -205,6 +205,16 @@
       "id": "gene_bark_armor",
       "position": { "x": 180, "y": 1060 },
       "error": false
+    },
+    {
+      "id": "gene_boom_breeding",
+      "position": { "x": -180, "y": 540 },
+      "error": false
+    },
+    {
+      "id": "gene_parental_care",
+      "position": { "x": -40, "y": 540 },
+      "error": false
     }
   ],
   "edges": [
@@ -459,6 +469,24 @@
       "to": "gene_bark_armor",
       "kind": "evolution",
       "value": 100
+    },
+    {
+      "from": "gene_reproduction",
+      "to": "gene_boom_breeding",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_reproduction",
+      "to": "gene_parental_care",
+      "kind": "evolution",
+      "value": 100
+    },
+    {
+      "from": "gene_parental_care",
+      "to": "gene_population",
+      "kind": "promote",
+      "value": 250
     }
   ]
 }

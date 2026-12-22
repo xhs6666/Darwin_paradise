@@ -54,13 +54,19 @@ namespace DarwinPark.Entities.Logic
             {
                 if(waterStamina.IsExhausted)
                 {
-                    EntityGroundProbe.Velocity(_rb,radial*Mathf.Min(0,Vector3.Dot(_rb.linearVelocity,radial)));
+                    if(!_rb.isKinematic)EntityGroundProbe.Velocity(_rb,radial*Mathf.Min(0,Vector3.Dot(_rb.linearVelocity,radial)));
                     return;
                 }
                 if((landOnly||waterStamina.NeedsShoreEscape)&&EntityWaterNavigation.TryFindNearestDryWorldDirection(_planet,current,out var escapeDir))
                 {
                     float emergencyRatio=cap.BaseSwimSpeed>0?0.80f:0.55f;
                     float escapeSpeed=Mathf.Clamp(speedLimit*emergencyRatio,1.8f,_settings.maximumMoveSpeed*scale);
+                    if(_rb.isKinematic)
+                    {
+                        var owner=Simulation.ActiveSimulationBatch.Read<DarwinEntity>(_controller);
+                        if(owner!=null&&owner.SimHandle.IsValid)CoreSim.EntitySimStore.SetVelocity(owner.SimHandle,escapeDir*escapeSpeed);
+                        return;
+                    }
                     if(escapeDir.sqrMagnitude>1e-6f)_rb.MoveRotation(Quaternion.RotateTowards(_rb.rotation,Quaternion.LookRotation(escapeDir,radial),_settings.turnDegreesPerSecond*dt));
                     float inwardEscape=Mathf.Min(0,Vector3.Dot(_rb.linearVelocity,radial));
                     _rb.linearVelocity=escapeDir*escapeSpeed+radial*inwardEscape;
@@ -76,20 +82,35 @@ namespace DarwinPark.Entities.Logic
                    EntityWaterNavigation.TryFindNearestDryWorldDirection(_planet,current,out var escapeDir))
                 {
                     float escapeSpeed=Mathf.Clamp(speedLimit*.72f,1.5f,_settings.maximumMoveSpeed*scale);
+                    if(_rb.isKinematic)
+                    {
+                        var owner=Simulation.ActiveSimulationBatch.Read<DarwinEntity>(_controller);
+                        if(owner!=null&&owner.SimHandle.IsValid)CoreSim.EntitySimStore.SetVelocity(owner.SimHandle,escapeDir*escapeSpeed);
+                        return;
+                    }
                     if(escapeDir.sqrMagnitude>1e-6f)_rb.MoveRotation(Quaternion.RotateTowards(_rb.rotation,Quaternion.LookRotation(escapeDir,radial),_settings.turnDegreesPerSecond*dt));
                     float inwardEscape=Mathf.Min(0,Vector3.Dot(_rb.linearVelocity,radial));
                     _rb.linearVelocity=escapeDir*escapeSpeed+radial*inwardEscape;
                     return;
                 }
-                EntityGroundProbe.Velocity(_rb,radial*Mathf.Min(0,Vector3.Dot(_rb.linearVelocity,radial)));
+                if(!_rb.isKinematic)EntityGroundProbe.Velocity(_rb,radial*Mathf.Min(0,Vector3.Dot(_rb.linearVelocity,radial)));
                 return;
             }
             Vector3 toward = Vector3.ProjectOnPlane(position-current, radial);
             Vector3 heading=toward.normalized;
-            // ★ 修复（防Bug回归）：物理仍按真实步长运行，切向速度按倍率转换；限制到目标剩余距离避免高速越过。
-            // ★ 适配：目标方向和本步限速由转向、运动与避让共同消费。
-            float physicalSpeed = Mathf.Min(speedLimit, toward.magnitude / Mathf.Max(Time.deltaTime, .001f));
+            // ★ 修复（防Bug回归）：分片合并步 dt 大于单帧 Time.deltaTime 时，按实际步长限速，避免冲过航点后下一轮掉头来回闪跳。
+            float stepDuration = Mathf.Max(dt, Time.deltaTime, .001f);
+            float physicalSpeed = Mathf.Min(speedLimit, toward.magnitude / stepDuration);
             Vector3 desired = heading * physicalSpeed;
+            // ★ Phase III 优化：若该远景实体已从 PhysX 卸载（isKinematic），直接将期望速度写入 EntitySimStore，
+            // 由多核 Burst SphericalKinematicStepJob 完成切向移动、O(1) 内陆梯度避水与球面贴地，零 Rigidbody 警告。
+            if (_rb.isKinematic)
+            {
+                var owner = Simulation.ActiveSimulationBatch.Read<DarwinEntity>(_controller);
+                if (owner != null && owner.SimHandle.IsValid)
+                    CoreSim.EntitySimStore.SetVelocity(owner.SimHandle, Vector3.ClampMagnitude(desired, _settings.maximumMoveSpeed * scale));
+                return;
+            }
             if(toward.sqrMagnitude>1e-8f)_rb.MoveRotation(Quaternion.RotateTowards(_rb.rotation,Quaternion.LookRotation(heading,radial),_settings.turnDegreesPerSecond*dt));
             // ★ 适配：同群成员保持身体间距，重叠列也向侧面走开，不向王后头顶施加吸附或垂直速度。
             desired=ColonyFormation.Avoid(_controller,desired,speedLimit);

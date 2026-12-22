@@ -56,7 +56,7 @@ namespace DarwinPark.Genetics
             Vector3 anchorHead = head != null ? head.position : body.position + new Vector3(0f, body.scale.y * 0.25f, body.scale.z * 0.45f);
             Vector3 headScale = head != null ? head.scale : body.scale * 0.55f;
 
-            // 2) 食性偏好（gene_feeding_preference: hunt 捕猎态生出双獠牙）
+            // 2) 食性偏好（gene_feeding_preference: hunt 捕猎态生出双獠牙；herbivore/omnivore 生出独立采果喙 fruit_beak）
             string feedState = FindActiveState(evaluation, "gene_feeding_preference");
             if (feedState == "hunt" && MorphologyRegistry.TryPart("fang_basic", out var fangDef))
             {
@@ -72,16 +72,115 @@ namespace DarwinPark.Genetics
                     anchorHead + new Vector3(headScale.x * 0.28f, -headScale.y * 0.22f, headScale.z * 0.48f),
                     fRot, fScale, fangDef.ParsedColor);
             }
+            else if ((feedState == "herbivore" || feedState == "omnivore") && MorphologyRegistry.TryPart("fruit_beak", out var fbDef))
+            {
+                float bSize = Quantize(Mathf.Clamp(headScale.z * 0.48f, 0.12f, 0.28f));
+                TryAdd(parts, maxParts, "fruit_beak", "fruit_beak",
+                    anchorHead + new Vector3(0f, -headScale.y * 0.06f, headScale.z * 0.52f),
+                    Quaternion.identity, new Vector3(bSize, Quantize(bSize * 0.85f), Quantize(bSize * 1.15f)), fbDef.ParsedColor);
+            }
 
-            // 3) 游泳基因（gene_swimming）：背部背鳍
-            if (activeGenes.Contains("gene_swimming") && MorphologyRegistry.TryPart("fin_dorsal", out var finDef))
+            // 2b) 攀援伸展采果前肢（gene_locomotion + gene_growth 偏高时生出 limb_reach）
+            evaluation.Attributes.TryGetValue("sys_size", out float curSz);
+            if (activeGenes.Contains("gene_locomotion") && curSz >= 0.95f && feedState != "hunt" && MorphologyRegistry.TryPart("limb_reach", out var reachDef))
+            {
+                float rLen = Quantize(Mathf.Clamp(body.scale.y * 0.72f, 0.24f, 0.58f));
+                float rRad = Quantize(rLen * 0.22f);
+                TryAdd(parts, maxParts, "limb_reach_l", "limb_reach",
+                    body.position + new Vector3(-body.scale.x * 0.48f, body.scale.y * 0.10f, body.scale.z * 0.36f),
+                    Quaternion.Euler(52f, 0f, -14f), new Vector3(rRad, rLen, rRad), reachDef.ParsedColor);
+                TryAdd(parts, maxParts, "limb_reach_r", "limb_reach",
+                    body.position + new Vector3(body.scale.x * 0.48f, body.scale.y * 0.10f, body.scale.z * 0.36f),
+                    Quaternion.Euler(52f, 0f, 14f), new Vector3(rRad, rLen, rRad), reachDef.ParsedColor);
+            }
+
+            // 2c) 颊囊（gene_storage 较高时口侧生出 cheek_pouch，提升储粮与携种能力）
+            if (activeGenes.Contains("gene_storage") && MorphologyRegistry.TryPart("cheek_pouch", out var pouchDef))
+            {
+                evaluation.Attributes.TryGetValue("storageCapacity", out float capAttr);
+                if (capAttr >= 25f)
+                {
+                    float pRad = Quantize(Mathf.Clamp(headScale.x * 0.38f, 0.10f, 0.26f));
+                    Vector3 pScale = new Vector3(pRad, Quantize(pRad * 0.85f), Quantize(pRad * 1.05f));
+                    TryAdd(parts, maxParts, "cheek_pouch_l", "cheek_pouch",
+                        anchorHead + new Vector3(-headScale.x * 0.46f, -headScale.y * 0.10f, headScale.z * 0.18f),
+                        Quaternion.identity, pScale, pouchDef.ParsedColor);
+                    TryAdd(parts, maxParts, "cheek_pouch_r", "cheek_pouch",
+                        anchorHead + new Vector3(headScale.x * 0.46f, -headScale.y * 0.10f, headScale.z * 0.18f),
+                        Quaternion.identity, pScale, pouchDef.ParsedColor);
+                }
+            }
+
+            // 3) 游泳基因（gene_swimming）：流线背鳍 + 双侧胸鳍（优先新低模，兼容旧库回退 fin_dorsal）
+            if (activeGenes.Contains("gene_swimming"))
             {
                 evaluation.Attributes.TryGetValue("swimSpeed", out float swim);
-                float fH = Quantize(Mathf.Clamp(0.22f + swim * 0.03f, 0.22f, 0.52f));
-                float fL = Quantize(fH * 1.35f);
-                TryAdd(parts, maxParts, "fin_dorsal", "fin_dorsal",
-                    body.position + new Vector3(0f, body.scale.y * 0.52f, -body.scale.z * 0.05f),
-                    Quaternion.Euler(-22f, 0f, 0f), new Vector3(Quantize(0.08f), fH, fL), finDef.ParsedColor);
+                string dorsalId = MorphologyRegistry.TryPart("fin_dorsal_crest", out var finDef)
+                    ? "fin_dorsal_crest"
+                    : (MorphologyRegistry.TryPart("fin_dorsal", out finDef) ? "fin_dorsal" : null);
+                if (dorsalId != null)
+                {
+                    float fH = Quantize(Mathf.Clamp(0.24f + swim * 0.03f, 0.24f, 0.54f));
+                    float fL = Quantize(fH * 1.35f);
+                    TryAdd(parts, maxParts, "fin_dorsal", dorsalId,
+                        body.position + new Vector3(0f, body.scale.y * 0.48f, -body.scale.z * 0.05f),
+                        Quaternion.Euler(-12f, 0f, 0f), new Vector3(Quantize(0.16f), fH, fL), finDef.ParsedColor);
+                }
+                if (MorphologyRegistry.TryPart("fin_pectoral_pair", out var pecDef))
+                {
+                    float pS = Quantize(Mathf.Clamp(body.scale.x * 0.55f, 0.18f, 0.45f));
+                    TryAdd(parts, maxParts, "fin_pec_l", "fin_pectoral_pair",
+                        body.position + new Vector3(-body.scale.x * 0.44f, -body.scale.y * 0.12f, body.scale.z * 0.12f),
+                        Quaternion.Euler(0f, 180f, -10f), new Vector3(pS, Quantize(pS * 0.45f), pS), pecDef.ParsedColor);
+                    TryAdd(parts, maxParts, "fin_pec_r", "fin_pectoral_pair",
+                        body.position + new Vector3(body.scale.x * 0.44f, -body.scale.y * 0.12f, body.scale.z * 0.12f),
+                        Quaternion.Euler(0f, 0f, -10f), new Vector3(pS, Quantize(pS * 0.45f), pS), pecDef.ParsedColor);
+                }
+            }
+
+            // 3b) 灵动黑亮双眼（触发 OrganismParts.shader 眼睛强高光）：有头部的移动动物自动装配
+            if (head != null && MorphologyRegistry.TryPart("eyes_glossy_pair", out var eyeDef))
+            {
+                float eyeS = Quantize(Mathf.Clamp(headScale.x * 0.22f, 0.06f, 0.16f));
+                Vector3 eScale = Vector3.one * eyeS;
+                TryAdd(parts, maxParts, "glossy_eye_l", "eyes_glossy_pair",
+                    anchorHead + new Vector3(-headScale.x * 0.28f, headScale.y * 0.14f, headScale.z * 0.42f),
+                    Quaternion.identity, eScale, eyeDef.ParsedColor);
+                TryAdd(parts, maxParts, "glossy_eye_r", "eyes_glossy_pair",
+                    anchorHead + new Vector3(headScale.x * 0.28f, headScale.y * 0.14f, headScale.z * 0.42f),
+                    Quaternion.identity, eScale, eyeDef.ParsedColor);
+            }
+
+            // 3c) 六角棱面甲壳背穹（有防御/体表护甲基因时生出 shell_carapace_dome）
+            if ((activeGenes.Contains("gene_body_cover") || activeGenes.Contains("gene_defense"))
+                && MorphologyRegistry.TryPart("shell_carapace_dome", out var shellDef))
+            {
+                evaluation.Attributes.TryGetValue("defense", out float defAttr);
+                if (defAttr >= 6f)
+                {
+                    TryAdd(parts, maxParts, "shell_carapace", "shell_carapace_dome",
+                        body.position + new Vector3(0f, body.scale.y * 0.22f, 0f),
+                        Quaternion.identity,
+                        new Vector3(Quantize(body.scale.x * 0.92f), Quantize(body.scale.y * 0.65f), Quantize(body.scale.z * 0.95f)),
+                        Color.Lerp(shellDef.ParsedColor, body.color, 0.35f));
+                }
+            }
+
+            // 3d) 陆生圆润短足（无游泳或两栖陆行生物，提升四足步态辨识度）
+            if (activeGenes.Contains("gene_locomotion") && !activeGenes.Contains("gene_swimming")
+                && MorphologyRegistry.TryPart("limb_stubby_quad", out var limbDef))
+            {
+                float lW = Quantize(Mathf.Clamp(body.scale.x * 0.26f, 0.08f, 0.22f));
+                float lH = Quantize(Mathf.Clamp(body.scale.y * 0.46f, 0.14f, 0.36f));
+                Vector3 lScale = new Vector3(lW, lH, lW);
+                Color lCol = Color.Lerp(limbDef.ParsedColor, body.color, 0.55f);
+                float offX = body.scale.x * 0.34f;
+                float offY = -body.scale.y * 0.40f;
+                float offZ = body.scale.z * 0.28f;
+                TryAdd(parts, maxParts, "stub_leg_fl", "limb_stubby_quad", body.position + new Vector3(-offX, offY, offZ), Quaternion.identity, lScale, lCol);
+                TryAdd(parts, maxParts, "stub_leg_fr", "limb_stubby_quad", body.position + new Vector3(offX, offY, offZ), Quaternion.identity, lScale, lCol);
+                TryAdd(parts, maxParts, "stub_leg_bl", "limb_stubby_quad", body.position + new Vector3(-offX, offY, -offZ), Quaternion.identity, lScale, lCol);
+                TryAdd(parts, maxParts, "stub_leg_br", "limb_stubby_quad", body.position + new Vector3(offX, offY, -offZ), Quaternion.identity, lScale, lCol);
             }
 
             // 4) 食腐基因（gene_scavenging）：深色弯钩食腐喙

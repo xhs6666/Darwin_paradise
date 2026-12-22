@@ -19,6 +19,44 @@ namespace DarwinPark.Core
         // ★ 适配：过载帧的物理行动也按实际交付时间缩放，避免日历限速而实体仍全速移动。
         public float MotionTimeScale=>!IsRunning?0:WorldAuthority.IsReplica||!_budgetedFrame?_timeScale:GameDeltaTime/Mathf.Max(.0001f,Time.unscaledDeltaTime);
 
+        // ★ 新增规则与设置联动：
+        // 1) 规则开关 ControlModeRealDayRuleEnabled（默认开，规则面板控制）：开启时覆盖解耦设置，控制模式下视觉与逻辑 1:1 同步且一天延长至 24 分钟；
+        // 2) 设置开关 SunVisualDecoupleEnabled（默认开，画面设置控制）：规则关闭（或轨道模式）时决定是否启用方案 1 视觉/逻辑双轨解耦；
+        // 3) 两者都关闭时恢复最原始效果：视觉与逻辑不解耦且 10 秒一天。
+        public const float ControlModeDaySeconds = 1440f;
+        private const string ControlModeRealDayPrefKey = "Rule_ControlModeRealDay24Min";
+        private const string SunVisualDecouplePrefKey = "Setting_SunVisualDecouple";
+        public static bool ControlModeActive { get; set; }
+        public static bool ControlModeRealDayRuleEnabled { get; private set; } = true;
+        public static bool SunVisualDecoupleEnabled { get; private set; } = true;
+
+        public static void LoadDayNightPreferences()
+        {
+            ControlModeRealDayRuleEnabled = PlayerPrefs.GetInt(ControlModeRealDayPrefKey, 1) != 0;
+            SunVisualDecoupleEnabled = PlayerPrefs.GetInt(SunVisualDecouplePrefKey, 1) != 0;
+        }
+        public static void SetControlModeRealDayRuleEnabled(bool enabled)
+        {
+            ControlModeRealDayRuleEnabled = enabled;
+            PlayerPrefs.SetInt(ControlModeRealDayPrefKey, enabled ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+        public static void SetSunVisualDecoupleEnabled(bool enabled)
+        {
+            SunVisualDecoupleEnabled = enabled;
+            PlayerPrefs.SetInt(SunVisualDecouplePrefKey, enabled ? 1 : 0);
+        }
+        public static void SaveSunVisualDecoupleSetting()
+            => PlayerPrefs.SetInt(SunVisualDecouplePrefKey, SunVisualDecoupleEnabled ? 1 : 0);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetControlMode()
+        {
+            ControlModeActive = false;
+            ControlModeRealDayRuleEnabled = true;
+            SunVisualDecoupleEnabled = true;
+        }
+
         public bool IsRunning { get; private set; }
         public float GameTime { get; private set; }
 
