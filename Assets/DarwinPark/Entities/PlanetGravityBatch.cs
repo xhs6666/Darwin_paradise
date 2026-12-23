@@ -14,6 +14,7 @@ namespace DarwinPark.Entities
     internal sealed class PlanetGravityBatch : MonoBehaviour
     {
         private static PlanetGravityBatch _instance;
+        internal static int StepCounter { get; private set; }
         private readonly List<PlanetGravity> _bodies = new();
         private readonly Dictionary<Transform, PlanetGroundFrame> _frames = new();
         private readonly List<(PlanetGravity body, Transform planet)> _groundRequests = new();
@@ -49,9 +50,20 @@ namespace DarwinPark.Entities
 
         private void Awake()
         {
-            // ★ 优化：收紧最大物理追帧上限（默认 0.333s -> 0.04s），防止单次卡顿触发 10+ 次连续 FixedUpdate 雪崩，同时保证每次物理步都完整执行重力贴地不抖动。
-            if (Time.maximumDeltaTime > 0.04f)
-                Time.maximumDeltaTime = 0.04f;
+            ApplyPhysicsStepBudget();
+        }
+
+        private void OnEnable()
+        {
+            ApplyPhysicsStepBudget();
+        }
+
+        private static void ApplyPhysicsStepBudget()
+        {
+            // ★ P0 优化：统一物理步长为 25Hz（0.04s）且单帧上限 1 步（0.041s），彻底打破“掉帧 -> 每帧跑多次 FixedUpdate -> 更卡”的死循环；
+            // 当前最高移速已收紧至 6.0 m/s（单步位移 <= 0.24m < 0.5m 半径），零穿模、零抖动，进一步削减 FixedBehaviourUpdate 耗时。
+            if (Time.fixedDeltaTime < 0.038f) Time.fixedDeltaTime = 1f / 25f;
+            if (Time.maximumDeltaTime > 0.045f) Time.maximumDeltaTime = 0.041f;
         }
 
         internal static void Register(PlanetGravity body)
@@ -83,6 +95,7 @@ namespace DarwinPark.Entities
         private void FixedUpdate()
         {
             if (Physics.simulationMode == SimulationMode.Script) return;
+            StepCounter++;
             using var performance = PerformanceTimings.Measure(PerformanceTimings.Area.GravityBatch);
             _frames.Clear();
             _groundRequests.Clear();

@@ -70,10 +70,11 @@ namespace DarwinPark.Entities.Ecology
                 bool isPlayerControlled=attacker.Genes?.ManualControl?.IsControlled==true;
                 var attackerStats=isPlayerControlled?attacker.GetComponent<EntityStats>():null;
                 float playerRoom=isPlayerControlled?NutritionTransfer.Room(attackerStats):float.PositiveInfinity;
-                // ★ 新增：玩家操控实体已吃饱（胃口+储粮满仓）时不再空耗植物营养或误杀植物，并弹出安心提示。
+                // ★ 修复：玩家操控实体已吃饱时仍触发 OnHitResolved（0 伤无损反馈）与安心提示，彻底解决“吃饱后攻击草完全无响应”的错觉。
                 if(isPlayerControlled&&playerRoom<=0.15f)
                 {
                     PlayerGrazingFeedback?.Invoke("✓ 已吃饱，无需继续啃食，可安心探索或求偶",false);
+                    OnHitResolved?.Invoke(attacker,victim,hitPart,0f);
                     return 0f;
                 }
 

@@ -26,18 +26,37 @@ namespace DarwinPark.UI
 
             public Vector3 CameraPosition;
             public Vector3 Forward;
+            public Vector3 PlanetCenter;
+            public float PlanetHorizonRadiusSq;
             public float Factor;
             public float NearClip;
             public float FarPixels;
             public float NearShadowDistance;
             public byte Orthographic;
             public byte BatchMid;
+            public byte UseHorizonCull;
 
             public void Execute(int i)
             {
                 if (Flags[i] == 0) return;
                 Vector3 c = Centers[i];
                 Vector3 e = Extents[i];
+                // ★ P4 优化（星球背面半球地平线剔除）：轨道或近地视角下，被不透明星球本体遮挡在背面地平线以下的实体直接零开销剔除。
+                if (UseHorizonCull != 0)
+                {
+                    Vector3 camRel = CameraPosition - PlanetCenter;
+                    Vector3 entRel = c - PlanetCenter;
+                    float camDistSq = camRel.x * camRel.x + camRel.y * camRel.y + camRel.z * camRel.z;
+                    if (camDistSq > PlanetHorizonRadiusSq)
+                    {
+                        float dotVal = camRel.x * entRel.x + camRel.y * entRel.y + camRel.z * entRel.z;
+                        if (dotVal < PlanetHorizonRadiusSq * 0.92f)
+                        {
+                            Flags[i] = 0;
+                            return;
+                        }
+                    }
+                }
                 float radius = Mathf.Sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
                 float depth = (c.x - CameraPosition.x) * Forward.x + (c.y - CameraPosition.y) * Forward.y + (c.z - CameraPosition.z) * Forward.z - radius;
                 bool isSmallFar = depth > NearClip && (radius * Factor / (Orthographic != 0 ? 1f : depth)) <= FarPixels;
@@ -216,18 +235,21 @@ namespace DarwinPark.UI
                         if (renderer == null) continue;
                         bool alreadyHidden = _hidden.Contains(renderer);
                         if (!alreadyHidden && (!renderer.enabled || renderer.forceRenderingOff || renderer.sharedMaterial != material)) continue;
-                        view.ReadRenderTransform(renderer, out var bounds, out var matrix, out int viewLayer);
+                        // ★ P4 深度优化：裁剪阶段仅读轻量位置与缓存半径，省去 1400+ 被剔除实体的 renderer.bounds / localToWorldMatrix 原生跨界。
+                        view.ReadCullVolume(renderer, out var cullCenter, out var cullExtents, out int viewLayer);
                         if ((cullingMask & (1 << viewLayer)) == 0) continue;
 
-                        _cullCenter[i] = bounds.center;
-                        _cullExtents[i] = bounds.extents;
-                        _cullMatrices[i] = matrix;
+                        _cullCenter[i] = cullCenter;
+                        _cullExtents[i] = cullExtents;
                         _cullRenderers[i] = renderer;
                         _cullLayers[i] = viewLayer;
                         _cullFlags[i] = 1; // 标记待并行评估
                     }
 
-                    // 2) Burst SIMD IJobParallelFor（64 分块无锁 6 平面 AABB 视锥裁剪与像素投影）
+                    // 2) Burst SIMD IJobParallelFor（64 分块无锁 6 平面 AABB 视锥裁剪 + 星球背面地平线剔除与像素投影）
+                    var planet = DarwinPark.Entities.Ecology.EcologyQueries.Planet;
+                    bool hasPlanet = planet != null && planet.radius > 10f;
+                    float horizonR = hasPlanet ? Mathf.Max(10f, planet.radius - 12f) : 0f;
                     var cullJob = new FrustumCullJob
                     {
                         Centers = _cullCenter,
@@ -238,12 +260,15 @@ namespace DarwinPark.UI
                         Flags = _cullFlags,
                         CameraPosition = cameraPosition,
                         Forward = forward,
+                        PlanetCenter = hasPlanet ? planet.transform.position : Vector3.zero,
+                        PlanetHorizonRadiusSq = horizonR * horizonR,
                         Factor = factor,
                         NearClip = nearClip,
                         FarPixels = settings.farBodyScreenPixels,
                         NearShadowDistance = NearShadowDistance,
                         Orthographic = orthographic ? (byte)1 : (byte)0,
-                        BatchMid = batchMid ? (byte)1 : (byte)0
+                        BatchMid = batchMid ? (byte)1 : (byte)0,
+                        UseHorizonCull = hasPlanet ? (byte)1 : (byte)0
                     };
                     cullJob.Schedule(totalViews, 64).Complete();
 
@@ -277,7 +302,7 @@ namespace DarwinPark.UI
 
                         bucket.Layer = viewLayer;
                         int idx = bucket.Count;
-                        bucket.Matrices[idx] = _cullMatrices[i];
+                        bucket.Matrices[idx] = view.ReadRenderMatrix(renderer);
                         bucket.Colors[idx] = view.InstanceBodyColor;
                         bucket.Tints[idx] = view.InstanceTint;
                         bucket.OrganStates[idx] = isSmallFar ? new Vector4(0.5f, 0f, 1f, 0.5f) : view.InstanceOrganState;

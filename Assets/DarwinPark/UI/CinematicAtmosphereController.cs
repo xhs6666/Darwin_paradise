@@ -26,11 +26,15 @@ namespace DarwinPark.UI
         private Bloom _bloom;
         private ColorAdjustments _colorAdjustments;
         private Tonemapping _tonemapping;
+        private MotionBlur _motionBlur;
 
         private Camera _cachedCamera;
         private PlanetTerrainMeshBuilder _cachedPlanet;
         private float _nextUpdateTime;
         private float _nextPlanetLookupTime;
+        private float _baseFov = 60f;
+        private bool _hasBaseFov;
+        private float _currentBlurIntensity;
         private bool _fogOwned;
 
         private static readonly Color WarmSurfaceFogColor = new Color(0.76f, 0.87f, 0.90f, 1f);
@@ -92,6 +96,13 @@ namespace DarwinPark.UI
             _dof.gaussianMaxRadius.Override(0.65f);
             _dof.active = false;
 
+            // ★ 新增：控制模式高速奔跑/冲刺动态模糊（低速与轨道视角自动清零，零 GC）
+            _motionBlur = _profile.Add<MotionBlur>(true);
+            _motionBlur.mode.Override(MotionBlurMode.CameraOnly);
+            _motionBlur.quality.Override(MotionBlurQuality.Medium);
+            _motionBlur.intensity.Override(0f);
+            _motionBlur.active = false;
+
             _volume.sharedProfile = _profile;
         }
 
@@ -103,6 +114,7 @@ namespace DarwinPark.UI
 
             var cam = ResolveMainCamera();
             if (cam == null) return;
+            UpdateHighSpeedMotionFeel(cam);
 
             if (_cachedPlanet == null && now >= _nextPlanetLookupTime)
             {
@@ -123,6 +135,41 @@ namespace DarwinPark.UI
             float t = Mathf.InverseLerp(SurfaceBlendStartAlt, SurfaceBlendEndAlt, altitude);
             float surfaceBlend = 1f - Mathf.SmoothStep(0f, 1f, t);
             ApplySurfaceBlend(surfaceBlend);
+        }
+
+        private void UpdateHighSpeedMotionFeel(Camera cam)
+        {
+            if (!_hasBaseFov && cam != null)
+            {
+                _baseFov = cam.fieldOfView > 20f ? cam.fieldOfView : 60f;
+                _hasBaseFov = true;
+            }
+
+            float targetBlur = 0f;
+            float targetFov = _baseFov;
+            var viewCtrl = EntityViewController.Instance;
+            if (viewCtrl != null && viewCtrl.Target != null)
+            {
+                var rb = viewCtrl.Target.CachedRigidbody;
+                if (rb != null)
+                {
+                    float speed = rb.linearVelocity.magnitude;
+                    float speedT = Mathf.InverseLerp(2.4f, 5.6f, speed);
+                    targetBlur = speedT * 0.42f;
+                    targetFov = _baseFov + speedT * 5.5f;
+                }
+            }
+
+            float lerpT = 1f - Mathf.Exp(-8f * UpdateIntervalSeconds);
+            _currentBlurIntensity = Mathf.Lerp(_currentBlurIntensity, targetBlur, lerpT);
+            if (_motionBlur != null)
+            {
+                bool active = _currentBlurIntensity > 0.015f;
+                _motionBlur.active = active;
+                if (active) _motionBlur.intensity.Override(_currentBlurIntensity);
+            }
+            if (cam != null && _hasBaseFov)
+                cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, lerpT);
         }
 
         private Camera ResolveMainCamera()

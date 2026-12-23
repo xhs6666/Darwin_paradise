@@ -134,9 +134,9 @@ namespace DarwinPark.Entities.Simulation
             float dt = hasClock ? clock.GameDeltaTime : Time.deltaTime;
             if (dt <= 0f) return;
 
-            // ★ Phase I 优化：>600 实体 Vitals 2 分片、>1400 实体 4 分片；配合修复后的 ParallelVitalsBatch（无多子步回退）彻底消灭主线程代谢热点。
+            // ★ Phase I 优化：>450 实体 Vitals 2 分片、>900 实体 4 分片；配合修复后的 ParallelVitalsBatch（无多子步回退）彻底消灭主线程代谢热点。
             int frame = Time.frameCount;
-            int vMask = Vitals.Count > 1400 ? 3 : (Vitals.Count > 600 ? 1 : 0);
+            int vMask = Vitals.Count > 900 ? 3 : (Vitals.Count > 450 ? 1 : 0);
             if (vMask != _lastVitalsMask)
             {
                 // 分片模式切换时清零旧桶避免跨档跳变

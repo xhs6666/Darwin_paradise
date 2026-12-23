@@ -94,7 +94,7 @@ namespace DarwinPark.Core
         private void SyncAngles(){x=transform.rotation.eulerAngles.y;y=Mathf.DeltaAngle(0,transform.rotation.eulerAngles.x);}
 
         // ★ 适配：读档同步轨道缓存，恢复位置后不会在下一帧跳回旧镜头。
-        // ★ 修复（旧档控制模式退出镜头错位兜底）：若存档中记录的是贴地第一人称眼位（距离低于安全地表高度），自动沿径向抬升至安全轨道并复位朝向。
+        // ★ 修复（旧档控制模式退出/自动存档镜头错位兜底）：若存档中记录的是贴地第一人称眼位（距离过低，或近地表却朝切线/天空侧视），自动沿径向抬升至安全轨道并复位朝向星球。
         public void RestoreView(Vector3 position,Quaternion rotation,float savedDistance)
         {
             ClearLook();
@@ -104,11 +104,13 @@ namespace DarwinPark.Core
             {
                 var offset=position-target.position;
                 float actualDist=offset.magnitude;
-                if(actualDist<minSafe||savedDistance<minSafe)
+                Vector3 outward=actualDist>1e-4f?offset/actualDist:Vector3.up;
+                float lookInwardDot=Vector3.Dot(rotation*Vector3.forward,-outward);
+                bool firstPersonSidewaysPose=actualDist<minSafe+80f&&lookInwardDot<0.35f;
+                if(!float.IsFinite(actualDist)||actualDist<minSafe+8f||savedDistance<minSafe||firstPersonSidewaysPose)
                 {
                     clippedTooClose=true;
-                    var outward=actualDist>1e-4f?offset/actualDist:Vector3.up;
-                    savedDistance=Mathf.Max(minSafe,minimumSurfaceRadius+focusAltitude);
+                    savedDistance=Mathf.Max(minSafe+25f,minimumSurfaceRadius+focusAltitude+40f);
                     position=target.position+outward*savedDistance;
                     var up=Vector3.ProjectOnPlane(rotation*Vector3.up,-outward);
                     if(up.sqrMagnitude<1e-6f)up=Vector3.ProjectOnPlane(Vector3.up,-outward);

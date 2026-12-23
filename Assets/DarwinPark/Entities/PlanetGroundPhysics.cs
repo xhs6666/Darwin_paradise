@@ -20,8 +20,8 @@ namespace DarwinPark.Entities
             if(owner.planet==null||!awake&&StationaryBodyRest.RemainsAsleep(body,genes))return null;
             var ground=prepared??(frame.HasValue?probe.Read(frame.Value):probe.Read(owner.planet));var inward=-ground.up;
             Vector3? contactExtents=null;
-            // ★ P0 优化：全局物理步序号用于缓存 Bounds 与非玩家远景 Align 2 步降频。
-            int fixedStep = (int)(Time.fixedTime * 50f);
+            // ★ P0 优化：使用严格递增的物理步序号，驱动缓存 Bounds 与非玩家移动体 4 步错峰 Align。
+            int fixedStep = PlanetGravityBatch.StepCounter;
             bool isPlayerControlled = owner.ManualControl != null && owner.ManualControl.IsControlled;
             // 基础表达为0时所有移动修饰仍为0，不必为静止实体遍历群体、角色和附着组件。
             float moveSpeed=GroundMotionSnapshot.Speed(genes);
@@ -111,10 +111,10 @@ namespace DarwinPark.Entities
             }
             // 与旧20米向内射线保持同一资格；穿地由共享安全网处理，不能把地下误当成已接触。
             if(!ground.hasSurface||ground.altitude<0||ground.altitude>20)return ground;
-            // ★ P0 优化：使用缓存的 CachedExtentsY，且非玩家移动实体每 2 个物理步执行一次 2× 速率 Align，平滑度不变且省去 50% MoveRotation 跨界。
+            // ★ P0 优化：使用缓存的 CachedExtentsY，且非玩家移动实体每 4 个物理步执行一次高速 Align，削减 75% MoveRotation 原生跨界且贴地姿态仍平滑。
             float radius=contactExtents?.y??owner.CachedExtentsY;
-            bool doAlign = isPlayerControlled || moveSpeed <= 0 || (((owner.BatchIndex + fixedStep) & 1) == 0);
-            float alignRate = isPlayerControlled || moveSpeed <= 0 ? 15f : 30f;
+            bool doAlign = isPlayerControlled || moveSpeed <= 0 || (((owner.BatchIndex + fixedStep) & 3) == 0);
+            float alignRate = isPlayerControlled || moveSpeed <= 0 ? 15f : 36f;
             if(ground.altitude<=radius+.5f)
             {
                 if(moveSpeed<=0)
@@ -139,8 +139,8 @@ namespace DarwinPark.Entities
                 radius>0&&ground.altitude>=0&&ground.altitude<=extentsY+.5f&&
                 owner.ManualControl?.IsControlled!=true)
             {
-                float envelope=radius+centerOffset.magnitude+
-                    2*(body.worldCenterOfMass-ground.position).magnitude;
+                // ★ P0 优化：复用已缓存的 centerOffset 保守包络，消除每物理步 1000+ 次 body.worldCenterOfMass 原生跨界。
+                float envelope=radius+centerOffset.magnitude*3f;
                 localSweepRadius=envelope*frame.localRadiusScale;
                 if(frame.options.queuedGroundUpdates&&probe.ReuseDrySweep(graph,frame.toLocal,tangent,localSweepRadius.Value))
                     return tangent;

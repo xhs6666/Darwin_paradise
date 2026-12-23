@@ -12,7 +12,7 @@ namespace DarwinPark.Entities.Logic
         public float grazeDamage = 20, biteNutrition = .65f, killNutrition = 12;
         public float wanderInterval = 6, wanderDistance = 20, wanderSpeedRatio = .4f, steering = 12;
         public float turnDegreesPerSecond=180;
-        public float maximumMoveSpeed=12,maximumJumpSpeed=8,minimumMovementSize=.25f,jumpSizeExponent=.5f;
+        public float moveSpeedScale=0.62f,maximumMoveSpeed=6f,maximumJumpSpeed=5.5f,minimumMovementSize=.25f,jumpSizeExponent=.5f;
         public float stationaryFriction=1,movingFriction=0,frictionMotionThreshold=.01f;
         private static LocomotionSettings _cached;
         public static LocomotionSettings Load()

@@ -21,7 +21,7 @@ namespace DarwinPark.UI
         // ★ 调优：拉长预警冷却（16s→35s / 9s→15s），消除玩家饱食度焦虑。
         private const float NormalCooldown = 35.0f;
         private const float UrgentCooldown = 15.0f;
-        private const float GrazingHintCooldown = 3.5f;
+        private const float GrazingHintCooldown = 0.35f;
 
         private DarwinEntity _lastTracked;
         private int _lastSeverity; // 0=normal, 1=warn, 2=critical

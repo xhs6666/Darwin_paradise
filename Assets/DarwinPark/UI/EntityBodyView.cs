@@ -590,6 +590,58 @@ namespace DarwinPark.UI
         private Vector4 _cachedOrganState = new(0.5f, 0f, 1f, 0.5f);
         private float _nextOrganStateTime = -1f;
         private bool _isStaticSessilePlant;
+        private Vector3 _cachedCullExtents;
+
+        /// <summary>
+        /// ★ P4 深度优化（两阶段视锥裁剪前置轻量采集）：
+        /// 仅采集位置与缓存包围半径，不再对视锥外/星球背面的 1400+ 实体逐帧调用 renderer.bounds 与 localToWorldMatrix。
+        /// </summary>
+        internal void ReadCullVolume(MeshRenderer renderer, out Vector3 center, out Vector3 extents, out int layer)
+        {
+            var curMesh = CurrentRenderMesh;
+            if (_renderCacheValid && _isStaticSessilePlant && ReferenceEquals(_cachedBoundsMesh, curMesh))
+            {
+                center = _cachedBounds.center;
+                extents = _cachedBounds.extents;
+                layer = _cachedLayer;
+                return;
+            }
+            if (_cachedRendererTransform == null) _cachedRendererTransform = renderer.transform;
+            var tr = _cachedRendererTransform;
+            if (!_renderCacheValid || !ReferenceEquals(_cachedBoundsMesh, curMesh))
+            {
+                _cachedBounds = renderer.bounds;
+                _cachedMatrix = tr.localToWorldMatrix;
+                _cachedLayer = renderer.gameObject.layer;
+                _cachedBoundsMesh = curMesh;
+                float r = _cachedBounds.extents.magnitude;
+                _cachedCullExtents = new Vector3(r, r, r);
+                _renderCacheValid = true;
+                _isStaticSessilePlant = _genes != null && _genes.Capabilities.IsSessilePlant;
+                tr.hasChanged = false;
+                center = _cachedBounds.center;
+                extents = _cachedCullExtents;
+                layer = _cachedLayer;
+                return;
+            }
+            center = tr.position;
+            extents = _cachedCullExtents;
+            layer = _cachedLayer;
+        }
+
+        /// <summary>★ P4 深度优化：仅对通过 Burst 视锥与地平线裁剪的少量可见实体按需读取渲染矩阵。</summary>
+        internal Matrix4x4 ReadRenderMatrix(MeshRenderer renderer)
+        {
+            if (_renderCacheValid && _isStaticSessilePlant) return _cachedMatrix;
+            if (_cachedRendererTransform == null) _cachedRendererTransform = renderer.transform;
+            var tr = _cachedRendererTransform;
+            if (tr.hasChanged)
+            {
+                _cachedMatrix = tr.localToWorldMatrix;
+                tr.hasChanged = false;
+            }
+            return _cachedMatrix;
+        }
 
         internal void ReadRenderTransform(MeshRenderer renderer, out Bounds bounds, out Matrix4x4 matrix, out int layer)
         {

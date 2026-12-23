@@ -35,7 +35,13 @@ for name,files in sources.items():
             item=ET.SubElement(items,'Reference',Include=reference.attrib['Include']);ET.SubElement(item,'HintPath').text=str(path)
     info=next((a for a in asmdefs.values() if a['name']==name),None)
     dependencies=info.get('references',[]) if info else [n for n in sources if n not in ['Assembly-CSharp','DarwinPark.Editor']]
-    for dep in dependencies:ET.SubElement(items,'ProjectReference',Include='../'+dep+'/'+dep+'.csproj')
+    for dep in dependencies:
+        if dep in sources:
+            ET.SubElement(items,'ProjectReference',Include='../'+dep+'/'+dep+'.csproj')
+        else:
+            dll=root/'Library'/'ScriptAssemblies'/(dep+'.dll')
+            if dll.exists():
+                item=ET.SubElement(items,'Reference',Include=dep);ET.SubElement(item,'HintPath').text=str(dll)
     destination=output/name;destination.mkdir(parents=True,exist_ok=True)
     ET.indent(project);ET.ElementTree(project).write(destination/(name+'.csproj'),encoding='utf-8',xml_declaration=True)
     if '--sync-projects' in sys.argv:

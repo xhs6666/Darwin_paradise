@@ -10,7 +10,7 @@ namespace DarwinPark.Entities.Ecology
         private sealed class Entry
         {
             public DarwinEntity entity; public EntityGeneController genes; public EntityStats stats; public Transform transform;
-            public Rigidbody rb; public int id; public int listIndex;
+            public Rigidbody rb; public int id; public int listIndex; public bool isSessile;
             public Vector3 position; public bool alive,producer,refreshing;
             public long competitionVersion=-1; public float competition;
             public List<DarwinEntity> neighbors;
@@ -45,7 +45,7 @@ namespace DarwinPark.Entities.Ecology
         private static void Add(DarwinEntity entity)
         {
             if(entity==null||entity.Genes==null||Entries.ContainsKey(entity.Genes))return;
-            var entry=new Entry{entity=entity,genes=entity.Genes,transform=entity.transform,rb=entity.CachedRigidbody,id=entity.GetInstanceID(),listIndex=EntryList.Count};
+            var entry=new Entry{entity=entity,genes=entity.Genes,transform=entity.transform,rb=entity.CachedRigidbody,id=entity.GetInstanceID(),listIndex=EntryList.Count,isSessile=entity.Genes.Capabilities.IsSessilePlant};
             Entries.Add(entity.Genes,entry);EntryList.Add(entry);Refresh(entry);if(entry.stats==null)Initializing.Add(entry);
         }
         public static void Synchronize()
@@ -66,14 +66,30 @@ namespace DarwinPark.Entities.Ecology
                 if(_membership!=EntityRegistry.MembershipRevision)
                 {foreach(var entity in EntityRegistry.All)Add(entity);_membership=EntityRegistry.MembershipRevision;}
                 // PhysX/传送可绕过 AI；每帧一次统一采集保证兼容，不再为每个查询全量重建空间桶。
-                // ★ P1 优化：已锁定为 Kinematic 且存活的静止体（如 700+ 株固着植物）8 帧错峰复核一次，削减 ~70% EntityNeighborhood 主线程耗时。
+                // ★ P1 深度优化：
+                // 1) 缓存 isSessile 布尔值替代每帧 1500+ 次 rb.isKinematic 原生跨界；
+                // 2) 使用无符号位掩码修复负数 InstanceID 取模失衡；固着植物 16 帧错峰（死亡/变更仍由 Changed/MembershipChanged 即时更新），
+                //    活跃移动体 >1000 实体时 8 帧分摊（>400 时 4 帧），直降 ~75% EntityNeighborhood 主线程耗时。
                 int curFrame = Time.frameCount;
-                int slice8 = curFrame & 7;
-                for (int i = 0; i < EntryList.Count; i++)
+                int total = EntryList.Count;
+                int sessileMask = 15;
+                int sessileSlice = curFrame & sessileMask;
+                int mobileMask = total > 1000 ? 7 : (total > 400 ? 3 : 0);
+                int mobileSlice = curFrame & mobileMask;
+                for (int i = 0; i < total; i++)
                 {
                     var entry = EntryList[i];
-                    if (entry.alive && entry.rb != null && entry.rb.isKinematic && (entry.id & 7) != slice8)
-                        continue;
+                    if (entry.alive)
+                    {
+                        if (entry.isSessile)
+                        {
+                            if ((entry.id & sessileMask) != sessileSlice) continue;
+                        }
+                        else if (mobileMask != 0 && (entry.id & mobileMask) != mobileSlice)
+                        {
+                            continue;
+                        }
+                    }
                     Refresh(entry);
                 }
                 for(int i=Initializing.Count-1;i>=0;i--)if(Initializing[i].stats!=null)Initializing.RemoveAt(i);

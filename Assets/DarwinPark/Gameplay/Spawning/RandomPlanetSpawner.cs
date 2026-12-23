@@ -14,7 +14,8 @@ namespace DarwinPark.UI
     // ★ 新增：按球面方向分散实体，仅射线命中真实地表才生成；分帧限制工作量避免一键生成时卡住。
     public sealed class RandomPlanetSpawner : MonoBehaviour
     {
-        public int maxCount=200,attemptsPerEntity=96,attemptsPerFrame=32;
+        // ★ 适配：取消单批 200 数量硬上限（maxCount<=0 表示不限，仅受存档实体总上限 EntityPopulationLimit 约束）。
+        public int maxCount=0,attemptsPerEntity=96,attemptsPerFrame=32;
         public float spawnHeight=2,landClearance=.5f;
         public bool IsBusy {get;private set;}
         public int Spawned {get;private set;}
@@ -33,7 +34,7 @@ namespace DarwinPark.UI
             // ★ 适配：旧存档的维持规则不再隐式启动补员，手动生成仍走原授权入口。
             if(automatic!=null)return false;
             if(IsBusy||!WorldRuntimeGate.Ready||WorldRuntimeGate.Loading||(!WorldAuthority.CanEdit||GameInputGate.Blocked&&!WorldAuthority.RemoteCommand))return false;
-            int requested=Mathf.Clamp(count,1,maxCount);
+            int requested=maxCount>0?Mathf.Clamp(count,1,maxCount):Mathf.Max(1,count);
             EcologySpawnPlan ecology=null;
             try
             {
@@ -45,7 +46,7 @@ namespace DarwinPark.UI
             catch(Exception ex){Status=ex.Message;return false;}
             if(!WorldAuthority.IsReplica&&!EntityPopulationLimit.CanSpawn){Status="已达到存档实体上限";return false;}
             // ★ 适配：作弊成员也由房主生成，客户端不创建无权威来源的实体。
-            if(LanSession.Instance?.IsClient==true){Requested=Mathf.Clamp(count,1,maxCount);Spawned=0;IsBusy=true;Status="已请求管理员生成…";LanSession.Instance.SendCommand(new LanCommand{kind="randomRecipe",recipe=source,count=Requested,landOnly=landOnly});return true;}
+            if(LanSession.Instance?.IsClient==true){Requested=requested;Spawned=0;IsBusy=true;Status="已请求管理员生成…";LanSession.Instance.SendCommand(new LanCommand{kind="randomRecipe",recipe=source,count=Requested,landOnly=landOnly});return true;}
             var planet=FindFirstObjectByType<PlanetTerrainMeshBuilder>();var surface=planet!=null?planet.GetComponent<MeshCollider>():null;
             if(planet==null||planet.Data==null||surface==null){Status="地表尚未就绪";return false;}
             // ★ 适配：只有用户显式投放才切换操控/放置模式；比例规则不经过生成服务。

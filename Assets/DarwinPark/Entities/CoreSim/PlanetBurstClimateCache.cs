@@ -63,8 +63,8 @@ namespace DarwinPark.Entities.CoreSim
             }
         }
 
-        private const int BakeW = 64;
-        private const int BakeH = 32;
+        private const int BakeW = 48;
+        private const int BakeH = 24;
         private const int BakeCells = BakeW * BakeH;
         private const int MinEntitiesForBurst = 128;
 
@@ -112,7 +112,7 @@ namespace DarwinPark.Entities.CoreSim
         private static bool EnsureClimateGridBaked(PlanetTerrainMeshBuilder planet, PlanetClimateSystem climateSystem, float gameTime)
         {
             if (planet == null || climateSystem == null) return false;
-            if (ReferenceEquals(_bakedSystem, climateSystem) && _tempGrid.IsCreated && (gameTime - _lastGridBakeTime) < 2.5f)
+            if (ReferenceEquals(_bakedSystem, climateSystem) && _tempGrid.IsCreated && (gameTime - _lastGridBakeTime) < 12.0f)
                 return true;
 
             if (!_tempGrid.IsCreated)
@@ -148,7 +148,7 @@ namespace DarwinPark.Entities.CoreSim
             int count = EntitySimStore.Count;
             if (count < MinEntitiesForBurst || !EntitySimStore.IsCreated) return;
 
-            float interval = count > 1400 ? 1.1f : 0.65f;
+            float interval = count > 1000 ? 1.5f : 0.85f;
             if (gameTime - _lastRunTime < interval) return;
             _lastRunTime = gameTime;
 

@@ -17,7 +17,8 @@ namespace DarwinPark.Entities.Ecology
         public float producer, consumer, decomposer;
         public bool enabled;
 
-        public static EcologyRatioProfile Default()=>Create(70,20,10);
+        // ★ 调优（生态金字塔比例）：默认 78% 生产者 / 16% 消费者 / 6% 分解者，贴近真实营养级金字塔并显著提升千级实体实机帧率。
+        public static EcologyRatioProfile Default()=>Create(78,16,6);
         public static EcologyRatioProfile Create(float producer,float consumer,float decomposer)
         {
             var profile=new EcologyRatioProfile{version=1,producer=producer,consumer=consumer,decomposer=decomposer,enabled=true};

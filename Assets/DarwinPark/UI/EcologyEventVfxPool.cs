@@ -20,6 +20,7 @@ namespace DarwinPark.UI
         private ParticleSystem _sproutSystem;
         private ParticleSystem _mutationSystem;
         private Material _particleMat;
+        private Texture2D _softCircleTex;
         private Camera _cachedCam;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -50,6 +51,8 @@ namespace DarwinPark.UI
 
         private void BuildParticleSystems()
         {
+            // ★ 修复：为微粒生成 32x32 软圆径向衰减透明贴图，避免 URP Particles/Unlit 缺少 _BaseMap 时渲染为巨大不透明色块。
+            _softCircleTex = CreateSoftCircleTexture(32);
             var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
                 ?? Shader.Find("Particles/Standard Unlit")
                 ?? Shader.Find("Sprites/Default");
@@ -57,11 +60,50 @@ namespace DarwinPark.UI
             {
                 _particleMat = new Material(shader) { name = "EcologyEventVfx_Shared" };
                 _particleMat.SetColor("_BaseColor", Color.white);
+                if (_softCircleTex != null)
+                {
+                    if (_particleMat.HasProperty("_BaseMap")) _particleMat.SetTexture("_BaseMap", _softCircleTex);
+                    if (_particleMat.HasProperty("_MainTex")) _particleMat.SetTexture("_MainTex", _softCircleTex);
+                }
+                if (_particleMat.HasProperty("_Surface")) _particleMat.SetFloat("_Surface", 1f);
+                if (_particleMat.HasProperty("_Blend")) _particleMat.SetFloat("_Blend", 0f);
+                if (_particleMat.HasProperty("_SrcBlend")) _particleMat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                if (_particleMat.HasProperty("_DstBlend")) _particleMat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                if (_particleMat.HasProperty("_ZWrite")) _particleMat.SetFloat("_ZWrite", 0f);
+                _particleMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                _particleMat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             }
 
-            _eatSystem = CreateSystem("Vfx_EatCrumbs", 160, 0.55f, 0.14f, 1.2f);
-            _sproutSystem = CreateSystem("Vfx_SproutStars", 160, 0.90f, 0.16f, -0.35f);
-            _mutationSystem = CreateSystem("Vfx_MutationGlow", 160, 1.15f, 0.22f, -0.25f);
+            _eatSystem = CreateSystem("Vfx_EatCrumbs", 160, 0.50f, 0.08f, 1.2f);
+            _sproutSystem = CreateSystem("Vfx_SproutStars", 160, 0.85f, 0.09f, -0.35f);
+            _mutationSystem = CreateSystem("Vfx_MutationGlow", 160, 1.05f, 0.11f, -0.25f);
+        }
+
+        private static Texture2D CreateSoftCircleTexture(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "EcologyVfx_SoftCircle",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            float half = (size - 1) * 0.5f;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y - half) / half;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - r);
+                    a = a * a * (3f - 2f * a);
+                    pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(a * 255f));
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            return tex;
         }
 
         private ParticleSystem CreateSystem(string goName, int maxParticles, float lifetime, float size, float gravity)
@@ -143,8 +185,8 @@ namespace DarwinPark.UI
                             position = ev.Position + up * 0.22f + radial * 0.14f,
                             velocity = (up * 1.85f + radial * 1.15f) * ev.Scale,
                             startColor = col,
-                            startSize = 0.11f * ev.Scale,
-                            startLifetime = 0.48f
+                            startSize = 0.075f * Mathf.Clamp(ev.Scale, 0.7f, 1.5f),
+                            startLifetime = 0.45f
                         };
                         _eatSystem.Emit(p, 1);
                     }
@@ -161,8 +203,8 @@ namespace DarwinPark.UI
                             position = ev.Position + up * 0.12f + radial * 0.25f,
                             velocity = up * (1.2f + (i % 3) * 0.35f) + radial * 0.35f,
                             startColor = (i & 1) == 0 ? new Color32(132, 245, 118, 255) : new Color32(246, 255, 224, 255),
-                            startSize = 0.14f * ev.Scale,
-                            startLifetime = 0.85f
+                            startSize = 0.09f * Mathf.Clamp(ev.Scale, 0.7f, 1.5f),
+                            startLifetime = 0.80f
                         };
                         _sproutSystem.Emit(p, 1);
                     }
@@ -179,8 +221,8 @@ namespace DarwinPark.UI
                             position = ev.Position + up * 0.30f + radial * 0.35f,
                             velocity = radial * 1.45f + up * 1.15f,
                             startColor = (i & 1) == 0 ? new Color32(82, 238, 218, 255) : new Color32(255, 224, 112, 255),
-                            startSize = 0.18f * ev.Scale,
-                            startLifetime = 1.05f
+                            startSize = 0.11f * Mathf.Clamp(ev.Scale, 0.7f, 1.5f),
+                            startLifetime = 0.95f
                         };
                         _mutationSystem.Emit(p, 1);
                     }
@@ -194,6 +236,11 @@ namespace DarwinPark.UI
             {
                 Destroy(_particleMat);
                 _particleMat = null;
+            }
+            if (_softCircleTex != null)
+            {
+                Destroy(_softCircleTex);
+                _softCircleTex = null;
             }
             if (_instance == this) _instance = null;
         }

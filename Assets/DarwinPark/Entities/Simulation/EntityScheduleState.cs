@@ -13,7 +13,7 @@ namespace DarwinPark.Entities.Simulation
     {
         public EntityGeneController genes;public EntityStats stats;public EntityLifeCycle life;
         public EntityVitals vitals;public EntityEnvironmentHazard environment;public EntityStateController state;
-        public DarwinEntity entity;public EntityManualControl manual;public NutritionParasite nutritionParasite;public ParasiteBehavior parasite;public EggIncubation egg;
+        public DarwinEntity entity;public EntityManualControl manual;public NutritionParasite nutritionParasite;public ParasiteBehavior parasite;public EggIncubation egg;public EntityActivityPlan activityPlan;public int optionalRefreshFrame=-100;
         public int reproductionRevision=-1;public DarwinPark.Entities.Logic.ReproductionGeneLogic reproduction;
         public Vector3 position;public float quiet;public float pending {get=>genes.PendingSimulationTime;set=>genes.PendingSimulationTime=value;}public int revision=-1,frame=-1,ordinal,count;public bool dormant;
         public int signature;public string stateId;public bool supported;

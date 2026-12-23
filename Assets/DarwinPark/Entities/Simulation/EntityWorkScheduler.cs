@@ -140,7 +140,6 @@ namespace DarwinPark.Entities.Simulation
             if(hasClock&&clock.IsRunning)
             {
                 ParallelPerceptionBatch.UpdateIfNeeded(clock.GameTime);
-                CoreSim.BatchForagingPerceptionJob.UpdateIfNeeded(clock.GameTime);
                 CoreSim.PlanetBurstClimateCache.UpdateIfNeeded(clock.GameTime);
                 ParallelShoreLookahead.UpdateForFrame();
             }
@@ -173,9 +172,13 @@ namespace DarwinPark.Entities.Simulation
             // 仅玩家主控实体（_controlled）保持每帧 100% 更新；_injured 与 _active 共用总活跃人口档位自动 2/4 分片（精确累加 dt 零误差）。
             int totalActive = _injured.Count + _active.Count;
             int sharedMask = totalActive > 240 ? 3 : (totalActive > 100 ? 1 : 0);
-            AdvanceActive(_controlled, dt, tuning, 0);
-            AdvanceActive(_injured, dt, tuning, sharedMask);
-            AdvanceActive(_active, dt, tuning, sharedMask);
+            int farMask = totalActive > 240 ? 7 : sharedMask;
+            var mainCam = Camera.main;
+            bool hasCam = mainCam != null;
+            Vector3 camPos = hasCam ? mainCam.transform.position : Vector3.zero;
+            AdvanceActive(_controlled, dt, tuning, 0, 0, false, camPos);
+            AdvanceActive(_injured, dt, tuning, sharedMask, farMask, hasCam, camPos);
+            AdvanceActive(_active, dt, tuning, sharedMask, farMask, hasCam, camPos);
             // 最久未结算者优先，持续生成近邻组不会饿死远处组。
             SettleGroups(tuning);
         }
@@ -204,7 +207,8 @@ namespace DarwinPark.Entities.Simulation
             {
                 var genes=entry.genes;if(genes==null||!genes.isActiveAndEnabled)continue;
                 if(entry.life==null)entry.life=genes.GetComponent<EntityLifeCycle>();
-                if(entry.manual==null)entry.manual=OptionalComponent.Read<EntityManualControl>(genes);
+                // ★ 性能优化：直接读取 EntityGeneController.ManualControl 字段，消除每帧 1300+ 次 TryGetComponent<EntityManualControl>。
+                entry.manual=genes.ManualControl;
                 entry.frame=frame;entry.ordinal=0;entry.count=1;
                 // ★ 修复（防Bug回归）：关闭合并时不做空间/签名检查；优先级只取样一次，不能在排序比较器里反复GetComponent。
                 if(!tuning.mergeStationaryEntities){entry.dormant=false;entry.quiet=0;entry.nextDue=double.NaN;QueueActive(entry);continue;}
@@ -213,17 +217,29 @@ namespace DarwinPark.Entities.Simulation
                 {
                     entry.revision=genes.LogicRevision;entry.supported=StationaryCohortKernel.Supported(genes);entry.quiet=0;entry.nextDue=double.NaN;
                     entry.state=DarwinPark.Core.OptionalComponent.Read<EntityStateController>(genes);entry.signature=0;_signaturesDirty=true;
+                    entry.optionalRefreshFrame=-100;
                     if(entry.supported){var signature=SignatureKey(genes);if(!_signatures.TryGetValue(signature,out entry.signature)){entry.signature=++_nextSignature;_signatures.Add(signature,entry.signature);}}
                 }
-                // ★ 适配：规格上无法合批的实体直接进入活跃队列，省去位置和静止条件的轮询。
-                if(!entry.supported){entry.dormant=false;QueueActive(entry);continue;}
+                // ★ 适配：规格上无法合批的移动实体直接进入活跃队列；每 8 帧刷新一次位置快照以驱动远景 45m 8 分片。
+                if(!entry.supported)
+                {
+                    if(((frame + genes.GetInstanceID()) & 7) == 0) entry.position = genes.transform.position;
+                    entry.dormant=false;QueueActive(entry);continue;
+                }
                 var point=genes.transform.position;
                 bool stationary=(point-entry.position).sqrMagnitude<=wakeDistanceSquared;
                 entry.position=point;
                 string currentState=entry.state?.Current?.id??"";
                 if(entry.stateId!=currentState){entry.stateId=currentState;entry.quiet=0;}
-                // ★ 修复（防Bug回归）：正常缺失的寄生/孵化组件不能在每帧调度中生成编辑器诊断分配。
-                entry.nutritionParasite=OptionalComponent.Read<NutritionParasite>(genes);entry.parasite=OptionalComponent.Read<ParasiteBehavior>(genes);entry.egg=OptionalComponent.Read<EggIncubation>(genes);
+                // ★ 性能优化：可选组件（寄生/孵化/活动计划）按 16 帧错峰刷新，削减 93% 每帧 TryGetComponent 原生跨界开销。
+                if(frame - entry.optionalRefreshFrame >= 16)
+                {
+                    entry.optionalRefreshFrame = frame - (genes.GetInstanceID() & 15);
+                    entry.nutritionParasite=OptionalComponent.Read<NutritionParasite>(genes);
+                    entry.parasite=OptionalComponent.Read<ParasiteBehavior>(genes);
+                    entry.egg=OptionalComponent.Read<EggIncubation>(genes);
+                    entry.activityPlan=OptionalComponent.Read<EntityActivityPlan>(genes);
+                }
                 bool eligible=stationary&&Eligible(entry);
                 entry.quiet=eligible?entry.quiet+dt:0;
                 entry.dormant=eligible&&entry.quiet>=tuning.mergeQuietSeconds;
@@ -305,16 +321,20 @@ namespace DarwinPark.Entities.Simulation
             else if(entry.stats!=null&&entry.stats.CapacityRemaining("health")>0)_injured.Add(entry);
             else _active.Add(entry);
         }
-        private static void AdvanceActive(List<EntityScheduleEntry> entries,float dt,GameplayTuning tuning,int mask)
+        private static void AdvanceActive(List<EntityScheduleEntry> entries,float dt,GameplayTuning tuning,int nearMask,int farMask,bool hasCam,Vector3 camPos)
         {
-            // ★ 架构优化：按总活跃实体数统一 2/4 分片，非当前分片帧仅累加 pending 时间，轮到分片帧时合并 1 步补算 dt+owed，
-            // 彻底消除“大量轻伤/被啃食实体进入 _injured 绕过分片”导致的主线程 34ms 瓶颈。
-            int activeSlice = Time.frameCount & mask;
+            // ★ P2 架构优化：近景（<45m）保持 2/4 分片保证高响应；远景（>=45m）高活跃人口下扩至 8 分片，
+            // 非当前分片帧仅精确累加 pending 时间（代谢/成长/繁殖 100% 守恒），物理移动仍每步连续推进。
+            const float farDistSq = 45f * 45f;
+            int frame = Time.frameCount;
             foreach(var entry in entries)
             {
                 // ★ 修复（防Bug回归）：高优先级攻击可能已杀死后面的快照成员；不能让死者再推进孕育。
                 if(entry.genes==null||!entry.genes.isActiveAndEnabled)continue;
-                if(mask!=0&&(entry.genes.GetInstanceID()&mask)!=activeSlice)
+                int mask = nearMask;
+                if (farMask > nearMask && hasCam && (entry.position - camPos).sqrMagnitude >= farDistSq)
+                    mask = farMask;
+                if(mask!=0&&(entry.genes.GetInstanceID()&mask)!=(frame&mask))
                 {
                     entry.pending+=dt;
                     continue;
@@ -337,7 +357,7 @@ namespace DarwinPark.Entities.Simulation
         {
             var genes=entry.genes;
             if(!entry.supported||entry.stats==null||entry.life==null||entry.life.HasDied||entry.stats.CapacityRemaining("health")>0||!entry.stats.TryGet("health",out var hp)||hp<=0||!entry.stats.TryGet("nutrient",out var food)||food<=0)return false;
-            if(DarwinPark.Core.OptionalComponent.Read<EntityActivityPlan>(genes)?.Active==true)return false;
+            if(entry.activityPlan!=null&&entry.activityPlan.Active)return false;
             // ★ 修复（防Bug回归）：每帧刷新可附着组件引用，小步内直接检查实时字段；零基础速度无需重复走群体/寄生修饰链。
             // ★ 修复：孕育中的实体不进入静止休眠合批，确保时间加速时怀孕倒计时严格同步加速推进。
             if(genes.IsGestating)return false;

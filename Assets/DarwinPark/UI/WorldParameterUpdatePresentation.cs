@@ -46,7 +46,22 @@ namespace DarwinPark.UI
             GameplayPresentation.CaptureCamera=data=>
             {
                 var camera=Camera.main;var orbit=camera!=null?camera.GetComponent<OrbitCamera>():null;
-                if(camera!=null&&orbit!=null){data.cameraPosition=camera.transform.position;data.cameraRotation=camera.transform.rotation;data.cameraDistance=orbit.distance;}
+                if(camera==null||orbit==null)return;
+                // ★ 修复：控制模式下自动存档时禁止保存第一人称贴地侧视眼位，改为记录实体正上方安全轨道视角，防止下次进档视角错位。
+                var viewCtrl=EntityViewController.Instance;
+                if(orbit.EntityViewActive&&viewCtrl!=null&&viewCtrl.Target!=null&&orbit.target!=null)
+                {
+                    Vector3 outward=(viewCtrl.Target.transform.position-orbit.target.position).normalized;
+                    if(outward.sqrMagnitude<1e-6f)outward=Vector3.up;
+                    float safeDist=Mathf.Max(orbit.minDistance+25f,orbit.minimumSurfaceRadius+orbit.focusAltitude+40f);
+                    Vector3 up=Vector3.ProjectOnPlane(Vector3.up,-outward);
+                    if(up.sqrMagnitude<1e-6f)up=Vector3.right;
+                    data.cameraPosition=orbit.target.position+outward*safeDist;
+                    data.cameraRotation=Quaternion.LookRotation(-outward,up.normalized);
+                    data.cameraDistance=safeDist;
+                    return;
+                }
+                data.cameraPosition=camera.transform.position;data.cameraRotation=camera.transform.rotation;data.cameraDistance=orbit.distance;
             };
             GameplayPresentation.BeginParameterUpdate=()=>new ParameterViewScope();
         }

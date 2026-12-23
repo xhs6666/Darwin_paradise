@@ -6,7 +6,13 @@ namespace DarwinPark.Entities.Logic
     // ★ 新增：AI、玩家与实际跳跃共用体型和上限规则，不能只限制面板数值而让刚体无限加速。
     public static class EntityMovementLimits
     {
-        public static float Speed(float value)=>Mathf.Clamp(value,0,LocomotionSettings.Load().maximumMoveSpeed);
+        // ★ 调优：统一按 locomotion_settings.moveSpeedScale（0.62×）与上限 6.0 放慢整体移动节奏，新旧存档与 AI/玩家同步生效。
+        public static float Speed(float value)
+        {
+            var settings = LocomotionSettings.Load();
+            float scale = settings.moveSpeedScale > 0.05f ? settings.moveSpeedScale : 0.62f;
+            return Mathf.Clamp(value * scale, 0f, settings.maximumMoveSpeed);
+        }
         public static float Attribute(EntityGeneController genes,string id,float value)
         {
             // ★ 修复（防Bug回归）：演化方向决定形态，不可凭“游泳”方向禁用陆地速度或跳跃；实际能力只读取属性。

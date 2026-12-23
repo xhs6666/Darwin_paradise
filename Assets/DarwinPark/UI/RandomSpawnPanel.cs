@@ -161,7 +161,7 @@ namespace DarwinPark.UI
         {
             if(!WorldAuthority.CanSandboxEdit)return;
             RefreshSavedCombination();
-            if(_spawner==null)return;int count=int.TryParse(_count.text,out var parsed)?Mathf.Clamp(parsed,1,_spawner.maxCount):defaultCount;_count.text=count.ToString();_spawner.StartRecipe(Recipe,count,_landOnly);
+            if(_spawner==null)return;int count=int.TryParse(_count.text,out var parsed)&&parsed>0?(_spawner.maxCount>0?Mathf.Min(parsed,_spawner.maxCount):parsed):defaultCount;_count.text=count.ToString();_spawner.StartRecipe(Recipe,count,_landOnly);
         }
         private static void PlaceCard(RectTransform rect,float left,float width)
         {

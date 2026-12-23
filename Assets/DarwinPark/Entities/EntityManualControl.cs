@@ -35,10 +35,13 @@ namespace DarwinPark.Entities
         // ★ 修复（防Bug回归）：活动中枢可能被抑制，控制者仍可依照有效行动能力进行近战。
         internal void AdvanceAttack(float dt)
         {
-            if(!IsControlled||dt<=0||WorldAuthority.IsReplica)return;
-            _genes.AttackCooldown=Mathf.Max(0,_genes.AttackCooldown-dt);
+            if(!IsControlled||WorldAuthority.IsReplica)return;
+            // ★ 修复：玩家手动攻击冷却改用真实时间（unscaledDeltaTime），避免时间减速/高负载下冷却长达数秒导致攻击与提示间隔过大。
+            float realDt=Mathf.Max(Time.unscaledDeltaTime,dt);
+            _genes.AttackCooldown=Mathf.Max(0,_genes.AttackCooldown-realDt);
             if(_genes.AttackCooldown>0||(!_attackQueued&&!AttackHeld))return;
-            if(!ConsumeAttack()&&!AttackHeld)return;
+            bool freshClick=ConsumeAttack();
+            if(!freshClick&&!AttackHeld)return;
             if(!CanMove||!_aimRay.HasValue)return;
 
             var actor=GetComponent<DarwinEntity>();
@@ -49,9 +52,26 @@ namespace DarwinPark.Entities
             else if(GeneCapabilities.Diet(_genes)=="herbivore")damage=Mathf.Min(damage,_combatSettings.grazeDamage);
             if(damage<=0)return;
 
-            float reach=_combatSettings.attackReach+tuning.manualAttackReachBonus;
+            // ★ 修复：第一人称视角下原 0.85m 表面间隙过短（贴脸才判定命中），按体型自适应扩展至自然近战距离（>=2.2m）。
+            float ownSize=actor.CachedStats!=null&&actor.CachedStats.TryGet("size",out float sz)?sz:1f;
+            float reach=Mathf.Max(_combatSettings.attackReach+tuning.manualAttackReachBonus,Mathf.Max(2.2f,1.4f+ownSize*0.9f));
             var target=EntityAttackAim.Pick(gameObject,_aimRay.Value,aimRayDistance,tuning.manualAimPadding,_genes,actor,_collider,reach);
-            if(target==null)return;
+            if(target==null)
+            {
+                // ★ 新增：玩家单次点击未命中时给出明确原因反馈（同群禁止 / 距离过远），消除静默无响应感。
+                if(freshClick)
+                {
+                    var aimed=EntityAttackAim.Pick(gameObject,_aimRay.Value,14f,tuning.manualAimPadding);
+                    if(aimed!=null)
+                    {
+                        if(!Ecology.AntColonyCombat.CanAttack(actor,aimed))
+                            Ecology.EntityCombat.EmitPlayerFeedback("⚠ 同群成员受保护，无法直接攻击",true);
+                        else
+                            Ecology.EntityCombat.EmitPlayerFeedback("↗ 目标超出近战距离，请再靠近一点",false);
+                    }
+                }
+                return;
+            }
             // ★ 新增：精确采样射线命中点以支持分部位伤害（头部要害 / 护甲 / 肢体 / 储囊 / 果实）。
             Vector3? hitPoint=null;
             var targetCol=target.CachedCollider;
@@ -59,9 +79,10 @@ namespace DarwinPark.Entities
                 hitPoint=rayHit.point;
             else
                 hitPoint=_aimRay.Value.GetPoint(Vector3.Distance(_aimRay.Value.origin,target.transform.position));
-            if(Ecology.EntityCombat.Ensure(target.gameObject).Receive(actor,damage,hitPoint)<=0)return;
-            _genes.AttackCooldown=_combatSettings.attackInterval;
-            if(!Ecology.EcologyQueries.Alive(target))Ecology.AntColonyCombat.SettleSoldierAttack(_genes,target,true);
+            // ★ 修复：玩家手动近战冷却上限 0.45s，确保连击与草木采食反馈干脆即时；即使满饱食触发草木无损保护也正常进入短冷却并展示受击反馈。
+            float dealt=Ecology.EntityCombat.Ensure(target.gameObject).Receive(actor,damage,hitPoint);
+            _genes.AttackCooldown=Mathf.Min(_combatSettings.attackInterval,0.45f);
+            if(dealt>0&&!Ecology.EcologyQueries.Alive(target))Ecology.AntColonyCombat.SettleSoldierAttack(_genes,target,true);
         }
         public bool CanMove => _genes != null && !Ecology.EcologyMotion.Immobilized(_genes) &&
             GeneCapabilities.Active(_genes, BiologySettings.Current.locomotionGene) is { } action &&
